@@ -1,0 +1,75 @@
+import React, { useEffect, useState } from 'react';
+import { useProject } from './ProjectShell';
+import { addComment, loadRoundTests } from './api';
+import { clashMatchKey } from './clashKey';
+import type { ClashTest } from '../types';
+import DetectiveWorkspace from '../App';
+import { navigate } from './PlatformApp';
+import { Empty, inputCls } from './ui';
+import { Layers, Loader2 } from 'lucide-react';
+
+/** arg = "<roundId>" o "<roundId>~<clashId>" */
+export function DetectiveTab({ arg }: { arg?: string }) {
+  const { project, rounds, userName, canEdit, toast } = useProject();
+  const [roundId, clashId] = (arg ?? '').split('~');
+  const round = rounds.find((r) => r.id === roundId) ?? rounds[rounds.length - 1];
+  const [tests, setTests] = useState<ClashTest[] | null>(null);
+
+  useEffect(() => {
+    if (!round) return;
+    setTests(null);
+    loadRoundTests(round).then(setTests).catch(toast.err);
+  }, [round?.id]);
+
+  if (!round)
+    return (
+      <div className="max-w-3xl mx-auto p-6">
+        <div className="bg-white rounded-xl border">
+          <Empty icon={<Layers className="w-12 h-12" />} title="No hay rondas cargadas">
+            Carga un reporte de Navisworks en «Rondas» o genera interferencias en la web para usar el Clash Detective.
+          </Empty>
+        </div>
+      </div>
+    );
+
+  return (
+    <div className="flex flex-col">
+      <div className="bg-slate-800 text-white px-4 py-2 flex items-center gap-3 text-sm">
+        <span className="text-slate-300">Ronda:</span>
+        <select
+          className={inputCls + ' !w-auto !py-1 !bg-slate-700 !text-white !border-slate-600'}
+          value={round.id}
+          onChange={(e) => navigate({ page: 'project', id: project.id, tab: 'detective', arg: e.target.value })}
+        >
+          {[...rounds].reverse().map((r) => (
+            <option key={r.id} value={r.id}>
+              R{r.number} · {r.name} ({r.stats.total})
+            </option>
+          ))}
+        </select>
+        <span className="text-xs text-slate-400 hidden md:inline">
+          Los comentarios que agregues se guardan en la plataforma y siguen a la interferencia en rondas futuras.
+        </span>
+      </div>
+      {tests === null ? (
+        <div className="p-10 flex items-center justify-center gap-2 text-slate-500">
+          <Loader2 className="w-5 h-5 animate-spin" /> Cargando ronda R{round.number}…
+        </div>
+      ) : (
+        <DetectiveWorkspace
+          key={round.id}
+          initialTests={tests}
+          initialSelectedClashId={clashId}
+          onPersistComment={async (clash, comment) => {
+            if (!canEdit) return toast.err('Tu rol es de solo lectura: el comentario no se guardó en la plataforma.');
+            try {
+              await addComment(project.id, clashMatchKey(clash), comment.body, userName || comment.author, round.number);
+            } catch (e) {
+              toast.err(e);
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+}

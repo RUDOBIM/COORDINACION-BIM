@@ -1,0 +1,387 @@
+import { supabase } from './supabase';
+import type { ClashComment, ClashResult, ClashTest } from '../types';
+import type { ClashLite, DbComment, Member, ModelRecord, Project, Round, RoundStats, Tracking } from './types';
+import { clashMatchKey, guessDiscipline } from './clashKey';
+import type { ImageMap } from '../utils/imageMatcher';
+
+const fail = (e: { message: string } | null) => {
+  if (e) throw new Error(e.message);
+};
+
+/** Lee todas las filas paginando de 1000 en 1000 (límite por defecto de la API). */
+export async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>): Promise<T[]> {
+  const out: T[] = [];
+  const page = 1000;
+  for (let from = 0; ; from += page) {
+    const { data, error } = await build(from, from + page - 1);
+    fail(error);
+    out.push(...(data ?? []));
+    if (!data || data.length < page) break;
+  }
+  return out;
+}
+
+// ---------------- Proyectos y equipo ----------------
+export async function listProjects(): Promise<Project[]> {
+  const { data, error } = await supabase.from('projects').select('*').order('created_at', { ascending: false });
+  fail(error);
+  return data as Project[];
+}
+
+export async function createProject(p: Partial<Project>): Promise<Project> {
+  const { data: u } = await supabase.auth.getUser();
+  const { data, error } = await supabase
+    .from('projects')
+    .insert({ ...p, created_by: u.user?.id })
+    .select()
+    .single();
+  fail(error);
+  return data as Project;
+}
+
+export async function updateProject(id: string, patch: Partial<Project>) {
+  const { error } = await supabase.from('projects').update(patch).eq('id', id);
+  fail(error);
+}
+
+export async function deleteProject(id: string) {
+  const { error } = await supabase.from('projects').delete().eq('id', id);
+  fail(error);
+}
+
+export async function myRole(projectId: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('my_role', { pid: projectId });
+  fail(error);
+  return data as string | null;
+}
+
+export async function listMembers(projectId: string): Promise<Member[]> {
+  const { data, error } = await supabase.from('project_members').select('*').eq('project_id', projectId).order('role');
+  fail(error);
+  return data as Member[];
+}
+
+export async function upsertMember(m: Partial<Member> & { project_id: string; email: string }) {
+  const { error } = await supabase
+    .from('project_members')
+    .upsert({ ...m, email: m.email.trim().toLowerCase() }, { onConflict: 'project_id,email' });
+  fail(error);
+}
+
+export async function removeMember(id: string) {
+  const { error } = await supabase.from('project_members').delete().eq('id', id);
+  fail(error);
+}
+
+// ---------------- Rondas ----------------
+export function computeRoundStats(tests: ClashTest[]): RoundStats {
+  const s: RoundStats = { total: 0, new: 0, active: 0, reviewed: 0, approved: 0, resolved: 0, tests: tests.length, byTest: {} };
+  tests.forEach((t) => {
+    s.byTest[t.name] = t.results.length;
+    t.results.forEach((r) => {
+      s.total++;
+      s[r.status]++;
+    });
+  });
+  return s;
+}
+
+export async function listRounds(projectId: string): Promise<Round[]> {
+  const { data, error } = await supabase.from('rounds').select('*').eq('project_id', projectId).order('number');
+  fail(error);
+  return data as Round[];
+}
+
+export async function deleteRound(id: string) {
+  const { error } = await supabase.from('rounds').delete().eq('id', id);
+  fail(error);
+}
+
+export interface SaveRoundInput {
+  projectId: string;
+  number: number;
+  name: string;
+  issuedAt: string;
+  notes?: string;
+  source: 'navisworks' | 'web';
+  tests: ClashTest[];
+  imageMap?: ImageMap;
+  disciplines: string[];
+  onProgress?: (msg: string, pct: number) => void;
+}
+
+/** Guarda una ronda completa: tests, interferencias, imágenes y crea/actualiza el seguimiento. */
+export async function saveRound(input: SaveRoundInput): Promise<Round> {
+  const { projectId, tests, onProgress } = input;
+  const p = (m: string, v: number) => onProgress?.(m, v);
+  p('Creando ronda…', 2);
+  const { data: round, error } = await supabase
+    .from('rounds')
+    .insert({
+      project_id: projectId,
+      number: input.number,
+      name: input.name,
+      issued_at: input.issuedAt,
+      notes: input.notes || null,
+      source: input.source,
+      stats: computeRoundStats(tests),
+    })
+    .select()
+    .single();
+  fail(error);
+
+  try {
+    // Imágenes: url (blob) -> File
+    const urlToFile = new Map<string, File>();
+    Object.values(input.imageMap ?? {}).forEach((e) => e.file && urlToFile.set(e.url, e.file));
+    const uploaded = new Map<string, string>();
+    const toUpload = new Set<string>();
+    tests.forEach((t) => t.results.forEach((r) => r.hasCustomImage && r.imageUrl && urlToFile.has(r.imageUrl) && toUpload.add(r.imageUrl)));
+    let n = 0;
+    for (const url of toUpload) {
+      const f = urlToFile.get(url)!;
+      const safe = f.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const path = `${projectId}/${round.id}/${n}_${safe}`;
+      const { error: upErr } = await supabase.storage.from('clash-images').upload(path, f, { upsert: true, contentType: f.type || 'image/jpeg' });
+      if (!upErr) uploaded.set(url, path);
+      n++;
+      if (n % 5 === 0) p(`Subiendo capturas ${n}/${toUpload.size}…`, 5 + (n / Math.max(1, toUpload.size)) * 35);
+    }
+
+    // Tests
+    p('Guardando tests…', 42);
+    const { data: testRows, error: tErr } = await supabase
+      .from('clash_tests')
+      .insert(
+        tests.map((t, i) => ({
+          round_id: round.id,
+          project_id: projectId,
+          name: t.name,
+          test_type: t.testType,
+          tolerance: t.tolerance ?? null,
+          units: t.units,
+          status: t.status ?? null,
+          summary: t.summary,
+          sort_order: i,
+        }))
+      )
+      .select('id,name');
+    fail(tErr);
+    const testId = new Map(testRows!.map((r: any) => [r.name, r.id]));
+
+    // Interferencias
+    const rows: any[] = [];
+    const keys = new Map<string, string>();
+    tests.forEach((t) =>
+      t.results.forEach((r, i) => {
+        const { imageUrl, rawXml, ...rest } = r;
+        const key = clashMatchKey(r);
+        keys.set(key, t.name);
+        rows.push({
+          round_id: round.id,
+          project_id: projectId,
+          test_id: testId.get(t.name),
+          test_name: t.name,
+          clash_key: key,
+          seq: i,
+          status: r.status,
+          distance: r.distance,
+          grid_location: r.gridLocation ?? null,
+          discipline1: guessDiscipline(r.item1, input.disciplines),
+          discipline2: guessDiscipline(r.item2, input.disciplines),
+          data: { ...rest, imagePath: imageUrl ? uploaded.get(imageUrl) ?? null : null },
+        });
+      })
+    );
+    const chunk = 400;
+    for (let i = 0; i < rows.length; i += chunk) {
+      const { error: cErr } = await supabase.from('clashes').insert(rows.slice(i, i + chunk));
+      fail(cErr);
+      p(`Guardando interferencias ${Math.min(i + chunk, rows.length)}/${rows.length}…`, 45 + ((i + chunk) / rows.length) * 45);
+    }
+
+    // Seguimiento: alta de nuevas llaves y actualización de last_round
+    p('Actualizando seguimiento…', 92);
+    const existing = await fetchAll<{ clash_key: string; tracking_status: string }>((a, b) =>
+      supabase.from('clash_tracking').select('clash_key,tracking_status').eq('project_id', projectId).range(a, b)
+    );
+    const have = new Map(existing.map((e) => [e.clash_key, e.tracking_status]));
+    const newOnes = [...keys.entries()]
+      .filter(([k]) => !have.has(k))
+      .map(([k, test]) => ({ project_id: projectId, clash_key: k, test_name: test, first_round: input.number, last_round: input.number }));
+    for (let i = 0; i < newOnes.length; i += chunk) {
+      const { error: e2 } = await supabase.from('clash_tracking').insert(newOnes.slice(i, i + chunk));
+      fail(e2);
+    }
+    // Las que reaparecen marcadas como resueltas se reabren
+    const reopened = [...keys.keys()].filter((k) => have.get(k) === 'resuelta' || have.get(k) === 'validada');
+    const seen = [...keys.keys()].filter((k) => have.has(k));
+    for (let i = 0; i < seen.length; i += 200) {
+      await supabase.from('clash_tracking').update({ last_round: input.number }).eq('project_id', projectId).in('clash_key', seen.slice(i, i + 200));
+    }
+    for (let i = 0; i < reopened.length; i += 200) {
+      await supabase.from('clash_tracking').update({ tracking_status: 'abierta' }).eq('project_id', projectId).in('clash_key', reopened.slice(i, i + 200));
+    }
+    p('Ronda guardada', 100);
+    return round as Round;
+  } catch (e) {
+    await supabase.from('rounds').delete().eq('id', round.id);
+    throw e;
+  }
+}
+
+/** Reconstruye los ClashTest de una ronda para el espacio Detective. */
+export async function loadRoundTests(round: Round): Promise<ClashTest[]> {
+  const { data: testRows, error } = await supabase.from('clash_tests').select('*').eq('round_id', round.id).order('sort_order');
+  fail(error);
+  const clashes = await fetchAll<any>((a, b) =>
+    supabase.from('clashes').select('test_name,clash_key,seq,data').eq('round_id', round.id).order('seq').range(a, b)
+  );
+  // capturas firmadas
+  const paths = clashes.map((c) => c.data?.imagePath).filter(Boolean) as string[];
+  const signed = new Map<string, string>();
+  for (let i = 0; i < paths.length; i += 200) {
+    const { data } = await supabase.storage.from('clash-images').createSignedUrls(paths.slice(i, i + 200), 60 * 60 * 8);
+    data?.forEach((d) => d.signedUrl && d.path && signed.set(d.path, d.signedUrl));
+  }
+  // comentarios de plataforma
+  const comments = await fetchAll<DbComment>((a, b) =>
+    supabase.from('clash_comments').select('*').eq('project_id', round.project_id).order('created_at').range(a, b)
+  );
+  const byKey = new Map<string, DbComment[]>();
+  comments.forEach((c) => byKey.set(c.clash_key, [...(byKey.get(c.clash_key) ?? []), c]));
+
+  return (testRows ?? []).map((t: any) => ({
+    name: t.name,
+    units: t.units ?? 'm',
+    testType: t.test_type ?? 'Hard',
+    status: t.status ?? undefined,
+    tolerance: t.tolerance ?? undefined,
+    summary: t.summary,
+    results: clashes
+      .filter((c) => c.test_name === t.name)
+      .map((c) => {
+        const d = c.data as ClashResult & { imagePath?: string };
+        const extra: ClashComment[] = (byKey.get(c.clash_key) ?? []).map((m) => ({
+          id: `db-${m.id}`,
+          author: m.author_name ?? 'Usuario',
+          date: new Date(m.created_at).toLocaleString('es-MX'),
+          body: (m.round_number ? `[R${m.round_number}] ` : '') + m.body,
+          statusChange: undefined,
+        }));
+        return {
+          ...d,
+          imageUrl: d.imagePath ? signed.get(d.imagePath) : undefined,
+          hasCustomImage: !!(d.imagePath && signed.get(d.imagePath)),
+          comments: [...(d.comments ?? []), ...extra],
+        } as ClashResult;
+      }),
+  }));
+}
+
+export async function loadProjectClashes(projectId: string): Promise<ClashLite[]> {
+  return fetchAll<ClashLite>((a, b) =>
+    supabase
+      .from('clashes')
+      .select('round_id,clash_key,status,test_name,discipline1,discipline2,grid_location,distance')
+      .eq('project_id', projectId)
+      .range(a, b)
+  );
+}
+
+export async function loadClashDetail(roundId: string, key: string): Promise<ClashResult | null> {
+  const { data } = await supabase.from('clashes').select('data').eq('round_id', roundId).eq('clash_key', key).limit(1).maybeSingle();
+  return (data?.data as ClashResult) ?? null;
+}
+
+// ---------------- Seguimiento ----------------
+export async function listTracking(projectId: string): Promise<Tracking[]> {
+  return fetchAll<Tracking>((a, b) => supabase.from('clash_tracking').select('*').eq('project_id', projectId).range(a, b));
+}
+
+export async function updateTracking(projectId: string, keys: string[], patch: Partial<Tracking>) {
+  for (let i = 0; i < keys.length; i += 200) {
+    const { error } = await supabase
+      .from('clash_tracking')
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .eq('project_id', projectId)
+      .in('clash_key', keys.slice(i, i + 200));
+    fail(error);
+  }
+}
+
+// ---------------- Comentarios ----------------
+export async function listComments(projectId: string, key?: string): Promise<DbComment[]> {
+  let q = supabase.from('clash_comments').select('*').eq('project_id', projectId).order('created_at');
+  if (key) q = q.eq('clash_key', key);
+  const { data, error } = await q;
+  fail(error);
+  return data as DbComment[];
+}
+
+export async function addComment(projectId: string, key: string, body: string, authorName: string, roundNumber?: number, statusChange?: string) {
+  const { data: u } = await supabase.auth.getUser();
+  const { error } = await supabase.from('clash_comments').insert({
+    project_id: projectId,
+    clash_key: key,
+    body,
+    author_id: u.user?.id,
+    author_name: authorName,
+    round_number: roundNumber ?? null,
+    status_change: statusChange ?? null,
+  });
+  fail(error);
+}
+
+// ---------------- Modelos ----------------
+export async function listModels(projectId: string): Promise<ModelRecord[]> {
+  const { data, error } = await supabase.from('models').select('*').eq('project_id', projectId).order('created_at', { ascending: false });
+  fail(error);
+  return data as ModelRecord[];
+}
+
+export async function addModelFromFile(projectId: string, file: File, discipline: string, version: string, onProgress?: (m: string) => void) {
+  const ext = file.name.split('.').pop()!.toLowerCase();
+  const format = ext === 'ifc' ? 'ifc' : ext === 'gltf' ? 'gltf' : 'glb';
+  const path = `${projectId}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+  onProgress?.('Subiendo archivo…');
+  const { error: upErr } = await supabase.storage.from('models').upload(path, file, { upsert: false, contentType: 'application/octet-stream' });
+  fail(upErr);
+  const { error } = await supabase.from('models').insert({
+    project_id: projectId,
+    name: file.name.replace(/\.[^.]+$/, ''),
+    discipline: discipline || null,
+    format,
+    storage_path: path,
+    size_bytes: file.size,
+    version_label: version || null,
+  });
+  fail(error);
+}
+
+export async function addModelFromUrl(projectId: string, name: string, url: string, discipline: string, version: string) {
+  const lower = url.toLowerCase().split('?')[0];
+  const format = lower.endsWith('.ifc') ? 'ifc' : lower.endsWith('.gltf') ? 'gltf' : 'glb';
+  const { error } = await supabase.from('models').insert({
+    project_id: projectId,
+    name,
+    discipline: discipline || null,
+    format,
+    external_url: url.trim(),
+    version_label: version || null,
+  });
+  fail(error);
+}
+
+export async function deleteModel(m: ModelRecord) {
+  if (m.storage_path) await supabase.storage.from('models').remove([m.storage_path]);
+  const { error } = await supabase.from('models').delete().eq('id', m.id);
+  fail(error);
+}
+
+export async function modelUrl(m: ModelRecord): Promise<string> {
+  if (m.external_url) return m.external_url;
+  const { data, error } = await supabase.storage.from('models').createSignedUrl(m.storage_path!, 60 * 60 * 4);
+  fail(error);
+  return data!.signedUrl;
+}

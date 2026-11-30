@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+@media print {
+  body {
+    background-color: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  /* Hide background dashboard elements when printing */
+  #clash-dashboard-root > *:not(#pdf-report-modal) {
+    display: none !important;
+  }
+
+  #pdf-report-modal {
+    position: static !important;
+    background: transparent !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  #pdf-report-modal > div {
+    max-width: 100% !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  /* Hide modal toolbars in print */
+  #pdf-report-modal header,
+  #pdf-report-modal .bg-slate-900,
+  #pdf-report-modal .bg-white.border-b {
+    display: none !important;
+  }
+
+  #printable-report-document {
+    padding: 0 !important;
+    background: transparent !important;
+  }
+
+  #printable-report-document > div {
+    box-shadow: none !important;
+    border: none !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+
+  @page {
+    size: letter portrait;
+    margin: 12mm;
+  }
+}
