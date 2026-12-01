@@ -389,17 +389,16 @@ namespace BIMLoading.WebToXml
             }
             string outPath;
             bool onlySel = false;
-            if (silent) { outPath = parameters[0]; Trace = outPath + ".trace"; }
+            double cell = 0.01; // simplificación: tamaño de celda en m (0 = exacta)
+            if (silent)
+            {
+                outPath = parameters[0]; Trace = outPath + ".trace";
+                if (parameters.Length > 1) { double mm; if (double.TryParse(parameters[1], NumberStyles.Float, CultureInfo.InvariantCulture, out mm)) cell = mm / 1000.0; }
+            }
             else
             {
                 int selCount = doc.CurrentSelection.SelectedItems.Count;
-                DialogResult scope = DialogResult.Yes;
-                if (selCount > 0)
-                {
-                    scope = MessageBox.Show("Hay " + selCount + " elemento(s) seleccionado(s).\n\nSí = exportar SOLO la selección\nNo = exportar todo el modelo visible", "BIM Loading · Exportar GLB", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-                    if (scope == DialogResult.Cancel) return 0;
-                    onlySel = scope == DialogResult.Yes;
-                }
+                if (!AskOptions(selCount, out onlySel, out cell)) return 0;
                 SaveFileDialog dlg = new SaveFileDialog();
                 dlg.Title = "Exportar GLB para la plataforma de coordinación";
                 dlg.Filter = "Modelo GLB (*.glb)|*.glb";
@@ -409,6 +408,7 @@ namespace BIMLoading.WebToXml
                 if (dlg.ShowDialog() != DialogResult.OK) return 0;
                 outPath = dlg.FileName;
             }
+            Cell = cell;
 
             DateTime t0 = DateTime.Now;
             Progress prog = Autodesk.Navisworks.Api.Application.BeginProgress("BIM Loading · Exportar GLB", "Leyendo geometría…");
@@ -431,6 +431,78 @@ namespace BIMLoading.WebToXml
             if (silent) File.WriteAllText(outPath + ".log", report);
             else MessageBox.Show(report, "BIM Loading · Exportar GLB", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
+        }
+
+        private static double Cell = 0.01;
+
+        /// <summary>Ventana de opciones: alcance y calidad (simplificación).</summary>
+        private static bool AskOptions(int selCount, out bool onlySel, out double cell)
+        {
+            Form f = new Form();
+            f.Text = "BIM Loading · Exportar GLB";
+            f.FormBorderStyle = FormBorderStyle.FixedDialog; f.StartPosition = FormStartPosition.CenterScreen;
+            f.MinimizeBox = false; f.MaximizeBox = false;
+            f.ClientSize = new System.Drawing.Size(470, 300);
+            f.Font = new System.Drawing.Font("Segoe UI", 9f);
+            GroupBox g1 = new GroupBox(); g1.Text = "Qué exportar"; g1.SetBounds(12, 10, 446, 74);
+            RadioButton rAll = new RadioButton(); rAll.Text = "Todo el modelo visible (lo oculto no se exporta)"; rAll.SetBounds(12, 20, 420, 22); rAll.Checked = true;
+            RadioButton rSel = new RadioButton(); rSel.Text = "Solo la selección (" + selCount + " elemento(s))"; rSel.SetBounds(12, 44, 420, 22); rSel.Enabled = selCount > 0;
+            g1.Controls.AddRange(new Control[] { rAll, rSel });
+            GroupBox g2 = new GroupBox(); g2.Text = "Calidad (tamaño del archivo)"; g2.SetBounds(12, 92, 446, 150);
+            RadioButton q0 = new RadioButton(); q0.Text = "Exacta — geometría completa (archivo más pesado)"; q0.SetBounds(12, 20, 420, 22);
+            RadioButton q1 = new RadioButton(); q1.Text = "Media — simplifica detalles menores de 1 cm (recomendada)"; q1.SetBounds(12, 44, 420, 22); q1.Checked = true;
+            RadioButton q2 = new RadioButton(); q2.Text = "Ligera — simplifica detalles menores de 3 cm"; q2.SetBounds(12, 68, 420, 22);
+            RadioButton q3 = new RadioButton(); q3.Text = "Muy ligera — simplifica detalles menores de 10 cm"; q3.SetBounds(12, 92, 420, 22);
+            Label note = new Label(); note.Text = "Tornillos, roscas, perfiles curvos y lámina se reducen; las cajas y muros quedan exactos."; note.SetBounds(12, 118, 425, 22); note.ForeColor = System.Drawing.Color.DimGray;
+            g2.Controls.AddRange(new Control[] { q0, q1, q2, q3, note });
+            Button ok = new Button(); ok.Text = "Exportar…"; ok.SetBounds(250, 256, 100, 30); ok.DialogResult = DialogResult.OK;
+            Button cancel = new Button(); cancel.Text = "Cancelar"; cancel.SetBounds(358, 256, 100, 30); cancel.DialogResult = DialogResult.Cancel;
+            f.AcceptButton = ok; f.CancelButton = cancel;
+            f.Controls.AddRange(new Control[] { g1, g2, ok, cancel });
+            bool res = f.ShowDialog() == DialogResult.OK;
+            onlySel = rSel.Checked;
+            cell = q0.Checked ? 0 : q1.Checked ? 0.01 : q2.Checked ? 0.03 : 0.10;
+            return res;
+        }
+
+        /// <summary>
+        /// Simplificación por agrupación de vértices: junta los vértices que caen en la misma celda (y con normal
+        /// parecida) y elimina los triángulos que quedan degenerados o repetidos. Las caras planas grandes no cambian.
+        /// </summary>
+        private static void Simplify(Prim p, double cell)
+        {
+            int vc = p.Pos.Count / 3;
+            if (cell <= 0 || vc < 24) return;
+            Dictionary<VKey, int> map = new Dictionary<VKey, int>();
+            int[] remap = new int[vc];
+            List<float> pos = new List<float>(), nrm = new List<float>();
+            for (int i = 0; i < vc; i++)
+            {
+                VKey k;
+                k.X = (int)Math.Floor(p.Pos[i * 3] / cell); k.Y = (int)Math.Floor(p.Pos[i * 3 + 1] / cell); k.Z = (int)Math.Floor(p.Pos[i * 3 + 2] / cell);
+                k.NX = (int)Math.Round(p.Nrm[i * 3] * 1.5); k.NY = (int)Math.Round(p.Nrm[i * 3 + 1] * 1.5); k.NZ = (int)Math.Round(p.Nrm[i * 3 + 2] * 1.5);
+                int j;
+                if (!map.TryGetValue(k, out j))
+                {
+                    j = pos.Count / 3; map[k] = j;
+                    pos.Add(p.Pos[i * 3]); pos.Add(p.Pos[i * 3 + 1]); pos.Add(p.Pos[i * 3 + 2]);
+                    nrm.Add(p.Nrm[i * 3]); nrm.Add(p.Nrm[i * 3 + 1]); nrm.Add(p.Nrm[i * 3 + 2]);
+                }
+                remap[i] = j;
+            }
+            if (pos.Count / 3 == vc) return; // nada que simplificar
+            // posición del vértice de cada celda = la del primero (las esquinas exactas se conservan)
+            List<int> idx = new List<int>(p.Idx.Count);
+            HashSet<long> seen = new HashSet<long>();
+            for (int t = 0; t + 2 < p.Idx.Count; t += 3)
+            {
+                int a = remap[p.Idx[t]], b = remap[p.Idx[t + 1]], c = remap[p.Idx[t + 2]];
+                if (a == b || b == c || a == c) continue;
+                int lo = Math.Min(a, Math.Min(b, c)), hi = Math.Max(a, Math.Max(b, c)), mid = a + b + c - lo - hi;
+                if (hi < (1 << 21) && !seen.Add((long)lo | ((long)mid << 21) | ((long)hi << 42))) continue; // triángulo repetido
+                idx.Add(a); idx.Add(b); idx.Add(c);
+            }
+            p.Pos = pos; p.Nrm = nrm; p.Idx = idx;
         }
 
         private static string Trace;
@@ -489,6 +561,12 @@ namespace BIMLoading.WebToXml
             }
             order = full;
             if (order.Count == 0) throw new Exception("No se generó geometría.");
+
+            // simplificación (según la calidad elegida)
+            long beforeSimp = 0, afterSimp = 0;
+            if (Cell > 0)
+                foreach (Elem e in order)
+                    foreach (Prim p in e.Prims.Values) { beforeSimp += p.Idx.Count / 3; Simplify(p, Cell); afterSimp += p.Idx.Count / 3; }
 
             // elementos gigantes (p. ej. un armado completo como un solo objeto): se exportan como su caja
             // para que el GLB sea manejable en el navegador; se listan en el resumen
@@ -560,6 +638,8 @@ namespace BIMLoading.WebToXml
             string s = (parts.Count == 1 ? "GLB exportado:" : "GLB exportado en " + parts.Count + " partes (máx. 50 MB c/u para la plataforma):") + files +
                 "\n\nElementos: " + order.Count.ToString("N0") + " (" + withId.ToString("N0") + " con Element ID)\nTriángulos: " + col.Triangles.ToString("N0") + (exported < col.Triangles ? " (exportados: " + exported.ToString("N0") + ")" : "") +
                 "\n\nCategorías más pesadas (triángulos):" + top + "\n\nElementos más pesados:" + topEl;
+            if (Cell > 0 && beforeSimp > 0)
+                s += "\n\nSimplificación (detalles < " + (Cell * 100).ToString("0", CultureInfo.InvariantCulture) + " cm): " + beforeSimp.ToString("N0") + " → " + afterSimp.ToString("N0") + " triángulos";
             if (boxed.Length > 0)
                 s += "\n\nElementos demasiado pesados exportados solo como su caja (ocúltalos en Navisworks si no los necesitas):" + boxed;
             if (exported > 3000000)
