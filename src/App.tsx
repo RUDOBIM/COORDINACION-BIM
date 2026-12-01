@@ -94,13 +94,14 @@ export interface DetectiveWorkspaceProps {
   /** Geometría real de la interferencia para la ventana «Intersección 3D» */
   renderClashGeometry?: (clash: ClashResult, snapRef: React.MutableRefObject<((o?: { blob?: boolean; w?: number; h?: number }) => any) | undefined>) => React.ReactNode | null;
   /** guarda el snapshot anotado de «Intersección 3D» como Extraordinario (devuelve su clave, p. ej. EXT-003) */
+  reviewStore?: { load: (clash: ClashResult) => Promise<import('./components/ClashVolume3DModal').ReviewData | null>; save: (clash: ClashResult, r: import('./components/ClashVolume3DModal').ReviewData) => Promise<void> };
   onSaveExtraordinary?: (clash: ClashResult, p: { image: Blob; annotations: import('./components/AnnotationLayer').Annotation[]; fileHandle?: any }) => Promise<string | void>;
   /** nombre del usuario para las anotaciones */
   authorName?: string;
   renderModelsViewer?: (p: { clashes: ClashResult[]; selectedClash: ClashResult | null; onSelectClash: (c: ClashResult) => void; units?: string; compact?: boolean; toolbarExtra?: React.ReactNode; onOpenComments?: (c: ClashResult) => void }) => React.ReactNode;
 }
 
-export default function App({ initialTests, initialSelectedClashId, onPersistComment, renderModelsViewer, renderClashGeometry, teamMembers, canEditFields, canEditComments, onPersistClashEdit, onPersistCommentEdit, onSaveExtraordinary, authorName }: DetectiveWorkspaceProps = {}) {
+export default function App({ initialTests, initialSelectedClashId, onPersistComment, renderModelsViewer, renderClashGeometry, teamMembers, canEditFields, canEditComments, onPersistClashEdit, onPersistCommentEdit, onSaveExtraordinary, authorName, reviewStore }: DetectiveWorkspaceProps = {}) {
   // State: Loaded Tests from XML
   const [tests, setTests] = useState<ClashTest[]>(initialTests ?? []);
   const pendingFocusRef = useRef<string | undefined>(initialSelectedClashId);
@@ -1136,6 +1137,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
           clash={selectedClash}
           renderRealGeometry={renderClashGeometry ? (snap) => renderClashGeometry(selectedClash, snap) : undefined}
           onSaveExtraordinary={onSaveExtraordinary ? (p) => onSaveExtraordinary(selectedClash, p) : undefined}
+          reviewStore={reviewStore ? { load: () => reviewStore.load(selectedClash), save: (r) => reviewStore.save(selectedClash, r) } : undefined}
           authorName={authorName}
           onClose={() => setIsImageModalOpen(false)}
           statusColors={STATUS_COLORS}

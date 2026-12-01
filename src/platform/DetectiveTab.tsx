@@ -12,6 +12,7 @@ import { RoundModelsViewer } from './RoundModelsViewer';
 import { ClashRealGeometry } from './ClashRealGeometry';
 import { clashGeometry } from './roundModelStore';
 import { createExtra, extCode } from './extraordinaries';
+import { loadReview, saveReview } from './reviews';
 
 /** arg = "<roundId>" o "<roundId>~<clashId>" */
 export function DetectiveTab({ arg }: { arg?: string }) {
@@ -74,6 +75,13 @@ export function DetectiveTab({ arg }: { arg?: string }) {
           )}
           teamMembers={team}
           authorName={userName}
+          reviewStore={{
+            load: (clash) => loadReview(project.id, round.id, clashMatchKey(clash)),
+            save: async (clash, r) => {
+              if (!canEdit) return;
+              await saveReview(project.id, round.id, clashMatchKey(clash), r, userName);
+            },
+          }}
           onSaveExtraordinary={
             canEdit
               ? async (clash, p) => {

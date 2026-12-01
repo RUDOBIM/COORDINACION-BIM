@@ -14,7 +14,10 @@ interface ClashVolume3DModalProps {
   authorName?: string;
   /** guarda el snapshot anotado como «Extraordinario» (plataforma) */
   onSaveExtraordinary?: (p: { image: Blob; annotations: Annotation[]; fileHandle?: any }) => Promise<string | void>;
+  /** guarda/recupera la revisión (anotaciones + vista) del clash */
+  reviewStore?: { load: () => Promise<ReviewData | null>; save: (r: ReviewData) => Promise<void> };
 }
+export type ReviewData = { annotations: Annotation[]; camera: { p: [number, number, number]; t: [number, number, number] } | null; updated_by_name?: string | null; updated_at?: string };
 
 export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
   clash,
@@ -23,6 +26,7 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
   renderRealGeometry,
   authorName,
   onSaveExtraordinary,
+  reviewStore,
 }) => {
   const realSnap = useRef<((o?: { blob?: boolean; w?: number; h?: number }) => any) | undefined>(undefined);
   // ---- anotaciones
@@ -36,6 +40,59 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const lastAuthor = useRef(authorName || '');
+  // ---- revisión persistente (se conserva al cerrar y volver a abrir el visor)
+  const cam = useRef<ReviewData['camera']>(null);
+  const [revLoaded, setRevLoaded] = useState(!reviewStore);
+  const [revState, setRevState] = useState<'' | 'guardando' | 'guardada' | 'error'>('');
+  const [revInfo, setRevInfo] = useState<string>('');
+  const getView = () => ((realSnap.current as any)?.getView?.() ?? null) as ReviewData['camera'];
+  const goToReviewView = () => {
+    const c = cam.current;
+    if (c && (realSnap.current as any)?.setView) (realSnap.current as any).setView(c);
+  };
+  useEffect(() => {
+    if (!reviewStore) return;
+    let alive = true;
+    reviewStore
+      .load()
+      .then((r) => {
+        if (!alive) return;
+        if (r) {
+          setAnns(r.annotations || []);
+          cam.current = r.camera ?? null;
+          if (r.updated_by_name) setRevInfo(`${r.updated_by_name}${r.updated_at ? ' · ' + new Date(r.updated_at).toLocaleString() : ''}`);
+          // espera a que el visor real esté listo para poner la vista de la revisión
+          let tries = 0;
+          const t = setInterval(() => {
+            if ((realSnap.current as any)?.setView || ++tries > 40) {
+              clearInterval(t);
+              goToReviewView();
+            }
+          }, 100);
+        }
+      })
+      .catch(() => {})
+      .finally(() => alive && setRevLoaded(true));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const firstSave = useRef(true);
+  useEffect(() => {
+    if (!reviewStore || !revLoaded) return;
+    if (firstSave.current) {
+      firstSave.current = false;
+      return;
+    }
+    setRevState('guardando');
+    const t = setTimeout(() => {
+      reviewStore
+        .save({ annotations: anns, camera: anns.length ? cam.current : null })
+        .then(() => setRevState('guardada'))
+        .catch(() => setRevState('error'));
+    }, 500);
+    return () => clearTimeout(t);
+  }, [anns, revLoaded]);
 
   /** imagen de la vista actual + anotaciones */
   const composite = async (): Promise<Blob> => {
@@ -382,6 +439,7 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
                 onCancel={() => setPending(null)}
                 onSave={(v) => {
                   lastAuthor.current = v.author;
+                  cam.current = getView() ?? cam.current;
                   setAnns((l) => [...l, { ...pending, status: v.status, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), n: (l[l.length - 1]?.n ?? 0) + 1, author: v.author, comment: v.comment, created_at: new Date().toISOString() }]);
                   setPending(null);
                   setSaved(null);
@@ -506,7 +564,15 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
             {/* Anotaciones */}
             {anns.length > 0 && (
               <div className="bg-white rounded-lg border border-slate-300 overflow-hidden">
-                <div className="px-3 py-1.5 text-[10px] uppercase font-bold text-slate-500 border-b flex items-center gap-1.5"><MessageSquare className="w-3 h-3" /> Anotaciones ({anns.length})</div>
+                <div className="px-3 py-1.5 text-[10px] uppercase font-bold text-slate-500 border-b flex items-center gap-1.5"><MessageSquare className="w-3 h-3" /> Anotaciones ({anns.length})
+                  <span className="ml-auto normal-case font-normal">
+                    {revState === 'guardando' ? 'Guardando…' : revState === 'guardada' ? 'Revisión guardada ✓' : revState === 'error' ? <span className="text-red-600">No se pudo guardar</span> : ''}
+                  </span>
+                  {cam.current && realView && (
+                    <button onClick={goToReviewView} className="normal-case font-semibold text-blue-600 hover:underline" title="Regresa la cámara a la vista donde se hicieron las anotaciones">Vista de revisión</button>
+                  )}
+                </div>
+                {revInfo && <div className="px-3 pt-1 text-[10px] text-slate-400">Última revisión: {revInfo}</div>}
                 {anns.map((a) => (
                   <div key={a.id} onMouseEnter={() => setHl(a.id)} onMouseLeave={() => setHl(null)} className="flex items-start gap-2 px-3 py-2 border-b last:border-0 hover:bg-slate-50">
                     <span className="w-6 h-6 rounded-full text-white text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: ANN_STATUS[a.status].color }}>{a.n}</span>

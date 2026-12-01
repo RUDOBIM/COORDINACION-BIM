@@ -61,8 +61,8 @@ export function ClashRealGeometry({ roundId, clash, snapRef }: { roundId: string
     v.fitBox(box, 1.7);
     setStats(`${geo.a ? geo.a.name : '—'} × ${geo.b ? geo.b.name : '—'} · ${n} elementos de contexto`);
 
-    if (snapRef)
-      snapRef.current = async (o?: { blob?: boolean; w?: number; h?: number }) => {
+    if (snapRef) {
+      const fn: any = async (o?: { blob?: boolean; w?: number; h?: number }) => {
         if (o?.blob) return v.snapshot(o.w ?? 1600, o.h ?? 1000, 'image/png');
         const blob = await v.snapshot(1600, 1000, 'image/png');
         const a = document.createElement('a');
@@ -70,6 +70,20 @@ export function ClashRealGeometry({ roundId, clash, snapRef }: { roundId: string
         a.download = `${clash.name}_3D_real.png`;
         a.click();
       };
+      // vista de cámara (para conservar la revisión con sus anotaciones)
+      fn.getView = () => ({ p: v.camera.position.toArray(), t: v.controls.target.toArray() });
+      fn.setView = (c: { p: number[]; t: number[] }) => {
+        v.camera.position.fromArray(c.p);
+        v.controls.target.fromArray(c.t);
+        const d = v.camera.position.distanceTo(v.controls.target);
+        v.camera.near = Math.max(0.01, d / 1000);
+        v.camera.far = d * 50 + 1000;
+        v.camera.updateProjectionMatrix();
+        v.controls.update();
+        v.render();
+      };
+      snapRef.current = fn;
+    }
     return () => {
       ghost.dispose();
       v.dispose();
