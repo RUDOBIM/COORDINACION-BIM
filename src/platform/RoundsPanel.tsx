@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useProject } from './ProjectShell';
-import { CLOUD_LIMIT, deleteRound, loadRoundTests, MODEL_FILE_RE, saveRound, setRoundModels, uploadRoundModels, VIEWABLE_RE } from './api';
+import { CLOUD_LIMIT, deleteRound, loadRoundTests, MODEL_FILE_RE, replaceRoundReport, saveRound, setRoundModels, uploadRoundModels, VIEWABLE_RE } from './api';
 import { guessDiscipline } from './clashKey';
 import { ArchiveCard, useArchive } from './ArchiveCard';
 import { ensurePermission, roundFolderName, safeName, writeRoundArchive } from './archive';
@@ -22,6 +22,8 @@ export function RoundsPanel() {
   const archive = useArchive();
   const [exporting, setExporting] = useState<{ id: string; msg: string } | null>(null);
   const [attachTo, setAttachTo] = useState<Round | null>(null);
+  const [xmlFor, setXmlFor] = useState<Round | null>(null);
+  const [modelsFor, setModelsFor] = useState<Round | null>(null);
 
   const exportRound = async (r: Round) => {
     if (!archive.handle) return;
@@ -120,6 +122,17 @@ export function RoundsPanel() {
                     <td className="text-right tabular-nums">{r.stats.resolved}</td>
                     <td className="text-right whitespace-nowrap">
                       {canCoordinate && (
+                        <Button size="sm" variant="outline" className="mr-1" title="Cargar o reemplazar el reporte XML de esta ronda" onClick={() => setXmlFor(r)}>
+                          <FileCode2 className="w-3.5 h-3.5 text-blue-600" /> XML
+                        </Button>
+                      )}
+                      {canCoordinate && (
+                        <Button size="sm" variant="outline" className="mr-1" title="Cargar modelos (IFC, GLB o FBX) a esta ronda" onClick={() => setModelsFor(r)}>
+                          <Box className="w-3.5 h-3.5 text-violet-600" /> Modelos
+                          {(r.models?.length ?? 0) > 0 && <span className="ml-0.5 text-[10px] bg-violet-100 text-violet-700 rounded px-1">{r.models!.length}</span>}
+                        </Button>
+                      )}
+                      {canCoordinate && (
                         <Button
                           size="sm"
                           variant="outline"
@@ -174,6 +187,8 @@ export function RoundsPanel() {
       </Card>
       {open && <NewRoundModal archive={archive} onClose={() => setOpen(false)} />}
       {attachTo && <AttachFolderModal round={attachTo} onClose={() => setAttachTo(null)} />}
+      {xmlFor && <RoundXmlModal round={xmlFor} onClose={() => setXmlFor(null)} />}
+      {modelsFor && <RoundModelsModal round={modelsFor} onClose={() => setModelsFor(null)} />}
       {exporting && <div className="text-xs text-sky-700">{exporting.msg}</div>}
     </div>
   );
@@ -516,6 +531,189 @@ function AttachFolderModal({ round, onClose }: { round: Round; onClose: () => vo
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={onClose} disabled={!!progress}>Cancelar</Button>
           <Button onClick={apply} loading={!!progress} disabled={!matches || (!models.length && !matches.length)}>Agregar a la ronda</Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ---------------- Botón XML: cargar / reemplazar el reporte de una ronda ----------------
+function RoundXmlModal({ round, onClose }: { round: Round; onClose: () => void }) {
+  const { project, reloadRounds, toast } = useProject();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const dirRef = useRef<HTMLInputElement>(null);
+  const [tests, setTests] = useState<ClashTest[]>([]);
+  const [imageMap, setImageMap] = useState<ImageMap>({});
+  const [info, setInfo] = useState('');
+  const [errors, setErrors] = useState<string[]>([]);
+  const [progress, setProgress] = useState<{ msg: string; pct: number } | null>(null);
+
+  const read = async (fl: File[]) => {
+    const xmls = fl.filter((f) => f.name.toLowerCase().endsWith('.xml'));
+    const imgs = fl.filter((f) => /\.(jpe?g|png|webp|bmp|gif)$/i.test(f.name));
+    const map = imgs.length ? buildImageMap(imgs) : {};
+    const errs: string[] = [];
+    const parsed: ClashTest[] = [];
+    for (const f of xmls) {
+      try {
+        const r = parseNavisworksXML(await f.text());
+        if (r.error) errs.push(`${f.name}: ${r.error}`);
+        else if (!r.tests.length) errs.push(`${f.name}: el XML no contiene tests de Clash Detective.`);
+        else parsed.push(...r.tests);
+      } catch (e: any) {
+        errs.push(`${f.name}: ${e?.message ?? e}`);
+      }
+    }
+    if (!xmls.length) errs.push('No se encontró ningún archivo .xml. Exporta el reporte de Clash Detective con Formato = «XML».');
+    setErrors(errs);
+    setImageMap(map);
+    setTests(applyImagesToTests(parsed, map));
+    setInfo(`${xmls.length} XML · ${imgs.length} imagen(es)`);
+  };
+
+  const total = tests.reduce((s2, t) => s2 + t.results.length, 0);
+  const withImg = tests.reduce((s2, t) => s2 + t.results.filter((r) => r.hasCustomImage).length, 0);
+
+  const apply = async () => {
+    try {
+      await replaceRoundReport({ round, tests, imageMap, disciplines: project.disciplines, onProgress: (msg, pct) => setProgress({ msg, pct }) });
+      await reloadRounds();
+      toast.ok(`R${round.number}: reporte XML actualizado (${total} interferencias).`);
+      onClose();
+    } catch (e) {
+      setProgress(null);
+      toast.err(e);
+    }
+  };
+
+  return (
+    <Modal title={`Cargar XML · R${round.number} · ${round.name}`} onClose={progress ? () => undefined : onClose}>
+      <div className="flex flex-col gap-3 text-sm">
+        <p className="text-slate-600">
+          Elige el reporte <b>XML</b> de Clash Detective de esta ronda. Puedes elegir solo el archivo, o la <b>carpeta</b> del reporte para incluir también sus imágenes.
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          <Button variant="outline" onClick={() => fileRef.current?.click()}><FileCode2 className="w-4 h-4" /> Archivo XML</Button>
+          <Button variant="outline" onClick={() => dirRef.current?.click()}><FolderOpen className="w-4 h-4" /> Carpeta (XML + imágenes)</Button>
+        </div>
+        <input ref={fileRef} type="file" accept=".xml" multiple className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; read(fl); }} />
+        <input ref={dirRef} type="file" multiple className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; read(fl); }} />
+        {info && (
+          <div className="rounded-lg border bg-slate-50 p-3 text-xs flex flex-col gap-1">
+            <div>Archivos leídos: {info}</div>
+            {tests.length > 0 && <div><b>{tests.length}</b> test(s) · <b>{total}</b> interferencias · <b>{withImg}</b> con captura</div>}
+            {errors.map((e) => <div key={e} className="text-red-600">{e}</div>)}
+          </div>
+        )}
+        {tests.length > 0 && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
+            Se reemplazará el reporte actual de R{round.number} ({round.stats.total} interferencias) por este XML. Los comentarios, asignaciones y el seguimiento se conservan;
+            las capturas anteriores se mantienen en las interferencias que no traigan imagen nueva.
+          </div>
+        )}
+        {progress && <Progress pct={progress.pct} label={progress.msg} />}
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose} disabled={!!progress}>Cancelar</Button>
+          <Button onClick={apply} loading={!!progress} disabled={!tests.length}>Reemplazar reporte</Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ---------------- Botón Modelos: elegir formato y cargar modelos a una ronda ----------------
+const MODEL_FORMATS = [
+  { id: 'ifc', label: 'IFC', accept: '.ifc', desc: 'Modelo BIM abierto (Revit → Exportar IFC). Conserva GUID y propiedades.' },
+  { id: 'glb', label: 'GLB / GLTF', accept: '.glb,.gltf', desc: 'Modelo ligero para web. Rápido de abrir en el visor.' },
+  { id: 'fbx', label: 'FBX', accept: '.fbx', desc: 'Exportado desde Navisworks o Revit. Conserva la jerarquía de elementos.' },
+] as const;
+
+function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => void }) {
+  const { project, reloadRounds, toast } = useProject();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [fmt, setFmt] = useState<(typeof MODEL_FORMATS)[number]['id'] | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [progress, setProgress] = useState<{ msg: string; pct: number } | null>(null);
+  const current = MODEL_FORMATS.find((f) => f.id === fmt);
+  const exts = current ? current.accept.split(',') : [];
+
+  const pick = (fl: File[]) => {
+    const ok = fl.filter((f) => exts.some((x) => f.name.toLowerCase().endsWith(x)));
+    if (ok.length < fl.length) toast.err(`Se ignoraron ${fl.length - ok.length} archivo(s) que no son ${current?.label}.`);
+    setFiles((p) => [...p.filter((x) => !ok.some((n) => n.name === x.name)), ...ok]);
+  };
+
+  const big = files.filter((f) => f.size > CLOUD_LIMIT);
+
+  const apply = async () => {
+    try {
+      const list = await uploadRoundModels(
+        project.id,
+        round.id,
+        files.map((f) => ({ name: f.name, blob: f, discipline: guessDiscipline({ path: [f.name], properties: [], id: '' } as any, project.disciplines) })),
+        true,
+        (msg, pct) => setProgress({ msg, pct })
+      );
+      const prev: RoundModel[] = round.models ?? [];
+      await setRoundModels(round.id, [...prev.filter((p) => !list.some((n) => n.name === p.name)), ...list]);
+      await reloadRounds();
+      toast.ok(`R${round.number}: ${list.length} modelo(s) ${current?.label} agregado(s).`);
+      onClose();
+    } catch (e) {
+      setProgress(null);
+      toast.err(e);
+    }
+  };
+
+  return (
+    <Modal title={`Cargar modelos · R${round.number} · ${round.name}`} onClose={progress ? () => undefined : onClose}>
+      <div className="flex flex-col gap-3 text-sm">
+        <div className="text-xs font-bold text-slate-600 uppercase tracking-wide">1 · Elige el formato</div>
+        <div className="grid grid-cols-3 gap-2">
+          {MODEL_FORMATS.map((f) => (
+            <button
+              key={f.id}
+              onClick={() => { setFmt(f.id); setFiles([]); }}
+              className={`rounded-lg border-2 p-3 text-left transition ${fmt === f.id ? 'border-violet-600 bg-violet-50' : 'border-slate-200 hover:border-violet-300'}`}
+            >
+              <div className="flex items-center gap-1.5 font-bold text-slate-800"><Box className="w-4 h-4 text-violet-600" /> {f.label}</div>
+              <div className="text-[11px] text-slate-500 mt-1 leading-snug">{f.desc}</div>
+            </button>
+          ))}
+        </div>
+
+        {current && (
+          <>
+            <div className="text-xs font-bold text-slate-600 uppercase tracking-wide mt-1">2 · Selecciona los archivos {current.label}</div>
+            <Button variant="outline" onClick={() => inputRef.current?.click()}><Upload className="w-4 h-4" /> Seleccionar archivos {current.label}</Button>
+            <input ref={inputRef} type="file" accept={current.accept} multiple className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; pick(fl); }} />
+            {files.length > 0 && (
+              <div className="rounded-lg border bg-slate-50 p-3 text-xs flex flex-col gap-1 max-h-40 overflow-auto">
+                {files.map((f) => (
+                  <div key={f.name} className="flex justify-between gap-2">
+                    <span className="truncate">{f.name}</span>
+                    <span className={f.size > CLOUD_LIMIT ? 'text-amber-700 font-semibold' : 'text-slate-500'}>{(f.size / 1e6).toFixed(1)} MB</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {big.length > 0 && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
+                {big.length} archivo(s) pasan de 50 MB: se registran en la ronda pero no se suben a la nube. Para verlos en el visor, reduce su tamaño (por ejemplo, exporta GLB con compresión Draco).
+              </div>
+            )}
+          </>
+        )}
+
+        {(round.models?.length ?? 0) > 0 && (
+          <div className="text-xs text-slate-500">
+            Modelos actuales de la ronda: {round.models!.map((m) => `${m.name} (${m.format.toUpperCase()})`).join(' · ')}
+          </div>
+        )}
+        {progress && <Progress pct={progress.pct} label={progress.msg} />}
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose} disabled={!!progress}>Cancelar</Button>
+          <Button onClick={apply} loading={!!progress} disabled={!files.length}>Agregar a la ronda</Button>
         </div>
       </div>
     </Modal>

@@ -134,9 +134,32 @@ export async function saveRound(input: SaveRoundInput): Promise<Round> {
   fail(error);
 
   try {
+    await writeRoundContent({ projectId, roundId: round.id, roundNumber: input.number, tests, imageMap: input.imageMap, disciplines: input.disciplines, p });
+    p('Ronda guardada', 100);
+    return round as Round;
+  } catch (e) {
+    await supabase.from('rounds').delete().eq('id', round.id);
+    throw e;
+  }
+}
+
+
+/** Escribe tests, interferencias, capturas y seguimiento de una ronda ya creada. */
+async function writeRoundContent(o: {
+  projectId: string;
+  roundId: string;
+  roundNumber: number;
+  tests: ClashTest[];
+  imageMap?: ImageMap;
+  disciplines: string[];
+  p: (m: string, v: number) => void;
+  /** capturas previas por clash_key, para conservarlas al reemplazar el XML */
+  keepImages?: Map<string, string>;
+}) {
+  const { projectId, roundId, roundNumber, tests, imageMap, disciplines, p, keepImages } = o;
     // Imágenes: url (blob) -> File
     const urlToFile = new Map<string, File>();
-    Object.values(input.imageMap ?? {}).forEach((e) => e.file && urlToFile.set(e.url, e.file));
+    Object.values(imageMap ?? {}).forEach((e) => e.file && urlToFile.set(e.url, e.file));
     const uploaded = new Map<string, string>();
     const toUpload = new Set<string>();
     tests.forEach((t) => t.results.forEach((r) => r.hasCustomImage && r.imageUrl && urlToFile.has(r.imageUrl) && toUpload.add(r.imageUrl)));
@@ -144,7 +167,7 @@ export async function saveRound(input: SaveRoundInput): Promise<Round> {
     for (const url of toUpload) {
       const f = urlToFile.get(url)!;
       const safe = f.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const path = `${projectId}/${round.id}/${n}_${safe}`;
+      const path = `${projectId}/${roundId}/${n}_${safe}`;
       const { error: upErr } = await supabase.storage.from('clash-images').upload(path, f, { upsert: true, contentType: f.type || 'image/jpeg' });
       if (!upErr) uploaded.set(url, path);
       n++;
@@ -157,7 +180,7 @@ export async function saveRound(input: SaveRoundInput): Promise<Round> {
       .from('clash_tests')
       .insert(
         tests.map((t, i) => ({
-          round_id: round.id,
+          round_id: roundId,
           project_id: projectId,
           name: t.name,
           test_type: t.testType,
@@ -181,7 +204,7 @@ export async function saveRound(input: SaveRoundInput): Promise<Round> {
         const key = clashMatchKey(r);
         keys.set(key, t.name);
         rows.push({
-          round_id: round.id,
+          round_id: roundId,
           project_id: projectId,
           test_id: testId.get(t.name),
           test_name: t.name,
@@ -190,9 +213,9 @@ export async function saveRound(input: SaveRoundInput): Promise<Round> {
           status: r.status,
           distance: r.distance,
           grid_location: r.gridLocation ?? null,
-          discipline1: guessDiscipline(r.item1, input.disciplines),
-          discipline2: guessDiscipline(r.item2, input.disciplines),
-          data: { ...rest, imagePath: imageUrl ? uploaded.get(imageUrl) ?? null : null },
+          discipline1: guessDiscipline(r.item1, disciplines),
+          discipline2: guessDiscipline(r.item2, disciplines),
+          data: { ...rest, imagePath: (imageUrl ? uploaded.get(imageUrl) : undefined) ?? keepImages?.get(key) ?? null },
         });
       })
     );
@@ -211,7 +234,7 @@ export async function saveRound(input: SaveRoundInput): Promise<Round> {
     const have = new Map(existing.map((e) => [e.clash_key, e.tracking_status]));
     const newOnes = [...keys.entries()]
       .filter(([k]) => !have.has(k))
-      .map(([k, test]) => ({ project_id: projectId, clash_key: k, test_name: test, first_round: input.number, last_round: input.number }));
+      .map(([k, test]) => ({ project_id: projectId, clash_key: k, test_name: test, first_round: roundNumber, last_round: roundNumber }));
     for (let i = 0; i < newOnes.length; i += chunk) {
       const { error: e2 } = await supabase.from('clash_tracking').insert(newOnes.slice(i, i + chunk));
       fail(e2);
@@ -220,17 +243,48 @@ export async function saveRound(input: SaveRoundInput): Promise<Round> {
     const reopened = [...keys.keys()].filter((k) => have.get(k) === 'resuelta' || have.get(k) === 'validada');
     const seen = [...keys.keys()].filter((k) => have.has(k));
     for (let i = 0; i < seen.length; i += 200) {
-      await supabase.from('clash_tracking').update({ last_round: input.number }).eq('project_id', projectId).in('clash_key', seen.slice(i, i + 200));
+      await supabase.from('clash_tracking').update({ last_round: roundNumber }).eq('project_id', projectId).in('clash_key', seen.slice(i, i + 200));
     }
     for (let i = 0; i < reopened.length; i += 200) {
       await supabase.from('clash_tracking').update({ tracking_status: 'abierta' }).eq('project_id', projectId).in('clash_key', reopened.slice(i, i + 200));
     }
-    p('Ronda guardada', 100);
-    return round as Round;
-  } catch (e) {
-    await supabase.from('rounds').delete().eq('id', round.id);
-    throw e;
-  }
+}
+
+/** Reemplaza el reporte XML de una ronda existente (tests + interferencias). Conserva las capturas previas
+ *  de las interferencias que siguen existiendo y no traen imagen nueva. */
+export async function replaceRoundReport(o: {
+  round: Round;
+  tests: ClashTest[];
+  imageMap?: ImageMap;
+  disciplines: string[];
+  onProgress?: (msg: string, pct: number) => void;
+}): Promise<void> {
+  const p = (m: string, v: number) => o.onProgress?.(m, v);
+  const { round } = o;
+  p('Leyendo la ronda actual…', 1);
+  const old = await fetchAll<{ clash_key: string; data: any }>((a, b) =>
+    supabase.from('clashes').select('clash_key,data').eq('round_id', round.id).range(a, b)
+  );
+  const keepImages = new Map<string, string>();
+  old.forEach((c) => c.data?.imagePath && keepImages.set(c.clash_key, c.data.imagePath));
+  p('Quitando el reporte anterior…', 3);
+  const { error: e1 } = await supabase.from('clashes').delete().eq('round_id', round.id);
+  fail(e1);
+  const { error: e2 } = await supabase.from('clash_tests').delete().eq('round_id', round.id);
+  fail(e2);
+  await writeRoundContent({
+    projectId: round.project_id,
+    roundId: round.id,
+    roundNumber: round.number,
+    tests: o.tests,
+    imageMap: o.imageMap,
+    disciplines: o.disciplines,
+    p,
+    keepImages,
+  });
+  const { error: e3 } = await supabase.from('rounds').update({ stats: computeRoundStats(o.tests) }).eq('id', round.id);
+  fail(e3);
+  p('Reporte actualizado', 100);
 }
 
 /** Reconstruye los ClashTest de una ronda para el espacio Detective. */
