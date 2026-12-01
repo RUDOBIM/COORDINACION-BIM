@@ -120,42 +120,142 @@ namespace BIMLoading.WebToXml
             catch { return null; }
         }
 
+        private static void Free(object o)
+        {
+            IDisposable d = o as IDisposable;
+            if (d != null) try { d.Dispose(); } catch { }
+        }
+
+        private static void FreeCom(object o)
+        {
+            if (o != null && System.Runtime.InteropServices.Marshal.IsComObject(o)) try { System.Runtime.InteropServices.Marshal.ReleaseComObject(o); } catch { }
+        }
+
         private static string ElementIdOf(ModelItem it)
         {
+            PropertyCategoryCollection cats = null;
+            PropertyCategory pc = null;
             try
             {
-                PropertyCategory pc = it.PropertyCategories.FindCategoryByDisplayName("Element ID") ?? it.PropertyCategories.FindCategoryByDisplayName("Id. de elemento");
-                if (pc != null)
-                    foreach (DataProperty p in pc.Properties)
+                cats = it.PropertyCategories;
+                pc = cats.FindCategoryByDisplayName("Element ID") ?? cats.FindCategoryByDisplayName("Id. de elemento");
+                if (pc == null) return null;
+                foreach (DataProperty p in pc.Properties)
+                {
+                    try
                     {
                         if (p.Value == null) continue;
                         string s = p.Value.IsDisplayString ? p.Value.ToDisplayString() : p.Value.ToString();
                         if (s != null && s.StartsWith("DisplayString:")) s = s.Substring(14);
                         if (!string.IsNullOrEmpty(s)) return s.Trim();
                     }
+                    finally { Free(p); }
+                }
             }
             catch { }
+            finally { Free(pc); Free(cats); }
             return null;
         }
 
-        /// <summary>Geometría a exportar con el «elemento» al que pertenece (el antecesor más cercano con Element ID).</summary>
-        private class GeoItem { public ModelItem Item; public ModelItem Owner; }
-
-        /// <summary>Recorre el árbol de arriba abajo (sin búsquedas repetidas): omite lo oculto y hereda el elemento.</summary>
-        private static void Walk(ModelItem it, ModelItem owner, List<GeoItem> outList, ref int visited)
+        /// <summary>Estado del recorrido: una sola pasada por el árbol, sin guardar ModelItem (Navisworks se vuelve lento si se acumulan).</summary>
+        private class Ctx
         {
-            if (it.IsHidden) return;
-            visited++;
-            if (Trace != null && visited % 5000 == 0) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " nodos " + visited + "\r\n");
-            if (ElementIdOf(it) != null) owner = it;
-            if (it.HasGeometry) { GeoItem g = new GeoItem(); g.Item = it; g.Owner = owner ?? it; outList.Add(g); }
-            foreach (ModelItem c in it.Children) Walk(c, owner, outList, ref visited);
+            public Collector Col;
+            public List<Mat> Mats = new List<Mat>();
+            public Dictionary<string, int> MatIdx = new Dictionary<string, int>();
+            public List<Elem> Order = new List<Elem>();
+            public Progress Prog;
+            public int Visited, Geometries, ExpectedGeo;
+            public bool Cancel;
+            public string Source;
         }
 
-        private sealed class RefEq : IEqualityComparer<ModelItem>
+        private static Elem MakeElem(ModelItem it, string id, Ctx x)
         {
-            public bool Equals(ModelItem a, ModelItem b) { return ReferenceEquals(a, b); }
-            public int GetHashCode(ModelItem o) { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o); }
+            Elem e = new Elem();
+            e.ElementId = id;
+            e.Name = it.DisplayName;
+            if (string.IsNullOrEmpty(e.Name)) e.Name = it.ClassDisplayName ?? "Elemento";
+            try { if (it.InstanceGuid != Guid.Empty) e.Guid = it.InstanceGuid.ToString(); } catch { }
+            if (id != null)
+            {
+                e.Category = Prop(it, "Element", "Category") ?? Prop(it, "Elemento", "Categoría") ?? it.ClassDisplayName;
+                e.Level = Prop(it, "Element", "Level") ?? Prop(it, "Elemento", "Nivel") ?? Prop(it, "Element", "Reference Level") ?? Prop(it, "Element", "Base Constraint");
+            }
+            else e.Category = it.ClassDisplayName;
+            e.Source = x.Source;
+            x.Order.Add(e);
+            return e;
+        }
+
+        /// <summary>Recorre el árbol de arriba abajo: omite lo oculto, hereda el elemento (antecesor con Element ID) y genera la geometría al pasar.</summary>
+        private static void Walk(ModelItem it, Elem owner, Ctx x)
+        {
+            if (x.Cancel || it.IsHidden) return;
+            x.Visited++;
+            if (x.Visited % 500 == 0)
+            {
+                double f = x.ExpectedGeo > 0 ? Math.Min(0.9, 0.9 * x.Geometries / x.ExpectedGeo) : Math.Min(0.9, x.Visited / (x.Visited + 20000.0));
+                if (!x.Prog.Update(f)) { x.Cancel = true; return; }
+                if (Trace != null && x.Visited % 10000 == 0) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " nodos " + x.Visited + " geo " + x.Geometries + "\r\n");
+            }
+            if (owner == null)
+            {
+                string id = ElementIdOf(it);
+                if (id != null) owner = MakeElem(it, id, x);
+            }
+            if (it.HasGeometry)
+            {
+                x.Geometries++;
+                Elem e = owner ?? MakeElem(it, null, x);
+                AddGeometry(it, e, x);
+            }
+            foreach (ModelItem c in it.Children)
+            {
+                Walk(c, owner, x);
+                Free(c);
+                if (x.Cancel) return;
+            }
+        }
+
+        private static void AddGeometry(ModelItem it, Elem e, Ctx x)
+        {
+            ModelGeometry g = it.Geometry;
+            Color c = g.ActiveColor;
+            float a = (float)(1.0 - g.ActiveTransparency);
+            Free(g);
+            string mk = Math.Round(c.R, 2) + "|" + Math.Round(c.G, 2) + "|" + Math.Round(c.B, 2) + "|" + Math.Round(a, 2);
+            int mi;
+            if (!x.MatIdx.TryGetValue(mk, out mi))
+            {
+                mi = x.Mats.Count;
+                Mat m = new Mat(); m.R = (float)c.R; m.G = (float)c.G; m.B = (float)c.B; m.A = a;
+                x.Mats.Add(m); x.MatIdx[mk] = mi;
+            }
+            Prim p;
+            if (!e.Prims.TryGetValue(mi, out p)) { p = new Prim(); p.Material = mi; e.Prims[mi] = p; }
+            x.Col.Target = p;
+
+            ComApi.InwOaPath path = ComBridge.ToInwOaPath(it);
+            Array pathData = (Array)(object)path.ArrayData;
+            ComApi.InwFragmentsColl frags = path.Fragments();
+            foreach (ComApi.InwOaFragment3 frag in frags)
+            {
+                ComApi.InwOaPath fp = frag.path;
+                Array fd = (Array)(object)fp.ArrayData;
+                FreeCom(fp);
+                if (SamePath(fd, pathData)) // el fragmento pertenece a esta instancia
+                {
+                    ComApi.InwLTransform3f3 lt = (ComApi.InwLTransform3f3)(object)frag.GetLocalToWorldMatrix();
+                    Array mx = (Array)(object)lt.Matrix;
+                    for (int k = 0; k < 16; k++) x.Col.M[k] = Convert.ToDouble(mx.GetValue(mx.GetLowerBound(0) + k));
+                    FreeCom(lt);
+                    frag.GenerateSimplePrimitives(ComApi.nwEVertexProperty.eNORMAL, x.Col);
+                }
+                FreeCom(frag);
+            }
+            FreeCom(frags);
+            FreeCom(path);
         }
 
         // ------------------------------------------------------------------ ejecución
@@ -220,81 +320,42 @@ namespace BIMLoading.WebToXml
             if (Trace != null) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " inicio\r\n");
             double scale = UnitConversion.ScaleFactor(doc.Units, Units.Meters);
 
-            // elementos con geometría (recorrido de arriba abajo)
-            List<GeoItem> geo = new List<GeoItem>();
-            int visited = 0;
-            if (onlySel)
-            {
-                foreach (ModelItem r in doc.CurrentSelection.SelectedItems)
-                {
-                    bool hid = false; ModelItem own = null;
-                    for (ModelItem a2 = r.Parent; a2 != null; a2 = a2.Parent) { if (a2.IsHidden) hid = true; if (own == null && ElementIdOf(a2) != null) own = a2; }
-                    if (!hid) Walk(r, own, geo, ref visited);
-                }
-            }
-            else foreach (ModelItem r in doc.Models.RootItems) Walk(r, null, geo, ref visited);
-            if (Trace != null) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " geometrias " + geo.Count + " / nodos " + visited + "\r\n");
-            if (geo.Count == 0) throw new Exception("No hay elementos visibles con geometría para exportar.");
-
             // origen: centro de la caja del modelo (redondeado al metro) → precisión float32 en los vértices
             BoundingBox3D bb = doc.GetBoundingBox(true);
             double ox = Math.Round((bb.Min.X + bb.Max.X) / 2 * scale), oy = Math.Round((bb.Min.Y + bb.Max.Y) / 2 * scale), oz = Math.Round(bb.Min.Z * scale);
 
-            Collector col = new Collector();
-            col.Scale = scale; col.Ox = ox; col.Oy = oy; col.Oz = oz;
-            List<Mat> mats = new List<Mat>();
-            Dictionary<string, int> matIdx = new Dictionary<string, int>();
-            Dictionary<ModelItem, Elem> elems = new Dictionary<ModelItem, Elem>(new RefEq());
-            List<Elem> order = new List<Elem>();
+            Ctx x = new Ctx();
+            x.Prog = prog;
+            x.Col = new Collector();
+            x.Col.Scale = scale; x.Col.Ox = ox; x.Col.Oy = oy; x.Col.Oz = oz;
             ComApi.InwOpState10 state = ComBridge.State;
-
-            for (int gi = 0; gi < geo.Count; gi++)
+            if (onlySel)
             {
-                if (gi % 50 == 0 && !prog.Update((double)gi / geo.Count * 0.9)) return null;
-                if (Trace != null && gi % 1000 == 0) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " " + gi + "/" + geo.Count + "\r\n");
-                ModelItem it = geo[gi].Item;
-                ModelItem owner = geo[gi].Owner;
-                Elem e;
-                if (!elems.TryGetValue(owner, out e))
+                foreach (ModelItem r in doc.CurrentSelection.SelectedItems)
                 {
-                    e = new Elem();
-                    e.ElementId = ElementIdOf(owner);
-                    e.Name = owner.DisplayName;
-                    if (string.IsNullOrEmpty(e.Name)) e.Name = owner.ClassDisplayName ?? "Elemento";
-                    try { if (owner.InstanceGuid != Guid.Empty) e.Guid = owner.InstanceGuid.ToString(); } catch { }
-                    e.Category = Prop(owner, "Element", "Category") ?? Prop(owner, "Elemento", "Categoría") ?? owner.ClassDisplayName;
-                    e.Level = Prop(owner, "Element", "Level") ?? Prop(owner, "Elemento", "Nivel") ?? Prop(owner, "Element", "Reference Level") ?? Prop(owner, "Element", "Base Constraint");
-                    try { ModelItem f = owner; while (f.Parent != null) f = f.Parent; e.Source = f.DisplayName; } catch { }
-                    elems[owner] = e;
-                    order.Add(e);
-                }
-                // material por color
-                Color c = it.Geometry.ActiveColor;
-                float a = (float)(1.0 - it.Geometry.ActiveTransparency);
-                string mk = Math.Round(c.R, 2) + "|" + Math.Round(c.G, 2) + "|" + Math.Round(c.B, 2) + "|" + Math.Round(a, 2);
-                int mi;
-                if (!matIdx.TryGetValue(mk, out mi))
-                {
-                    mi = mats.Count;
-                    Mat m = new Mat(); m.R = (float)c.R; m.G = (float)c.G; m.B = (float)c.B; m.A = a;
-                    mats.Add(m); matIdx[mk] = mi;
-                }
-                Prim p;
-                if (!e.Prims.TryGetValue(mi, out p)) { p = new Prim(); p.Material = mi; e.Prims[mi] = p; }
-                col.Target = p;
-
-                ComApi.InwOaPath path = ComBridge.ToInwOaPath(it);
-                Array pathData = (Array)(object)path.ArrayData;
-                foreach (ComApi.InwOaFragment3 frag in path.Fragments())
-                {
-                    Array fd = (Array)(object)frag.path.ArrayData;
-                    if (!SamePath(fd, pathData)) continue; // el fragmento pertenece a otra instancia
-                    ComApi.InwLTransform3f3 lt = (ComApi.InwLTransform3f3)(object)frag.GetLocalToWorldMatrix();
-                    Array mx = (Array)(object)lt.Matrix;
-                    for (int k = 0; k < 16; k++) col.M[k] = Convert.ToDouble(mx.GetValue(mx.GetLowerBound(0) + k));
-                    frag.GenerateSimplePrimitives(ComApi.nwEVertexProperty.eNORMAL, col);
+                    bool hid = false; Elem own = null;
+                    for (ModelItem a2 = r.Parent; a2 != null; a2 = a2.Parent)
+                    {
+                        if (a2.IsHidden) hid = true;
+                        if (own == null) { string id = ElementIdOf(a2); if (id != null) own = MakeElem(a2, id, x); }
+                        if (a2.Parent == null) x.Source = a2.DisplayName;
+                    }
+                    if (!hid) Walk(r, own, x);
+                    if (x.Cancel) return null;
                 }
             }
+            else
+                foreach (ModelItem r in doc.Models.RootItems)
+                {
+                    x.Source = r.DisplayName;
+                    Walk(r, null, x);
+                    if (x.Cancel) return null;
+                }
+            if (Trace != null) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " fin geometria: nodos " + x.Visited + " geo " + x.Geometries + "\r\n");
+            if (x.Geometries == 0) throw new Exception("No hay elementos visibles con geometría para exportar.");
+            List<Elem> order = x.Order;
+            List<Mat> mats = x.Mats;
+            Collector col = x.Col;
             prog.Update(0.92);
 
             long bytes = WriteGlb(outPath, doc, order, mats, ox, oy, oz);
