@@ -811,6 +811,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                     <span>Modelos (IFC/GLB/FBX)</span>
                   </button>
                 )}
+                {!renderModelsViewer && (
                 <button
                   id="btn-mode-viewpoint"
                   onClick={() => setVisualMode('viewpoint')}
@@ -824,6 +825,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                   <Camera className="w-3.5 h-3.5" />
                   <span>Foto / Viewpoint</span>
                 </button>
+                )}
 
                 {!renderModelsViewer && (
                 <button
