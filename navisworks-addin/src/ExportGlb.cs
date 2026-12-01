@@ -69,31 +69,57 @@ namespace BIMLoading.WebToXml
                 z = (M[2] * lx + M[6] * ly + M[10] * lz + M[14]) * Scale - Oz;
             }
 
+            private void Normal(ComApi.InwSimpleVertex v, out double x, out double y, out double z)
+            {
+                x = y = z = 0;
+                try
+                {
+                    object o = v.normal;
+                    Array n = o as Array;
+                    if (n == null || n.Length < 3) return;
+                    double lx = At(n, 0), ly = At(n, 1), lz = At(n, 2);
+                    x = M[0] * lx + M[4] * ly + M[8] * lz;
+                    y = M[1] * lx + M[5] * ly + M[9] * lz;
+                    z = M[2] * lx + M[6] * ly + M[10] * lz;
+                    double l = Math.Sqrt(x * x + y * y + z * z);
+                    if (l < 1e-9) { x = y = z = 0; return; }
+                    x /= l; y /= l; z /= l;
+                }
+                catch { x = y = z = 0; }
+            }
+
             public void Triangle(ComApi.InwSimpleVertex v1, ComApi.InwSimpleVertex v2, ComApi.InwSimpleVertex v3)
             {
                 double ax, ay, az, bx, by, bz, cx, cy, cz;
                 World(v1, out ax, out ay, out az);
                 World(v2, out bx, out by, out bz);
                 World(v3, out cx, out cy, out cz);
+                double n1x, n1y, n1z, n2x, n2y, n2z, n3x, n3y, n3z;
+                Normal(v1, out n1x, out n1y, out n1z);
+                Normal(v2, out n2x, out n2y, out n2z);
+                Normal(v3, out n3x, out n3y, out n3z);
                 // libera los vértices COM de inmediato (si no, Navisworks se vuelve cada vez más lento)
                 FreeCom(v1); FreeCom(v2); FreeCom(v3);
-                // normal de la cara
+                // normal de la cara (si Navisworks no da normales por vértice)
                 double ux = bx - ax, uy = by - ay, uz = bz - az, wx = cx - ax, wy = cy - ay, wz = cz - az;
                 double nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
                 double len = Math.Sqrt(nx * nx + ny * ny + nz * nz);
                 if (len < 1e-12) return; // triángulo degenerado
                 nx /= len; ny /= len; nz /= len;
-                int i1 = Add(ax, ay, az, nx, ny, nz), i2 = Add(bx, by, bz, nx, ny, nz), i3 = Add(cx, cy, cz, nx, ny, nz);
+                if (n1x == 0 && n1y == 0 && n1z == 0) { n1x = nx; n1y = ny; n1z = nz; }
+                if (n2x == 0 && n2y == 0 && n2z == 0) { n2x = nx; n2y = ny; n2z = nz; }
+                if (n3x == 0 && n3y == 0 && n3z == 0) { n3x = nx; n3y = ny; n3z = nz; }
+                int i1 = Add(ax, ay, az, n1x, n1y, n1z), i2 = Add(bx, by, bz, n2x, n2y, n2z), i3 = Add(cx, cy, cz, n3x, n3y, n3z);
                 Target.Idx.Add(i1); Target.Idx.Add(i2); Target.Idx.Add(i3);
                 Triangles++;
             }
 
-            // Navisworks (x, y, z) → glTF (x, z, −y); vértices compartidos (0.1 mm / normal 0.01)
+            // Navisworks (x, y, z) → glTF (x, z, −y); vértices compartidos (0.5 mm / normal ≈ 3°)
             private int Add(double x, double y, double z, double nx, double ny, double nz)
             {
                 VKey k;
-                k.X = (int)Math.Round(x * 10000); k.Y = (int)Math.Round(z * 10000); k.Z = (int)Math.Round(-y * 10000);
-                k.NX = (int)Math.Round(nx * 100); k.NY = (int)Math.Round(nz * 100); k.NZ = (int)Math.Round(-ny * 100);
+                k.X = (int)Math.Round(x * 2000); k.Y = (int)Math.Round(z * 2000); k.Z = (int)Math.Round(-y * 2000);
+                k.NX = (int)Math.Round(nx * 20); k.NY = (int)Math.Round(nz * 20); k.NZ = (int)Math.Round(-ny * 20);
                 int i;
                 if (Target.Map.TryGetValue(k, out i)) return i;
                 i = Target.Pos.Count / 3;
@@ -205,7 +231,7 @@ namespace BIMLoading.WebToXml
                 if (x.Visited % 20000 == 0) { GC.Collect(); GC.WaitForPendingFinalizers(); }
                 if (Trace != null && x.Visited % 10000 == 0) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " nodos " + x.Visited + " geo " + x.Geometries + " frag " + x.FragSeen + "/" + x.FragUsed + " tri " + x.Col.Triangles + "\r\n");
             }
-            if (owner == null)
+            // el elemento es el antecesor MÁS CERCANO con Element ID (los niveles de Revit también tienen Element ID)
             {
                 string id = ElementIdOf(it);
                 if (id != null) owner = MakeElem(it, id, x);
@@ -387,7 +413,7 @@ namespace BIMLoading.WebToXml
                     for (ModelItem a2 = r.Parent; a2 != null; a2 = a2.Parent)
                     {
                         if (a2.IsHidden) hid = true;
-                        if (own == null) { string id = ElementIdOf(a2); if (id != null) own = MakeElem(a2, id, x); }
+                        if (own == null) { string id = ElementIdOf(a2); if (id != null) own = MakeElem(a2, id, x); } // primer antecesor = el más cercano
                         if (a2.Parent == null) x.Source = a2.DisplayName;
                     }
                     if (!hid) Walk(r, own, x);
@@ -410,13 +436,74 @@ namespace BIMLoading.WebToXml
             Collector col = x.Col;
             prog.Update(0.92);
 
-            long bytes = WriteGlb(outPath, doc, order, mats, ox, oy, oz);
+            // libera los índices de vértices compartidos y quita elementos vacíos (p. ej. el nivel)
+            List<Elem> full = new List<Elem>();
+            foreach (Elem e in order)
+            {
+                bool any = false;
+                foreach (Prim p in e.Prims.Values) { p.Map = null; if (p.Idx.Count > 0) any = true; }
+                if (any) full.Add(e);
+            }
+            order = full;
+            if (order.Count == 0) throw new Exception("No se generó geometría.");
+
+            // partes de máximo ~48 MB (límite de 50 MB por modelo en la plataforma)
+            const long MaxPart = 48L * 1048576;
+            List<List<Elem>> parts = new List<List<Elem>>();
+            List<Elem> cur = new List<Elem>();
+            long curBytes = 0;
+            foreach (Elem e in order)
+            {
+                long b = EstimateBytes(e);
+                if (cur.Count > 0 && curBytes + b > MaxPart) { parts.Add(cur); cur = new List<Elem>(); curBytes = 0; }
+                cur.Add(e); curBytes += b;
+            }
+            if (cur.Count > 0) parts.Add(cur);
+
             int withId = 0;
-            foreach (Elem e in order) if (e.ElementId != null) withId++;
-            string mb = (bytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture);
-            string s = "GLB exportado:\n" + outPath + "\n\nTamaño: " + mb + " MB\nElementos: " + order.Count + " (" + withId + " con Element ID)\nTriángulos: " + col.Triangles.ToString("N0") + "\nOrigen (m): " + ox + ", " + oy + ", " + oz;
-            if (bytes > 50L * 1048576) s += "\n\nAVISO: pasa de 50 MB (límite por modelo en la plataforma). Exporta por partes (selecciona y exporta solo la selección) u oculta lo que no necesites.";
+            Dictionary<string, long> byCat = new Dictionary<string, long>();
+            foreach (Elem e in order)
+            {
+                if (e.ElementId != null) withId++;
+                long t = 0;
+                foreach (Prim p in e.Prims.Values) t += p.Idx.Count / 3;
+                string c = e.Category ?? "(sin categoría)";
+                long v; byCat.TryGetValue(c, out v); byCat[c] = v + t;
+            }
+            List<KeyValuePair<string, long>> cats = new List<KeyValuePair<string, long>>(byCat);
+            cats.Sort(delegate (KeyValuePair<string, long> a, KeyValuePair<string, long> b) { return b.Value.CompareTo(a.Value); });
+            StringBuilder top = new StringBuilder();
+            for (int i = 0; i < cats.Count && i < 6; i++)
+                top.Append("\n  · ").Append(cats[i].Key).Append(": ").Append(cats[i].Value.ToString("N0")).Append(" (").Append((100.0 * cats[i].Value / Math.Max(1, col.Triangles)).ToString("0")).Append("%)");
+
+            StringBuilder files = new StringBuilder();
+            long total = 0;
+            for (int pi = 0; pi < parts.Count; pi++)
+            {
+                prog.Update(0.92 + 0.08 * pi / parts.Count);
+                string path = parts.Count == 1 ? outPath : Path.Combine(Path.GetDirectoryName(outPath), Path.GetFileNameWithoutExtension(outPath) + "_parte" + (pi + 1) + ".glb");
+                long bytes = WriteGlb(path, doc, parts[pi], mats, ox, oy, oz, parts.Count > 1 ? " (parte " + (pi + 1) + " de " + parts.Count + ")" : "");
+                total += bytes;
+                files.Append("\n  · ").Append(Path.GetFileName(path)).Append("  —  ").Append((bytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)).Append(" MB");
+            }
+
+            string s = (parts.Count == 1 ? "GLB exportado:" : "GLB exportado en " + parts.Count + " partes (máx. 50 MB c/u para la plataforma):") + files +
+                "\n\nElementos: " + order.Count.ToString("N0") + " (" + withId.ToString("N0") + " con Element ID)\nTriángulos: " + col.Triangles.ToString("N0") +
+                "\n\nCategorías más pesadas (triángulos):" + top;
+            if (col.Triangles > 3000000)
+                s += "\n\nSugerencia: el modelo es muy pesado para el navegador. Oculta en Navisworks lo que no participa en la coordinación (p. ej. armado/varillas o detalles) y vuelve a exportar: lo oculto no se exporta.";
             return s;
+        }
+
+        private static long EstimateBytes(Elem e)
+        {
+            long b = 400;
+            foreach (Prim p in e.Prims.Values)
+            {
+                int vc = p.Pos.Count / 3;
+                b += vc * 12L + p.Idx.Count * (vc < 65536 ? 2L : 4L) + 200;
+            }
+            return b;
         }
 
         private static bool SamePath(Array a, Array b)
@@ -444,20 +531,26 @@ namespace BIMLoading.WebToXml
 
         private static string F(double v) { return v.ToString("R", CultureInfo.InvariantCulture); }
 
-        private static long WriteGlb(string outPath, Document doc, List<Elem> elems, List<Mat> mats, double ox, double oy, double oz)
+        /// <summary>
+        /// GLB con geometría cuantizada (KHR_mesh_quantization): posiciones en enteros de 16 bits por elemento
+        /// (traslación y escala en el nodo) y normales en 8 bits → ~12 bytes por vértice.
+        /// </summary>
+        private static long WriteGlb(string outPath, Document doc, List<Elem> elems, List<Mat> mats, double ox, double oy, double oz, string partLabel)
         {
             MemoryStream bin = new MemoryStream();
             BinaryWriter bw = new BinaryWriter(bin);
             StringBuilder views = new StringBuilder(), accs = new StringBuilder(), meshes = new StringBuilder(), nodes = new StringBuilder();
             int nViews = 0, nAcc = 0, nMesh = 0;
             List<int> children = new List<int>();
+            bool[] usedMat = new bool[mats.Count];
 
-            Func<int, int, int> view = delegate (int len, int target)
+            Func<int, int, int, int> view = delegate (int len, int target, int stride)
             {
-                // bufferView alineado a 4 bytes
                 int off = (int)bin.Position - len;
                 if (views.Length > 0) views.Append(',');
-                views.Append("{\"buffer\":0,\"byteOffset\":").Append(off).Append(",\"byteLength\":").Append(len).Append(",\"target\":").Append(target).Append('}');
+                views.Append("{\"buffer\":0,\"byteOffset\":").Append(off).Append(",\"byteLength\":").Append(len);
+                if (stride > 0) views.Append(",\"byteStride\":").Append(stride);
+                views.Append(",\"target\":").Append(target).Append('}');
                 while (bin.Position % 4 != 0) bw.Write((byte)0);
                 return nViews++;
             };
@@ -465,42 +558,65 @@ namespace BIMLoading.WebToXml
             int nodeIndex = 1; // 0 = raíz
             foreach (Elem e in elems)
             {
+                // caja del elemento (todas sus primitivas comparten la cuantización del nodo)
+                double[] mn = { double.MaxValue, double.MaxValue, double.MaxValue }, mx = { double.MinValue, double.MinValue, double.MinValue };
+                foreach (Prim p in e.Prims.Values)
+                    for (int i = 0; i < p.Pos.Count; i++)
+                    {
+                        double v = p.Pos[i];
+                        if (v < mn[i % 3]) mn[i % 3] = v;
+                        if (v > mx[i % 3]) mx[i % 3] = v;
+                    }
+                double[] sc = new double[3];
+                for (int k = 0; k < 3; k++) sc[k] = Math.Max((mx[k] - mn[k]) / 65535.0, 1e-7);
+
                 StringBuilder prims = new StringBuilder();
                 foreach (Prim p in e.Prims.Values)
                 {
                     if (p.Idx.Count == 0) continue;
                     int vc = p.Pos.Count / 3;
-                    float[] mn = { float.MaxValue, float.MaxValue, float.MaxValue }, mxv = { float.MinValue, float.MinValue, float.MinValue };
-                    for (int i = 0; i < p.Pos.Count; i++)
+                    // posiciones: UNSIGNED_SHORT normalizado, stride 8
+                    for (int i = 0; i < vc; i++)
                     {
-                        float v = p.Pos[i]; bw.Write(v);
-                        if (v < mn[i % 3]) mn[i % 3] = v;
-                        if (v > mxv[i % 3]) mxv[i % 3] = v;
+                        for (int k = 0; k < 3; k++)
+                        {
+                            double q = Math.Round((p.Pos[i * 3 + k] - mn[k]) / sc[k]);
+                            bw.Write((ushort)Math.Max(0, Math.Min(65535, q)));
+                        }
+                        bw.Write((ushort)0);
                     }
-                    int vPos = view(p.Pos.Count * 4, 34962);
-                    foreach (float v in p.Nrm) bw.Write(v);
-                    int vNrm = view(p.Nrm.Count * 4, 34962);
+                    int vPos = view(vc * 8, 34962, 8);
+                    // normales: BYTE normalizado, stride 4 (corregidas por la escala no uniforme del nodo)
+                    for (int i = 0; i < vc; i++)
+                    {
+                        double nx = p.Nrm[i * 3] * sc[0], ny = p.Nrm[i * 3 + 1] * sc[1], nz = p.Nrm[i * 3 + 2] * sc[2];
+                        double l = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+                        if (l < 1e-12) { nx = 0; ny = 1; nz = 0; l = 1; }
+                        bw.Write((sbyte)Math.Round(nx / l * 127)); bw.Write((sbyte)Math.Round(ny / l * 127)); bw.Write((sbyte)Math.Round(nz / l * 127)); bw.Write((sbyte)0);
+                    }
+                    int vNrm = view(vc * 4, 34962, 4);
                     bool small = vc < 65536;
                     foreach (int i in p.Idx) { if (small) bw.Write((ushort)i); else bw.Write((uint)i); }
-                    int vIdx = view(p.Idx.Count * (small ? 2 : 4), 34963);
+                    int vIdx = view(p.Idx.Count * (small ? 2 : 4), 34963, 0);
 
                     if (accs.Length > 0) accs.Append(',');
-                    accs.Append("{\"bufferView\":").Append(vPos).Append(",\"componentType\":5126,\"count\":").Append(vc).Append(",\"type\":\"VEC3\",\"min\":[")
-                        .Append(F(mn[0])).Append(',').Append(F(mn[1])).Append(',').Append(F(mn[2])).Append("],\"max\":[")
-                        .Append(F(mxv[0])).Append(',').Append(F(mxv[1])).Append(',').Append(F(mxv[2])).Append("]}");
+                    accs.Append("{\"bufferView\":").Append(vPos).Append(",\"componentType\":5123,\"normalized\":true,\"count\":").Append(vc).Append(",\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,1]}");
                     int aPos = nAcc++;
-                    accs.Append(",{\"bufferView\":").Append(vNrm).Append(",\"componentType\":5126,\"count\":").Append(vc).Append(",\"type\":\"VEC3\"}");
+                    accs.Append(",{\"bufferView\":").Append(vNrm).Append(",\"componentType\":5120,\"normalized\":true,\"count\":").Append(vc).Append(",\"type\":\"VEC3\"}");
                     int aNrm = nAcc++;
                     accs.Append(",{\"bufferView\":").Append(vIdx).Append(",\"componentType\":").Append(small ? 5123 : 5125).Append(",\"count\":").Append(p.Idx.Count).Append(",\"type\":\"SCALAR\"}");
                     int aIdx = nAcc++;
                     if (prims.Length > 0) prims.Append(',');
                     prims.Append("{\"attributes\":{\"POSITION\":").Append(aPos).Append(",\"NORMAL\":").Append(aNrm).Append("},\"indices\":").Append(aIdx).Append(",\"material\":").Append(p.Material).Append('}');
+                    usedMat[p.Material] = true;
                 }
                 if (prims.Length == 0) continue;
                 string nodeName = e.ElementId != null ? e.Name + " [" + e.ElementId + "]" : e.Name;
                 if (meshes.Length > 0) meshes.Append(',');
                 meshes.Append("{\"name\":").Append(J(nodeName)).Append(",\"primitives\":[").Append(prims).Append("]}");
-                nodes.Append(",{\"name\":").Append(J(nodeName)).Append(",\"mesh\":").Append(nMesh++).Append(",\"extras\":{");
+                nodes.Append(",{\"name\":").Append(J(nodeName)).Append(",\"mesh\":").Append(nMesh++)
+                    .Append(",\"translation\":[").Append(F(mn[0])).Append(',').Append(F(mn[1])).Append(',').Append(F(mn[2]))
+                    .Append("],\"scale\":[").Append(F(sc[0] * 65535)).Append(',').Append(F(sc[1] * 65535)).Append(',').Append(F(sc[2] * 65535)).Append("],\"extras\":{");
                 nodes.Append("\"elementid\":").Append(J(e.ElementId ?? ""));
                 if (e.Guid != null) nodes.Append(",\"guid\":").Append(J(e.Guid));
                 if (e.Category != null) nodes.Append(",\"category\":").Append(J(e.Category));
@@ -508,6 +624,8 @@ namespace BIMLoading.WebToXml
                 if (e.Source != null) nodes.Append(",\"archivo\":").Append(J(e.Source));
                 nodes.Append("}}");
                 children.Add(nodeIndex++);
+                // libera memoria de esta parte
+                foreach (Prim p in e.Prims.Values) { p.Pos = null; p.Nrm = null; p.Idx = new List<int>(); }
             }
 
             StringBuilder mat = new StringBuilder();
@@ -521,9 +639,10 @@ namespace BIMLoading.WebToXml
                 mat.Append('}');
             }
 
-            string rootName = string.IsNullOrEmpty(doc.FileName) ? "Modelo" : Path.GetFileName(doc.FileName);
+            string rootName = (string.IsNullOrEmpty(doc.FileName) ? "Modelo" : Path.GetFileName(doc.FileName)) + partLabel;
             StringBuilder js = new StringBuilder();
-            js.Append("{\"asset\":{\"version\":\"2.0\",\"generator\":\"BIM Loading · Exportar GLB (Navisworks)\"},\"scene\":0,");
+            js.Append("{\"asset\":{\"version\":\"2.0\",\"generator\":\"BIM Loading · Exportar GLB (Navisworks)\"},");
+            js.Append("\"extensionsUsed\":[\"KHR_mesh_quantization\"],\"extensionsRequired\":[\"KHR_mesh_quantization\"],\"scene\":0,");
             js.Append("\"scenes\":[{\"nodes\":[0],\"extras\":{\"origen\":\"navisworks\",\"unidades\":\"m\",\"origen_m\":[").Append(F(ox)).Append(',').Append(F(oy)).Append(',').Append(F(oz)).Append("]}}],");
             js.Append("\"nodes\":[{\"name\":").Append(J(rootName)).Append(",\"translation\":[").Append(F(ox)).Append(',').Append(F(oz)).Append(',').Append(F(-oy)).Append("],\"children\":[").Append(string.Join(",", children)).Append("]}").Append(nodes).Append("],");
             js.Append("\"meshes\":[").Append(meshes).Append("],");

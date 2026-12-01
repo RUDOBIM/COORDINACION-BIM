@@ -134,6 +134,7 @@ export async function loadGlb(buffer: ArrayBuffer, id: string, name: string, dis
   onProgress?.('Procesando GLB…', 55);
   const gltf = await new Promise<any>((res, rej) => getGltfLoader().parse(buffer, new URL('./', document.baseURI).href, res, rej));
   applyGeoref(gltf.scene);
+  dequantize(gltf.scene);
   const model = sceneToModel(gltf.scene, id, name, discipline, 'glb', buffer.byteLength);
   recenterModel(model);
   return model;
@@ -155,6 +156,31 @@ function applyGeoref(scene: THREE.Object3D) {
   scene.rotation.set(0, THREE.MathUtils.degToRad(ang), 0);
   scene.position.set(o[0], o[2], -o[1]);
   scene.updateMatrixWorld(true);
+}
+
+/**
+ * GLB cuantizados (KHR_mesh_quantization, p. ej. «Exportar GLB» de BIM Loading para Navisworks):
+ * posiciones/normales enteras normalizadas → Float32, para que el resto de la plataforma (cajas,
+ * selección, clash engine) trabaje igual que con cualquier GLB.
+ */
+function dequantize(scene: THREE.Object3D) {
+  scene.traverse((o) => {
+    const g = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+    if (!(o as THREE.Mesh).isMesh || !g) return;
+    for (const k of ['position', 'normal'] as const) {
+      const a = g.getAttribute(k) as THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined;
+      if (!a || ((a as THREE.BufferAttribute).array instanceof Float32Array && !a.normalized)) continue;
+      const f = new Float32Array(a.count * 3);
+      for (let i = 0; i < a.count; i++) {
+        f[i * 3] = a.getX(i);
+        f[i * 3 + 1] = a.getY(i);
+        f[i * 3 + 2] = a.getZ(i);
+      }
+      g.setAttribute(k, new THREE.BufferAttribute(f, 3));
+    }
+    g.computeBoundingBox();
+    g.computeBoundingSphere();
+  });
 }
 
 /** FBX exportado desde Navisworks (Output → Export Scene → FBX). */
