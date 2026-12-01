@@ -32,8 +32,12 @@ Botón «Exportar GLB»
   · Mismas coordenadas que el Clash Detective: las esferas de los clashes caen en su lugar.
   · Cada elemento lleva su Element ID / GUID / categoría / nivel (la plataforma enlaza los clashes).
   · Lo OCULTO en Navisworks no se exporta: oculta lo que no necesites (armado, detalles…) antes.
-  · Geometría comprimida (16 bits); si pasa de ~45 MB se divide en «_parte1.glb», «_parte2.glb»…
-    (la plataforma acepta hasta 50 MB por archivo): sube todas las partes a la misma ronda.
+  · Calidad: Exacta / Media (1 cm, recomendada) / Ligera (3 cm) / Muy ligera (10 cm).
+  · Compresión Draco con el optimizador de BIM Loading (el mismo de los GLB de Revit, en
+    %LOCALAPPDATA%\BIMLoading\optimizador, requiere Node.js): archivos tan ligeros como los de Revit.
+    Si el optimizador no está, se usa geometría de 16 bits y, si pasa de ~45 MB, se divide en
+    «_parte1.glb», «_parte2.glb»… (la plataforma acepta hasta 50 MB por archivo).
+  · Elementos gigantes (más de 1.5 millones de triángulos) se exportan como su caja.
   · Al terminar muestra el tamaño, los triángulos y las categorías / elementos más pesados.
 
 Usar «Web to XML»

@@ -435,6 +435,7 @@ namespace BIMLoading.WebToXml
 
         private static double Cell = 0.01;
         private static bool Quant = true;
+        private static long OptTris;
 
         /// <summary>Ventana de opciones: alcance y calidad (simplificación).</summary>
         private static bool AskOptions(int selCount, out bool onlySel, out double cell)
@@ -593,6 +594,7 @@ namespace BIMLoading.WebToXml
             string node = FindNode();
             bool compress = node != null && File.Exists(Path.Combine(optDir, "optimizar.mjs")) && Directory.Exists(Path.Combine(optDir, "node_modules"));
             Quant = !compress;
+            OptTris = 0;
             // partes: sin optimizador, ~42 MB (límite de 50 MB por modelo en la plataforma); con optimizador, un solo
             // archivo salvo modelos enormes (el GLB comprimido queda muy por debajo)
             long MaxPart = compress ? 500L * 1048576 : 42L * 1048576;
@@ -655,13 +657,13 @@ namespace BIMLoading.WebToXml
             }
 
             string s = (parts.Count == 1 ? "GLB exportado" : "GLB exportado en " + parts.Count + " partes") + (compress ? " (comprimido con Draco, igual que los GLB de Revit):" : " (sin el optimizador de BIM Loading: geometría de 16 bits, máx. 50 MB por parte):") + files +
-                "\n\nElementos: " + order.Count.ToString("N0") + " (" + withId.ToString("N0") + " con Element ID)\nTriángulos: " + col.Triangles.ToString("N0") + (exported < col.Triangles ? " (exportados: " + exported.ToString("N0") + ")" : "") +
+                "\n\nElementos: " + order.Count.ToString("N0") + " (" + withId.ToString("N0") + " con Element ID)\nTriángulos: " + col.Triangles.ToString("N0") + (exported < col.Triangles ? " (exportados: " + (compress && OptTris > 0 ? OptTris : exported).ToString("N0") + ")" : "") +
                 "\n\nCategorías más pesadas (triángulos):" + top + "\n\nElementos más pesados:" + topEl;
             if (Cell > 0 && beforeSimp > 0)
                 s += "\n\nSimplificación (detalles < " + (Cell * 100).ToString("0", CultureInfo.InvariantCulture) + " cm): " + beforeSimp.ToString("N0") + " → " + afterSimp.ToString("N0") + " triángulos";
             if (boxed.Length > 0)
                 s += "\n\nElementos demasiado pesados exportados solo como su caja (ocúltalos en Navisworks si no los necesitas):" + boxed;
-            if (exported > 3000000)
+            if ((compress && OptTris > 0 ? OptTris : exported) > 3000000)
                 s += "\n\nSugerencia: el modelo es muy pesado para el navegador. Oculta en Navisworks lo que no participa en la coordinación (p. ej. armado/varillas o detalles) y vuelve a exportar: lo oculto no se exporta.";
             return s;
         }
@@ -703,6 +705,8 @@ namespace BIMLoading.WebToXml
                 pr.WaitForExit();
             }
             string json = File.Exists(res) ? File.ReadAllText(res) : "";
+            System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(json, "\"triangulosDespues\":\\s*(\\d+)");
+            if (m.Success) OptTris += long.Parse(m.Groups[1].Value);
             try { File.Delete(res); } catch { }
             if (Trace != null) File.AppendAllText(Trace, "optimizador:\r\n" + log + json + "\r\n");
             if (!File.Exists(final) || json.IndexOf("\"ok\": true", StringComparison.Ordinal) < 0)
