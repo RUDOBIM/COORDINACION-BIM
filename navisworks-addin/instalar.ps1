@@ -5,7 +5,7 @@ param([switch]$Silencioso)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$src = Join-Path $here 'src\WebToXml.cs'
+$src = Join-Path $here 'src\*.cs'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $bundle = Join-Path $env:ProgramData 'Autodesk\ApplicationPlugins\BIMLoading.WebToXml.bundle'
 $series = @{ '2025' = 'Nw22'; '2026' = 'Nw23'; '2027' = 'Nw24' }
@@ -29,7 +29,7 @@ foreach ($y in '2025', '2026', '2027') {
   if (-not (Test-Path "$nw\Autodesk.Navisworks.Clash.dll")) { [void]$log.AppendLine("Navisworks Manage $y`: no instalado"); continue }
   $out = Join-Path $bundle "Contents\$y"
   New-Item -ItemType Directory -Force $out | Out-Null
-  $res = & $csc /nologo /codepage:65001 /target:library /optimize+ /platform:x64 "/out:$out\BIMLoading.WebToXml.dll" "/r:$nw\Autodesk.Navisworks.Api.dll" "/r:$nw\Autodesk.Navisworks.Clash.dll" /r:System.Windows.Forms.dll /r:System.Xml.dll /r:System.Drawing.dll $src 2>&1
+  $res = & $csc /nologo /codepage:65001 /target:library /optimize+ /platform:x64 "/out:$out\BIMLoading.WebToXml.dll" "/r:$nw\Autodesk.Navisworks.Api.dll" "/r:$nw\Autodesk.Navisworks.Clash.dll" "/r:$nw\Autodesk.Navisworks.ComApi.dll" "/r:$nw\Autodesk.Navisworks.Interop.ComApi.dll" /r:System.Windows.Forms.dll /r:System.Xml.dll /r:System.Drawing.dll $src 2>&1
   if ($LASTEXITCODE -ne 0) { [void]$log.AppendLine("Navisworks Manage $y`: ERROR al compilar`n$($res -join "`n")"); continue }
   # cinta «BIM Loading»: diseño de la pestaña (por idioma) e íconos
   Copy-Item (Join-Path $here 'res\*') $out -Recurse -Force
@@ -56,4 +56,4 @@ $xml = @"
 $components</ApplicationPackage>
 "@
 [IO.File]::WriteAllText((Join-Path $bundle 'PackageContents.xml'), $xml, (New-Object System.Text.UTF8Encoding($false)))
-Fin ("Complemento «Web to XML» instalado.`n`n" + $log.ToString() + "`nAbre Navisworks Manage, ve a la pestaña «BIM Loading» y encontrarás «Plataforma», «Web to XML» y «Vincular proyecto».") 'Information'
+Fin ("Complemento «Web to XML» instalado.`n`n" + $log.ToString() + "`nAbre Navisworks Manage, ve a la pestaña «BIM Loading» y encontrarás «Plataforma», «Web to XML», «Exportar GLB» y «Vincular proyecto».") 'Information'

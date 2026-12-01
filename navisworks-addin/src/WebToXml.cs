@@ -23,6 +23,8 @@ namespace BIMLoading.WebToXml
         ToolTip = "Web to XML", ExtendedToolTip = "Actualiza el Clash Detective (estatus, asignado, aprobado por, fecha de aprobación y comentarios) con el XML exportado desde la plataforma de coordinación BIM Loading.")]
     [Command("ID_BL_Plataforma", DisplayName = "Plataforma", Icon = "Images\\Plataforma_16.png", LargeIcon = "Images\\Plataforma_32.png",
         ToolTip = "Plataforma de coordinación", ExtendedToolTip = "Abre la plataforma de coordinación BIM Loading directamente en el proyecto vinculado a este modelo. La primera vez te pide el enlace del proyecto.")]
+    [Command("ID_BL_ExportGlb", DisplayName = "Exportar GLB", Icon = "Images\\ExportGlb_16.png", LargeIcon = "Images\\ExportGlb_32.png",
+        ToolTip = "Exportar GLB", ExtendedToolTip = "Exporta el modelo (o la selección) a un GLB ligero para la plataforma de coordinación, en las mismas coordenadas que el Clash Detective y con el Element ID de cada elemento.")]
     [Command("ID_BL_Vincular", DisplayName = "Vincular proyecto", Icon = "Images\\Vincular_16.png", LargeIcon = "Images\\Vincular_32.png",
         ToolTip = "Vincular proyecto", ExtendedToolTip = "Cambia el proyecto de la plataforma de coordinación vinculado a este modelo de Navisworks.")]
     public class BIMLoadingRibbon : CommandHandlerPlugin
@@ -30,6 +32,7 @@ namespace BIMLoading.WebToXml
         public override int ExecuteCommand(string name, params string[] parameters)
         {
             if (name == "ID_BL_WebToXml") return new WebToXmlPlugin().Execute();
+            if (name == "ID_BL_ExportGlb") return new ExportGlbPlugin().Execute();
             if (name == "ID_BL_Plataforma") { PlatformLink.Open(false); return 0; }
             if (name == "ID_BL_Vincular") { PlatformLink.Open(true); return 0; }
             return 0;

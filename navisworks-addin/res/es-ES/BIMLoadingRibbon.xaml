@@ -7,6 +7,7 @@
       <RibbonPanelSource x:Uid="ID_BL_PanelSource_Coordinacion" Title="Coordinación" KeyTip="C">
         <local:NWRibbonButton x:Uid="ID_BL_Plataforma" Id="ID_BL_Plataforma" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="P" />
         <local:NWRibbonButton x:Uid="ID_BL_WebToXml" Id="ID_BL_WebToXml" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="W" />
+        <local:NWRibbonButton x:Uid="ID_BL_ExportGlb" Id="ID_BL_ExportGlb" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="G" />
         <local:NWRibbonButton x:Uid="ID_BL_Vincular" Id="ID_BL_Vincular" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="V" />
       </RibbonPanelSource>
     </RibbonPanel>
