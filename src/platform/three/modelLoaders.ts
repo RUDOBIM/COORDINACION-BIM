@@ -133,9 +133,28 @@ function elementNodeOf(m: THREE.Mesh, scene: THREE.Object3D): THREE.Object3D {
 export async function loadGlb(buffer: ArrayBuffer, id: string, name: string, discipline: string, onProgress?: ProgressFn): Promise<LoadedModel> {
   onProgress?.('Procesando GLB…', 55);
   const gltf = await new Promise<any>((res, rej) => getGltfLoader().parse(buffer, new URL('./', document.baseURI).href, res, rej));
+  applyGeoref(gltf.scene);
   const model = sceneToModel(gltf.scene, id, name, discipline, 'glb', buffer.byteLength);
   recenterModel(model);
   return model;
+}
+
+/**
+ * GLB exportados con "Exportar GLB" de BIM Loading Tools: vienen relativos al punto base del proyecto
+ * y orientados al norte del proyecto (extras.georef de la escena). Navisworks reporta los clashes en
+ * coordenadas compartidas (norte real), así que se lleva el GLB a ese mismo sistema:
+ *   escena = rotY(ángulo norte real) · glb + (E, Z, −N) del punto base compartido.
+ * Sin esta rotación las esferas quedan desfasadas aunque se corrija el desplazamiento.
+ */
+function applyGeoref(scene: THREE.Object3D) {
+  const g = scene.userData?.georef;
+  const o = g?.pbp_compartido_m;
+  const origen = String(scene.userData?.origen ?? '').toLowerCase();
+  if (!g || !Array.isArray(o) || o.length < 3 || origen.includes('interno')) return;
+  const ang = Number(g.angulo_norte_real) || 0;
+  scene.rotation.set(0, THREE.MathUtils.degToRad(ang), 0);
+  scene.position.set(o[0], o[2], -o[1]);
+  scene.updateMatrixWorld(true);
 }
 
 /** FBX exportado desde Navisworks (Output → Export Scene → FBX). */
