@@ -4,7 +4,7 @@ import type { ClashResult } from '../types';
 import { Viewer3D } from './three/Viewer3D';
 import { clashGeometry } from './roundModelStore';
 import type { LoadedElement } from './three/modelLoaders';
-import { Maximize, Box as BoxIcon, Eye } from 'lucide-react';
+import { Maximize, Eye } from 'lucide-react';
 
 /**
  * Vista 3D de la interferencia con la geometría real de los modelos cargados en «Modelos (IFC/GLB/FBX)».
@@ -88,9 +88,6 @@ export function ClashRealGeometry({ roundId, clash, snapRef }: { roundId: string
   return (
     <div className="relative w-full h-full min-h-[380px]">
       <div ref={host} className="absolute inset-0" />
-      <div className="absolute top-2 left-2 bg-slate-900/85 text-white text-[11px] rounded px-2 py-1 flex items-center gap-1.5">
-        <BoxIcon className="w-3.5 h-3.5 text-cyan-300" /> Geometría real de los modelos
-      </div>
       <div className="absolute bottom-3 left-3 flex items-center gap-2 bg-slate-900/90 px-3 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-200">
         <button onClick={() => viewer.current?.fitBox(focusBox.current, 1.7)} className="p-1 hover:bg-slate-800 rounded flex items-center gap-1" title="Encuadrar">
           <Maximize className="w-3.5 h-3.5" /> Encuadrar
