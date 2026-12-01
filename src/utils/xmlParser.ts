@@ -140,7 +140,10 @@ export function parseNavisworksXML(xmlContent: string): { tests: ClashTest[]; er
         }
 
         const approvedBy = crEl.getAttribute('approved-by') || crEl.getAttribute('approvedby') || crEl.querySelector('approvedby')?.textContent || '';
-        const approvedDate = formatDateString(crEl.getAttribute('approved-date') || crEl.getAttribute('approveddate') || crEl.querySelector('approveddate')?.textContent);
+        const apprDateEl = crEl.querySelector('approveddate > date');
+        const approvedDate = apprDateEl
+          ? parseDateFromElement(apprDateEl)
+          : formatDateString(crEl.getAttribute('approved-date') || crEl.getAttribute('approveddate') || crEl.querySelector('approveddate')?.textContent);
         const assignedTo = crEl.getAttribute('assigned-to') || crEl.getAttribute('assignedto') || crEl.querySelector('assignedto')?.textContent || '';
         const description = crEl.querySelector('description')?.textContent || testType;
         const gridLocation = crEl.querySelector('gridlocation')?.textContent || undefined;
@@ -492,8 +495,9 @@ function parseClashComments(crEl: Element): { id: string; author: string; date: 
 
   commentEls.forEach((cEl, idx) => {
     const author = cEl.getAttribute('author') || cEl.querySelector('user')?.textContent || 'BIM Coordinator';
-    const body = cEl.textContent?.trim() || cEl.querySelector('body')?.textContent || 'Collision identified in model coordination review.';
-    const date = formatDateString(cEl.getAttribute('date') || cEl.querySelector('date')?.textContent) || '5/14/2025 11:20 AM';
+    const body = cEl.querySelector('body')?.textContent?.trim() || cEl.textContent?.trim() || 'Collision identified in model coordination review.';
+    const dEl = cEl.querySelector('createddate > date') || cEl.querySelector('date');
+    const date = (dEl && dEl.getAttribute('year') ? parseDateFromElement(dEl) : formatDateString(cEl.getAttribute('date') || dEl?.textContent)) || '5/14/2025 11:20 AM';
 
     comments.push({
       id: `c-${idx}`,

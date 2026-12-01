@@ -1,6 +1,9 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from './ProjectShell';
-import { fetchAll, listTracking, loadProjectClashes, loadRoundTests } from './api';
+import { fetchAll, listComments, listTracking, loadProjectClashes, loadRoundTests, loadRoundXmlSources, saveRoundXmlSources } from './api';
+import { buildWebToXml } from './webToXml';
+import { WebToXmlPreview, type WebXmlData } from './WebToXmlPreview';
+import { clashMatchKey } from './clashKey';
 import { supabase } from './supabase';
 import type { ClashTest } from '../types';
 import type { ClashLite, Tracking } from './types';
@@ -38,7 +41,7 @@ const PDF_STATUS: Record<string, { hex: string; bg: string; text: string; label:
   Object.entries(STATUS_COLORS).map(([k, v]) => [k, { hex: v.hex, bg: v.bg, text: v.text, label: k.charAt(0).toUpperCase() + k.slice(1) }])
 );
 
-type ReportType = 'ejecutivo' | 'comparativa' | 'asignaciones' | 'seguimiento' | 'lista';
+type ReportType = 'ejecutivo' | 'comparativa' | 'asignaciones' | 'seguimiento' | 'lista' | 'webxml';
 type FileType = 'pdf' | 'word' | 'excel' | 'csv';
 const REPORT_LABEL: Record<ReportType, string> = {
   ejecutivo: 'Reporte ejecutivo',
@@ -46,6 +49,7 @@ const REPORT_LABEL: Record<ReportType, string> = {
   asignaciones: 'Asignaciones',
   seguimiento: 'Seguimiento',
   lista: 'Lista de Reporte',
+  webxml: 'Web to XML',
 };
 const FILE_LABEL: Record<FileType, string> = { pdf: 'PDF', word: 'Word', excel: 'Excel', csv: 'CSV' };
 
@@ -53,7 +57,7 @@ const labelCls = 'block text-[11px] font-semibold text-slate-600 mb-1';
 const box = 'bg-white rounded-xl border border-slate-200 shadow-sm p-3';
 
 export function ReportsPanel() {
-  const { project, rounds, members, userName, toast } = useProject();
+  const { project, rounds, members, userName, toast, canEdit } = useProject();
   const last = rounds[rounds.length - 1];
   const [meta, setMeta] = useState<ReportMeta>({
     projectName: project.name,
@@ -89,6 +93,8 @@ export function ReportsPanel() {
   const [assign, setAssign] = useState<AssignRow[] | null>(null);
   const [trk, setTrk] = useState<{ clashes: ClashLite[]; tracking: Tracking[] } | null>(null);
   const [loadErr, setLoadErr] = useState('');
+  const [web, setWeb] = useState<WebXmlData | null>(null);
+  const [webVer, setWebVer] = useState(0);
 
   const getTests = async (id: string) => {
     if (testsCache.current.has(id)) return testsCache.current.get(id)!;
@@ -131,6 +137,15 @@ export function ReportsPanel() {
           const tm = new Map(tr.map((x) => [x.clash_key, x]));
           if (alive) setAssign((data as any[]).map((r) => ({ ...r, t: tm.get(r.clash_key) })));
         }
+        if (type === 'webxml') {
+          setWeb(null);
+          // siempre datos frescos: incluye lo editado en Asignaciones y Clash Detective
+          const [t, src, cm] = await Promise.all([loadRoundTests(round), loadRoundXmlSources(project.id, round.id), listComments(project.id)]);
+          testsCache.current.set(round.id, t);
+          const ck = new Map<string, number>();
+          cm.forEach((c) => ck.set(c.clash_key, (ck.get(c.clash_key) ?? 0) + 1));
+          if (alive) setWeb({ tests: t, commentsByKey: ck, sources: src });
+        }
         if (type === 'seguimiento') {
           setTrk(null);
           const [c, t] = await Promise.all([loadProjectClashes(project.id), listTracking(project.id)]);
@@ -143,7 +158,7 @@ export function ReportsPanel() {
     return () => {
       alive = false;
     };
-  }, [type, roundId, baseId, rounds.length]);
+  }, [type, roundId, baseId, rounds.length, webVer]);
 
   const memberName = (email?: string | null) => {
     if (!email) return '';
@@ -211,7 +226,7 @@ export function ReportsPanel() {
   }, [type, tests, roundId, paper]);
 
   const isLista = type === 'lista';
-  const ready = type === 'ejecutivo' ? !!tests : !!model;
+  const ready = type === 'webxml' ? !!web : type === 'ejecutivo' ? !!tests : !!model;
   const listAll = useMemo(() => (tests ?? []).flatMap((t) => t.results), [tests]);
   const listAssignees = useMemo(() => [...new Set(listAll.map((c) => c.assignedTo?.trim() || 'Sin Asignar'))].sort(), [listAll]);
   const pageH = Math.round(PAPERS[paper].h * 96);
@@ -248,6 +263,17 @@ export function ReportsPanel() {
     if (!ready || !round) return;
     setBusy(true);
     try {
+      if (type === 'webxml') {
+        if (!web) return;
+        const cm = await listComments(project.id);
+        const res = buildWebToXml(web.tests, cm, web.sources.map((s) => s.text), round.name);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([res.xml], { type: 'text/xml;charset=utf-8' }));
+        a.download = `WebToXML_${(project.code || project.name).replace(/[^\w.-]+/g, '_')}_R${round.number}.xml`;
+        a.click();
+        toast.ok(res.fromOriginal ? `XML generado sobre el original: ${res.matched} interferencias actualizadas${res.added ? `, ${res.added} agregadas` : ''}.` : `XML reconstruido con ${res.total} interferencias.`);
+        return;
+      }
       if (file === 'pdf') {
         if (pagesRef.current && pages) await printReport(pagesRef.current, paper, fileBase);
       } else if (file === 'word') {
@@ -326,24 +352,28 @@ export function ReportsPanel() {
         </div>
         <div className={`${box} flex-1 min-w-[160px]`}>
           <label className={labelCls}>Tipo de archivo</label>
-          <select className={inputCls} value={file} onChange={(e) => setFile(e.target.value as FileType)}>
-            {(Object.keys(FILE_LABEL) as FileType[]).map((k) => <option key={k} value={k}>{FILE_LABEL[k]}</option>)}
-          </select>
+          {type === 'webxml' ? (
+            <select className={inputCls} value="xml" disabled><option value="xml">XML (Navisworks)</option></select>
+          ) : (
+            <select className={inputCls} value={file} onChange={(e) => setFile(e.target.value as FileType)}>
+              {(Object.keys(FILE_LABEL) as FileType[]).map((k) => <option key={k} value={k}>{FILE_LABEL[k]}</option>)}
+            </select>
+          )}
         </div>
         <div className={`${box} flex-1 min-w-[200px]`}>
           <label className={labelCls}>Formato</label>
-          <select className={inputCls} value={paper} onChange={(e) => setPaper(e.target.value as PaperId)} disabled={file === 'excel' || file === 'csv'}>
+          <select className={inputCls} value={paper} onChange={(e) => setPaper(e.target.value as PaperId)} disabled={file === 'excel' || file === 'csv' || type === 'webxml'}>
             {(Object.keys(PAPERS) as PaperId[]).map((k) => <option key={k} value={k}>{PAPERS[k].label}</option>)}
           </select>
         </div>
         <button
           onClick={run}
-          disabled={!ready || busy || needsBase || (file === 'pdf' && !pages)}
+          disabled={!ready || busy || needsBase || (type !== 'webxml' && file === 'pdf' && !pages)}
           className="min-w-[200px] rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-2xl font-semibold px-6 flex items-center justify-center gap-3 shadow-md transition"
-          title={file === 'pdf' ? 'Abre el diálogo de impresión: elige tu impresora o «Guardar como PDF»' : `Descarga el reporte en ${FILE_LABEL[file]}`}
+          title={type === 'webxml' ? 'Descarga el XML de Clash Detective con los cambios de la plataforma' : file === 'pdf' ? 'Abre el diálogo de impresión: elige tu impresora o «Guardar como PDF»' : `Descarga el reporte en ${FILE_LABEL[file]}`}
         >
-          {busy ? <Loader2 className="w-6 h-6 animate-spin" /> : file === 'pdf' ? <Printer className="w-6 h-6" /> : <Download className="w-6 h-6" />}
-          {file === 'pdf' ? 'Imprimir' : `Generar ${FILE_LABEL[file]}`}
+          {busy ? <Loader2 className="w-6 h-6 animate-spin" /> : type !== 'webxml' && file === 'pdf' ? <Printer className="w-6 h-6" /> : <Download className="w-6 h-6" />}
+          {type === 'webxml' ? 'Generar XML' : file === 'pdf' ? 'Imprimir' : `Generar ${FILE_LABEL[file]}`}
         </button>
       </div>
 
@@ -377,6 +407,29 @@ export function ReportsPanel() {
         </div>
       )}
 
+      {type === 'webxml' ? (
+        loadErr ? (
+          <div className="p-10 text-center text-red-600 text-sm">{loadErr}</div>
+        ) : !web ? (
+          <div className="p-10 flex justify-center items-center gap-2 text-slate-500 text-sm"><Loader2 className="w-5 h-5 animate-spin" /> Leyendo la ronda…</div>
+        ) : (
+          <WebToXmlPreview
+            data={web}
+            keyOf={clashMatchKey}
+            canEdit={canEdit}
+            onAttach={async (fs) => {
+              if (!round) return;
+              try {
+                await saveRoundXmlSources(project.id, round.id, fs);
+                toast.ok('XML original guardado para esta ronda.');
+                setWebVer((v) => v + 1);
+              } catch (e) {
+                toast.err(e);
+              }
+            }}
+          />
+        )
+      ) : (<>
       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 -mt-1">
         <span>
           Vista previa: {REPORT_LABEL[type]} · {PAPERS[paper].label} · {pages ? `${pages} hoja${pages > 1 ? 's' : ''}` : '…'} · escala {Math.round(zoom * 100)}%{file === 'excel' || file === 'csv' ? ` · ${FILE_LABEL[file]} no usa tamaño de papel` : ''}
@@ -418,7 +471,7 @@ export function ReportsPanel() {
           </>
         )}
       </div>
-
+      </>)}
     </div>
   );
 }

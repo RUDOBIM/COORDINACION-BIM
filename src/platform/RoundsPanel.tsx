@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useProject } from './ProjectShell';
-import { CLOUD_LIMIT, deleteRound, loadRoundTests, MODEL_FILE_RE, replaceRoundReport, saveRound, setRoundModels, uploadRoundModels, VIEWABLE_RE } from './api';
+import { CLOUD_LIMIT, deleteRound, loadRoundTests, MODEL_FILE_RE, replaceRoundReport, saveRound, saveRoundXmlSources, setRoundModels, uploadRoundModels, VIEWABLE_RE } from './api';
 import { guessDiscipline } from './clashKey';
 import { ArchiveCard, useArchive } from './ArchiveCard';
 import { ensurePermission, roundFolderName, safeName, writeRoundArchive } from './archive';
@@ -367,6 +367,7 @@ function NewRoundModal({ onClose, archive }: { onClose: () => void; archive: Ret
                 disciplines: project.disciplines,
                 onProgress: (msg, pct) => setProgress({ msg, pct }),
               });
+              await saveRoundXmlSources(project.id, saved.id, xmlFiles).catch(() => undefined);
               let where = '';
               if (archiveOk) {
                 try {
@@ -435,9 +436,11 @@ function RoundXmlModal({ round, onClose }: { round: Round; onClose: () => void }
   const [info, setInfo] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [progress, setProgress] = useState<{ msg: string; pct: number } | null>(null);
+  const xmlRef = useRef<File[]>([]);
 
   const read = async (fl: File[]) => {
     const xmls = fl.filter((f) => f.name.toLowerCase().endsWith('.xml'));
+    xmlRef.current = xmls;
     const imgs = fl.filter((f) => /\.(jpe?g|png|webp|bmp|gif)$/i.test(f.name));
     const map = imgs.length ? buildImageMap(imgs) : {};
     const errs: string[] = [];
@@ -465,6 +468,7 @@ function RoundXmlModal({ round, onClose }: { round: Round; onClose: () => void }
   const apply = async () => {
     try {
       await replaceRoundReport({ round, tests, imageMap, disciplines: project.disciplines, onProgress: (msg, pct) => setProgress({ msg, pct }) });
+      await saveRoundXmlSources(project.id, round.id, xmlRef.current).catch(() => undefined);
       await reloadRounds();
       toast.ok(`R${round.number}: reporte XML actualizado (${total} interferencias).`);
       onClose();

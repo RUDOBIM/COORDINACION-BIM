@@ -304,6 +304,31 @@ async function writeRoundContent(o: {
     await syncRoundTracking(roundId);
 }
 
+/** Guarda en la nube el/los XML originales de Navisworks de una ronda (para «Web to XML»). */
+export async function saveRoundXmlSources(projectId: string, roundId: string, files: File[]) {
+  if (!files.length) return;
+  const prefix = `${projectId}/rondas/${roundId}/navisworks_xml`;
+  const old = await listAllFiles('models', prefix);
+  if (old.length) await supabase.storage.from('models').remove(old);
+  for (const f of files) {
+    const { error } = await supabase.storage
+      .from('models')
+      .upload(`${prefix}/${f.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`, f, { upsert: true, contentType: 'text/xml' });
+    if (error) console.warn('XML original no guardado', error.message);
+  }
+}
+
+/** Lee los XML originales guardados de una ronda (vacío si la ronda se cargó antes de guardarlos). */
+export async function loadRoundXmlSources(projectId: string, roundId: string): Promise<{ name: string; text: string }[]> {
+  const paths = await listAllFiles('models', `${projectId}/rondas/${roundId}/navisworks_xml`);
+  const out: { name: string; text: string }[] = [];
+  for (const p of paths) {
+    const { data } = await supabase.storage.from('models').download(p);
+    if (data) out.push({ name: p.split('/').pop()!, text: await data.text() });
+  }
+  return out;
+}
+
 /** Deja Asignaciones y Clash Detective con la misma información (estatus, responsable, fecha). */
 export async function syncRoundTracking(roundId: string) {
   const { error } = await supabase.rpc('sync_round_tracking', { rid: roundId });
