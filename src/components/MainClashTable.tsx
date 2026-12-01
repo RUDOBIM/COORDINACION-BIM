@@ -29,6 +29,8 @@ interface MainClashTableProps {
   onOpenImageModal: () => void;
   statusColors: Record<ClashStatus, { bg: string; text: string; hex: string; dot: string }>;
   testName?: string;
+  /** plataforma: ocultar el botón LISTA PDF (la lista está en Reportes) */
+  hideListPdf?: boolean;
   projectName?: string;
 }
 
@@ -45,6 +47,7 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
   statusColors,
   testName = 'Clash Detective Test',
   projectName = 'PROYECTO DE COORDINACIÓN BIM',
+  hideListPdf,
 }) => {
   // Sincronía bidireccional: si la interferencia se elige desde el modelo o las fichas,
   // la tabla desplaza su scroll interno hasta la fila (sin mover la página).
@@ -143,6 +146,7 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
           </span>
 
           {/* LISTA PDF Button */}
+          {!hideListPdf && (
           <button
             id="btn-export-lista-pdf"
             onClick={() => setIsPdfListModalOpen(true)}
@@ -152,6 +156,7 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
             <FileText className="w-3.5 h-3.5" />
             <span>LISTA PDF</span>
           </button>
+          )}
         </div>
 
         <div className="relative w-48 sm:w-60">

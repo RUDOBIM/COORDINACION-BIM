@@ -997,6 +997,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
           <section className="flex flex-col gap-3">
             {/* Main Clash Table */}
             <MainClashTable
+              hideListPdf={!!renderModelsViewer}
               clashes={filteredClashes}
               selectedClash={selectedClash}
               onSelectClash={handleSelectClash}
