@@ -404,7 +404,7 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
                 onCancel={() => setPending(null)}
                 onSave={(v) => {
                   lastAuthor.current = v.author;
-                  setAnns((l) => [...l, { ...pending, status: v.status, id: crypto.randomUUID(), n: (l[l.length - 1]?.n ?? 0) + 1, author: v.author, comment: v.comment, created_at: new Date().toISOString() }]);
+                  setAnns((l) => [...l, { ...pending, status: v.status, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), n: (l[l.length - 1]?.n ?? 0) + 1, author: v.author, comment: v.comment, created_at: new Date().toISOString() }]);
                   setPending(null);
                   setSaved(null);
                 }}
