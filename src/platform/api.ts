@@ -44,7 +44,31 @@ export async function updateProject(id: string, patch: Partial<Project>) {
   fail(error);
 }
 
+/** Lista recursivamente los archivos de una carpeta del almacenamiento. */
+async function listAllFiles(bucket: string, prefix: string): Promise<string[]> {
+  const out: string[] = [];
+  const { data } = await supabase.storage.from(bucket).list(prefix, { limit: 1000 });
+  for (const it of data ?? []) {
+    const path = `${prefix}/${it.name}`;
+    if (it.id === null) out.push(...(await listAllFiles(bucket, path))); // carpeta
+    else out.push(path);
+  }
+  return out;
+}
+
+/** Elimina el proyecto y sus archivos en la nube (modelos y capturas). Solo el administrador. */
 export async function deleteProject(id: string) {
+  const role = await myRole(id);
+  if (role !== 'admin') throw new Error('Solo el administrador puede eliminar el proyecto.');
+  // archivos primero (mientras aún se tienen permisos sobre el proyecto)
+  for (const bucket of ['models', 'clash-images']) {
+    try {
+      const files = await listAllFiles(bucket, id);
+      for (let i = 0; i < files.length; i += 100) await supabase.storage.from(bucket).remove(files.slice(i, i + 100));
+    } catch {
+      /* si algún archivo no se puede borrar, se continúa con el proyecto */
+    }
+  }
   const { error } = await supabase.from('projects').delete().eq('id', id);
   fail(error);
 }

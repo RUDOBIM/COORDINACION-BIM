@@ -4,16 +4,18 @@ import { addMember, deleteProject, inviteMember, memberStatus, removeMember, upd
 import { ROLE_LABEL, memberLabel, type Member, type MemberAccess, type MemberRole } from './types';
 import { Button, Card, Field, inputCls } from './ui';
 import { ProjectForm } from './ProjectsHome';
+import { DeleteProjectModal } from './DeleteProjectModal';
 import { navigate } from './PlatformApp';
 import { Mail, Pencil, Trash2, UserPlus, Users, Settings } from 'lucide-react';
 
 export function TeamPanel() {
-  const { project, setProject, members, reloadMembers, role, toast, session } = useProject();
+  const { project, setProject, members, reloadMembers, rounds, role, toast, session } = useProject();
   const isAdmin = role === 'admin';
   const canManage = role === 'admin' || role === 'operativo';
   const [f, setF] = useState({ email: '', display_name: '', role: 'visualizador' as MemberRole, discipline: '' });
   const [busy, setBusy] = useState(false);
   const [editProject, setEditProject] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [active, setActive] = useState<Set<string>>(new Set());
   useEffect(() => {
     memberStatus(project.id).then(setActive).catch(() => undefined);
@@ -198,15 +200,7 @@ export function TeamPanel() {
             <div className="flex gap-2 mt-4">
               <Button size="sm" variant="outline" onClick={() => setEditProject(true)}><Pencil className="w-3.5 h-3.5" /> Editar</Button>
               {isAdmin && (
-                <Button
-                  size="sm"
-                  variant="danger"
-                  onClick={async () => {
-                    if (prompt(`Para eliminar escribe el nombre del proyecto: ${project.name}`) !== project.name) return;
-                    await deleteProject(project.id);
-                    navigate({ page: 'home' });
-                  }}
-                >
+                <Button size="sm" variant="danger" onClick={() => setConfirmDelete(true)}>
                   <Trash2 className="w-3.5 h-3.5" /> Eliminar proyecto
                 </Button>
               )}
@@ -214,6 +208,19 @@ export function TeamPanel() {
           )}
         </Card>
       </div>
+      {confirmDelete && isAdmin && (
+        <DeleteProjectModal
+          project={project}
+          roundsCount={rounds.length}
+          membersCount={members.length}
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={async () => {
+            await deleteProject(project.id);
+            toast.ok(`Proyecto «${project.name}» eliminado.`);
+            navigate({ page: 'home' });
+          }}
+        />
+      )}
       {editProject && (
         <ProjectForm
           initial={project}
