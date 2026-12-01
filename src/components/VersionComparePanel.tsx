@@ -85,6 +85,8 @@ interface VersionComparePanelProps {
   /** Precarga de la Versión 1 / Versión 2 desde rondas de la plataforma */
   presetV1?: VersionPreset | null;
   presetV2?: VersionPreset | null;
+  /** Plataforma: oculta Ejemplo, Exportar CSV y los controles de carga de V1/V2 */
+  hideSourceControls?: boolean;
 }
 
 export function VersionComparePanel({
@@ -93,6 +95,7 @@ export function VersionComparePanel({
   onClose,
   presetV1,
   presetV2,
+  hideSourceControls,
 }: VersionComparePanelProps) {
   // Version 1 (Base / Milestone A) State
   const [v1ImageMap, setV1ImageMap] = useState<ImageMap>({});
@@ -708,7 +711,8 @@ export function VersionComparePanel({
 
         {/* Global Action Toolbar */}
         <div className="flex flex-wrap items-center gap-2">
-          <button
+          {!hideSourceControls && (
+<button
             onClick={handleLoadSampleComparison}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold transition shadow-xs"
             title="Cargar caso de estudio comparativo de dos revisiones (Rev A vs Rev B)"
@@ -716,6 +720,7 @@ export function VersionComparePanel({
             <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
             <span>Ejemplo (Rev A vs Rev B)</span>
           </button>
+)}
 
           <button
             onClick={handleSwapVersions}
@@ -726,7 +731,8 @@ export function VersionComparePanel({
             <span className="hidden sm:inline">Invertir V1 ↔ V2</span>
           </button>
 
-          <button
+          {!hideSourceControls && (
+<button
             onClick={handleExportCSV}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-semibold transition"
             title="Descargar matriz de comparación en formato CSV"
@@ -734,6 +740,7 @@ export function VersionComparePanel({
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
             <span>Exportar CSV</span>
           </button>
+)}
 
           <button
             disabled={isGeneratingPdf}
@@ -761,9 +768,11 @@ export function VersionComparePanel({
                   <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                     Versión Anterior (Lado Izquierdo)
                   </span>
-                  <span className="bg-slate-200 text-slate-800 text-[10px] font-mono px-1.5 py-0.2 rounded font-bold">
+                  {!hideSourceControls && (
+<span className="bg-slate-200 text-slate-800 text-[10px] font-mono px-1.5 py-0.2 rounded font-bold">
                     {v1Tests.length} tests | {v1ImageCount} fotos
                   </span>
+)}
                 </div>
                 <input
                   type="text"
@@ -775,7 +784,8 @@ export function VersionComparePanel({
             </div>
 
             {/* Folder and File Upload Controls for V1 */}
-            <div className="flex flex-wrap items-center gap-1.5">
+            {!hideSourceControls && (
+<div className="flex flex-wrap items-center gap-1.5">
               <button
                 onClick={() => folderInputV1Ref.current?.click()}
                 className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-xs"
@@ -811,6 +821,7 @@ export function VersionComparePanel({
                 Usar Actual
               </button>
             </div>
+)}
           </div>
 
           {/* V1 Summary Pill Stats */}
@@ -848,9 +859,11 @@ export function VersionComparePanel({
                   <span className="text-[11px] font-bold text-blue-700 uppercase tracking-wider">
                     Nueva Versión (Lado Derecho)
                   </span>
-                  <span className="bg-blue-200 text-blue-900 text-[10px] font-mono px-1.5 py-0.2 rounded font-bold">
+                  {!hideSourceControls && (
+<span className="bg-blue-200 text-blue-900 text-[10px] font-mono px-1.5 py-0.2 rounded font-bold">
                     {v2Tests.length} tests | {v2ImageCount} fotos
                   </span>
+)}
                 </div>
                 <input
                   type="text"
@@ -862,7 +875,8 @@ export function VersionComparePanel({
             </div>
 
             {/* Folder and File Upload Controls for V2 */}
-            <div className="flex flex-wrap items-center gap-1.5">
+            {!hideSourceControls && (
+<div className="flex flex-wrap items-center gap-1.5">
               <button
                 onClick={() => folderInputV2Ref.current?.click()}
                 className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition shadow-xs"
@@ -898,6 +912,7 @@ export function VersionComparePanel({
                 Usar Actual
               </button>
             </div>
+)}
           </div>
 
           {/* V2 Summary Pill Stats */}

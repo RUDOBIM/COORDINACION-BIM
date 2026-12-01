@@ -354,7 +354,7 @@ export function ComparePanel() {
       )}
 
       {/* Comparador de versiones original completo */}
-      <VersionComparePanel currentTests={current} statusColors={STATUS_COLORS} presetV1={p1} presetV2={p2} />
+      <VersionComparePanel currentTests={current} statusColors={STATUS_COLORS} presetV1={p1} presetV2={p2} hideSourceControls />
 
       {rounds.length > 1 && (
         <details className="bg-white rounded-xl border border-slate-200 shadow-sm">
