@@ -410,8 +410,6 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
             <CloudDownload className="w-3.5 h-3.5" /> Cargar modelos de la ronda ({pending.length})
           </button>
         )}
-        <button onClick={() => dirRef.current?.click()} className={`${btn} bg-slate-700 hover:bg-slate-600`}><FolderOpen className="w-3.5 h-3.5" /> Carpeta de modelos</button>
-        <button onClick={() => fileRef.current?.click()} className={`${btn} bg-slate-700 hover:bg-slate-600`}><Plus className="w-3.5 h-3.5" /> Archivos</button>
         <input ref={fileRef} type="file" multiple accept={MODEL_ACCEPT} className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; loadFiles(fl); }} />
         <input ref={dirRef} type="file" multiple className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; loadFiles(fl); }} />
         <span className="mx-1 h-4 w-px bg-slate-700" />
