@@ -103,7 +103,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
   // View Controls
   const [activeViewTab, setActiveViewTab] = useState<'items' | 'comments' | 'image'>('items');
   const [visualMode, setVisualMode] = useState<'viewpoint' | 'ifc' | 'split' | 'models'>(renderModelsViewer ? 'models' : 'viewpoint');
-  const [chartViewMode, setChartViewMode] = useState<'general' | 'status' | 'both'>('general');
+  const [chartViewMode, setChartViewMode] = useState<'general' | 'status' | 'both'>(renderModelsViewer ? 'both' : 'general');
   const [workspaceMode, setWorkspaceMode] = useState<'detective' | 'ifc_viewer' | 'version_compare'>('detective');
   const [isImageModalOpen, setIsImageModalOpen] = useState<boolean>(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState<boolean>(false);
