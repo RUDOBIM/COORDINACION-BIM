@@ -4,6 +4,7 @@ import { useProject } from './ProjectShell';
 import { addComment, fetchAll, listComments, listTracking, loadClashDetail, updateTracking } from './api';
 import { generateClashSnapshotSvg } from '../utils/imageMatcher';
 import { ClashMiniViewer } from './ClashMiniViewer';
+import { AssignmentDonuts, type DonutDef } from './AssignmentDonuts';
 import type { ClashResult } from '../types';
 import { supabase } from './supabase';
 import type { DbComment, Priority, Round, Tracking, TrackingStatus } from './types';
@@ -36,6 +37,7 @@ export function AssignmentsBoard() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [detail, setDetail] = useState<Row | null>(null);
   const [panelOpen, setPanelOpen] = useState(true);
+  const [cf, setCf] = useState<Record<string, string | undefined>>({});
   const [f, setF] = useState({ q: '', test: '', disc: '', resp: '', status: 'pendientes', mine: false });
   const [bulk, setBulk] = useState<{ responsible_email: string; responsible_discipline: string; due_date: string; priority: string; tracking_status: string }>({
     responsible_email: '',
@@ -76,8 +78,15 @@ export function AssignmentsBoard() {
     load();
   }, [roundId]);
 
+  const memberName = (email?: string | null) => {
+    if (!email) return '';
+    const m = members.find((x) => memberKey(x) === email);
+    return m ? memberLabel(m) : email.split('@')[0];
+  };
   const today = new Date().toISOString().slice(0, 10);
-  const filtered = useMemo(() => {
+  const in7 = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+  // filtros de la barra superior
+  const base = useMemo(() => {
     if (!rows) return [];
     const q = f.q.toLowerCase();
     return rows.filter((r) => {
@@ -95,6 +104,57 @@ export function AssignmentsBoard() {
     });
   }, [rows, f]);
 
+  // categorías de los gráficos de dona (interoperables con la tabla)
+  const dims = useMemo(() => {
+    const comp = (r: Row) => {
+      const st = r.t?.tracking_status ?? 'abierta';
+      if (!(st === 'abierta' || st === 'en_proceso')) return 'cerrada';
+      const d = r.t?.due_date;
+      if (!d) return 'sin_fecha';
+      if (d < today) return 'vencida';
+      if (d <= in7) return 'semana';
+      return 'posterior';
+    };
+    return {
+      seg: (r: Row) => r.t?.tracking_status ?? 'abierta',
+      pri: (r: Row) => r.t?.priority ?? 'media',
+      resp: (r: Row) => r.t?.responsible_email || '_none',
+      comp,
+    } as Record<string, (r: Row) => string>;
+  }, [today]);
+  const passCf = (r: Row, skip?: string) => Object.entries(cf).every(([k, v]) => v === undefined || k === skip || dims[k](r) === v);
+  const filtered = useMemo(() => base.filter((r) => passCf(r)), [base, cf, dims]);
+
+  const PALETTE = ['#2563eb', '#7c3aed', '#0891b2', '#db2777', '#ea580c', '#65a30d', '#0d9488', '#9333ea'];
+  const donuts = useMemo<DonutDef[]>(() => {
+    const count = (id: string) => {
+      const m = new Map<string, number>();
+      for (const r of base) if (passCf(r, id)) m.set(dims[id](r), (m.get(dims[id](r)) ?? 0) + 1);
+      return m;
+    };
+    const seg = count('seg'), pri = count('pri'), resp = count('resp'), comp = count('comp');
+    const respKeys = [...resp.keys()].filter((k) => k !== '_none').sort((a, b) => (resp.get(b) ?? 0) - (resp.get(a) ?? 0));
+    return [
+      { id: 'seg', title: 'Seguimiento', slices: (Object.keys(TRACKING_LABEL) as TrackingStatus[]).map((k) => ({ key: k, label: TRACKING_LABEL[k], value: seg.get(k) ?? 0, color: TRACKING_COLOR[k] })) },
+      { id: 'pri', title: 'Prioridad', slices: [
+        { key: 'alta', label: 'Alta', value: pri.get('alta') ?? 0, color: '#dc2626' },
+        { key: 'media', label: 'Media', value: pri.get('media') ?? 0, color: '#f59e0b' },
+        { key: 'baja', label: 'Baja', value: pri.get('baja') ?? 0, color: '#22c55e' },
+      ] },
+      { id: 'resp', title: 'Responsable', slices: [
+        ...respKeys.map((k, i) => ({ key: k, label: memberName(k), value: resp.get(k) ?? 0, color: PALETTE[i % PALETTE.length] })),
+        { key: '_none', label: 'Sin responsable', value: resp.get('_none') ?? 0, color: '#cbd5e1' },
+      ] },
+      { id: 'comp', title: 'Compromiso', slices: [
+        { key: 'vencida', label: 'Vencida', value: comp.get('vencida') ?? 0, color: '#dc2626' },
+        { key: 'semana', label: 'Próximos 7 días', value: comp.get('semana') ?? 0, color: '#f59e0b' },
+        { key: 'posterior', label: 'En plazo', value: comp.get('posterior') ?? 0, color: '#16a34a' },
+        { key: 'sin_fecha', label: 'Sin fecha', value: comp.get('sin_fecha') ?? 0, color: '#94a3b8' },
+        { key: 'cerrada', label: 'Cerrada', value: comp.get('cerrada') ?? 0, color: '#0ea5e9' },
+      ] },
+    ];
+  }, [base, cf, dims, members]);
+
   // el panel derecho siempre muestra una interferencia: la elegida o la primera de la lista
   useEffect(() => {
     if (!rows) return;
@@ -106,11 +166,6 @@ export function AssignmentsBoard() {
   }, [rows, filtered]);
 
   const tests = useMemo(() => [...new Set(rows?.map((r) => r.test_name) ?? [])], [rows]);
-  const memberName = (email?: string | null) => {
-    if (!email) return '';
-    const m = members.find((x) => memberKey(x) === email);
-    return m ? memberLabel(m) : email.split('@')[0];
-  };
 
   const applyBulk = async () => {
     const patch: Partial<Tracking> = {};
@@ -153,6 +208,9 @@ export function AssignmentsBoard() {
   return (
     <div className="max-w-none mx-auto p-4 sm:p-6 flex gap-4 items-start">
       <div className="flex-1 min-w-0 flex flex-col gap-4">
+      {rows && rows.length > 0 && (
+        <AssignmentDonuts defs={donuts} active={cf} onPick={(id, k) => setCf((c) => ({ ...c, [id]: k }))} />
+      )}
       <Card
         title="Asignación y seguimiento por responsable"
         icon={<ClipboardList className="w-4 h-4 text-blue-600" />}
@@ -192,6 +250,9 @@ export function AssignmentsBoard() {
           <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
             <input type="checkbox" checked={f.mine} onChange={(e) => setF({ ...f, mine: e.target.checked })} /> Solo mis pendientes
           </label>
+          {Object.values(cf).some((v) => v !== undefined) && (
+            <button className="text-xs font-semibold text-blue-600 hover:underline" onClick={() => setCf({})}>Quitar filtros de gráficos</button>
+          )}
           <span className="ml-auto text-xs text-slate-500">{filtered.length} de {rows?.length ?? 0}</span>
         </div>
 
