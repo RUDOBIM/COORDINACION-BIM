@@ -13,7 +13,6 @@ import {
   ClipboardList,
   GitCompare,
   FileText,
-  Box,
   Users,
   Loader2,
   ChevronRight,
@@ -24,7 +23,6 @@ import { RoundsPanel } from './RoundsPanel';
 import { AssignmentsBoard } from './AssignmentsBoard';
 import { TeamPanel } from './TeamPanel';
 import { DetectiveTab } from './DetectiveTab';
-import { ModelsPanel } from './ModelsPanel';
 
 
 export interface ProjectCtx {
@@ -52,11 +50,12 @@ const TABS = [
   { id: 'asignaciones', label: 'Asignaciones', icon: ClipboardList },
   { id: 'resumen', label: 'Seguimiento', icon: LayoutDashboard },
   { id: 'reportes', label: 'Reportes', icon: FileText },
-  { id: 'modelos', label: 'Modelos', icon: Box },
   { id: 'equipo', label: 'Equipo', icon: Users },
 ];
 
-export function ProjectShell({ projectId, tab, arg, session }: { projectId: string; tab: string; arg?: string; session: Session }) {
+export function ProjectShell({ projectId, tab: rawTab, arg, session }: { projectId: string; tab: string; arg?: string; session: Session }) {
+  // pestañas eliminadas (p. ej. Modelos) o desconocidas → Rondas
+  const tab = TABS.some((t) => t.id === rawTab) ? rawTab : 'rondas';
   const [project, setProject] = useState<Project | null>(null);
   const [role, setRole] = useState<MemberRole | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
@@ -142,7 +141,6 @@ export function ProjectShell({ projectId, tab, arg, session }: { projectId: stri
           {tab === 'asignaciones' && <AssignmentsBoard />}
           {tab === 'comparar' && <ComparePanel />}
           {tab === 'reportes' && <ReportsPanel />}
-          {tab === 'modelos' && <ModelsPanel />}
           {tab === 'equipo' && <TeamPanel />}
         </main>
         {toast.node}
