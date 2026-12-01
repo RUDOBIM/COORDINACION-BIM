@@ -570,6 +570,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
         />
 
         {/* Workspace Mode Switcher Tabs */}
+        {!renderModelsViewer && (
         <div className="flex items-center justify-between bg-slate-900 text-white px-3 py-2 rounded-lg border border-slate-800 shadow-xs flex-wrap gap-2">
           <div className="flex items-center gap-2 flex-wrap">
             <button
@@ -623,6 +624,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
               : `Modo: Inspección de Prueba Activa (${currentTest?.name || 'General'})`}
           </div>
         </div>
+        )}
 
         {/* WORKSPACE CONTENT: Version Comparison Panel OR Full IFC 3D Viewer OR Clash Detective Bento Grid */}
         {workspaceMode === 'version_compare' ? (
@@ -823,6 +825,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                   <span>Foto / Viewpoint</span>
                 </button>
 
+                {!renderModelsViewer && (
                 <button
                   id="btn-mode-ifc"
                   onClick={() => setVisualMode('ifc')}
@@ -836,6 +839,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                   <Box className="w-3.5 h-3.5 text-emerald-400" />
                   <span>Visor IFC 3D</span>
                 </button>
+                )}
 
                 <button
                   id="btn-mode-split"
