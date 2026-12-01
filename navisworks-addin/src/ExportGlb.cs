@@ -238,8 +238,8 @@ namespace BIMLoading.WebToXml
 
             ComApi.InwOaPath path = ComBridge.ToInwOaPath(it);
             Array pathData = (Array)(object)path.ArrayData;
-            ComApi.InwFragmentsColl frags = path.Fragments();
-            foreach (ComApi.InwOaFragment3 frag in frags)
+            object frags = path.Fragments();
+            foreach (ComApi.InwOaFragment3 frag in (System.Collections.IEnumerable)frags)
             {
                 ComApi.InwOaPath fp = frag.path;
                 Array fd = (Array)(object)fp.ArrayData;
