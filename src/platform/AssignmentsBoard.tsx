@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useProject } from './ProjectShell';
-import { addComment, fetchAll, listComments, listTracking, updateTracking } from './api';
+import { addComment, fetchAll, listComments, listTracking, loadClashDetail, updateTracking } from './api';
+import { generateClashSnapshotSvg } from '../utils/imageMatcher';
 import { supabase } from './supabase';
 import type { DbComment, Priority, Tracking, TrackingStatus } from './types';
 import { memberKey, memberLabel } from './types';
 import { PRIORITY_LABEL, TRACKING_COLOR, TRACKING_LABEL } from './types';
 import { Button, Card, Empty, inputCls, cx } from './ui';
 import { navigate } from './PlatformApp';
-import { AlertCircle, ClipboardList, Download, ExternalLink, Loader2, MessageSquare, Search, Send, UserCheck, X } from 'lucide-react';
+import { AlertCircle, ClipboardList, Download, ExternalLink, Loader2, MessageSquare, PanelRightClose, PanelRightOpen, Search, Send, UserCheck } from 'lucide-react';
 
 interface Row {
   clash_key: string;
@@ -21,6 +22,7 @@ interface Row {
   distance: number | null;
   item1: string | null;
   item2: string | null;
+  imagePath?: string | null;
   t?: Tracking;
 }
 
@@ -30,6 +32,7 @@ export function AssignmentsBoard() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [detail, setDetail] = useState<Row | null>(null);
+  const [panelOpen, setPanelOpen] = useState(true);
   const [f, setF] = useState({ q: '', test: '', disc: '', resp: '', status: 'pendientes', mine: false });
   const [bulk, setBulk] = useState<{ responsible_email: string; responsible_discipline: string; due_date: string; priority: string; tracking_status: string }>({
     responsible_email: '',
@@ -48,7 +51,7 @@ export function AssignmentsBoard() {
         fetchAll<any>((a, b) =>
           supabase
             .from('clashes')
-            .select('clash_key,test_name,status,discipline1,discipline2,grid_location,distance,id:data->>id,name:data->>name,item1:data->item1->>itemName,item2:data->item2->>itemName')
+            .select('clash_key,test_name,status,discipline1,discipline2,grid_location,distance,id:data->>id,name:data->>name,item1:data->item1->>itemName,item2:data->item2->>itemName,imagePath:data->>imagePath')
             .eq('round_id', roundId)
             .order('test_name')
             .order('seq')
@@ -84,6 +87,16 @@ export function AssignmentsBoard() {
       return true;
     });
   }, [rows, f]);
+
+  // el panel derecho siempre muestra una interferencia: la elegida o la primera de la lista
+  useEffect(() => {
+    if (!rows) return;
+    if (detail) {
+      const fresh = rows.find((r) => r.clash_key === detail.clash_key && r.test_name === detail.test_name);
+      if (fresh && fresh !== detail) setDetail(fresh);
+      else if (!fresh) setDetail(filtered[0] ?? null);
+    } else if (filtered.length) setDetail(filtered[0]);
+  }, [rows, filtered]);
 
   const tests = useMemo(() => [...new Set(rows?.map((r) => r.test_name) ?? [])], [rows]);
   const memberName = (email?: string | null) => {
@@ -131,7 +144,7 @@ export function AssignmentsBoard() {
     );
 
   return (
-    <div className={`${detail ? 'max-w-none' : 'max-w-[1500px]'} mx-auto p-4 sm:p-6 flex gap-4 items-start`}>
+    <div className="max-w-none mx-auto p-4 sm:p-6 flex gap-4 items-start">
       <div className="flex-1 min-w-0 flex flex-col gap-4">
       <Card
         title="Asignación y seguimiento por responsable"
@@ -274,24 +287,41 @@ export function AssignmentsBoard() {
       </Card>
       </div>
 
-      {detail && round && (
-        <ClashDrawer
-          row={detail}
-          roundNumber={round.number}
-          onClose={() => setDetail(null)}
-          onOpenDetective={() => navigate({ page: 'project', id: project.id, tab: 'detective', arg: `${round.id}~${detail.id}` })}
-          onChanged={load}
-          canEdit={canEdit}
-          canCoordinate={canCoordinate}
-          userName={userName}
-        />
-      )}
+      {round && (panelOpen ? (
+        detail ? (
+          <ClashDrawer
+            row={detail}
+            roundId={round.id}
+            roundNumber={round.number}
+            onClose={() => setPanelOpen(false)}
+            onOpenDetective={() => navigate({ page: 'project', id: project.id, tab: 'detective', arg: `${round.id}~${detail.id}` })}
+            onChanged={load}
+            canEdit={canEdit}
+            canCoordinate={canCoordinate}
+            userName={userName}
+          />
+        ) : (
+          <div className="w-[400px] shrink-0 sticky top-4 h-[calc(100vh-150px)] bg-white rounded-xl border flex items-center justify-center text-sm text-slate-400">
+            {rows === null ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Sin interferencias con estos filtros.'}
+          </div>
+        )
+      ) : (
+        <button
+          onClick={() => setPanelOpen(true)}
+          className="shrink-0 sticky top-4 h-[calc(100vh-150px)] w-10 bg-slate-900 text-white rounded-xl flex flex-col items-center gap-3 py-3 hover:bg-slate-800"
+          title="Mostrar el panel de detalle"
+        >
+          <PanelRightOpen className="w-5 h-5" />
+          <span className="text-xs font-semibold [writing-mode:vertical-rl] rotate-180">Detalle de la interferencia</span>
+        </button>
+      ))}
     </div>
   );
 }
 
 function ClashDrawer({
   row,
+  roundId,
   roundNumber,
   onClose,
   onOpenDetective,
@@ -300,6 +330,7 @@ function ClashDrawer({
   userName,
 }: {
   row: Row;
+  roundId: string;
   roundNumber: number;
   onClose: () => void;
   onOpenDetective: () => void;
@@ -310,6 +341,22 @@ function ClashDrawer({
 }) {
   const { project, members, toast } = useProject();
   const [comments, setComments] = useState<DbComment[] | null>(null);
+  const [img, setImg] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setImg(null);
+    (async () => {
+      if (row.imagePath) {
+        const { data } = await supabase.storage.from('clash-images').createSignedUrl(row.imagePath, 3600);
+        if (alive && data?.signedUrl) return setImg(data.signedUrl);
+      }
+      const d = await loadClashDetail(roundId, row.clash_key);
+      if (alive && d) setImg(generateClashSnapshotSvg(d));
+    })().catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [row.clash_key, roundId]);
   const [body, setBody] = useState('');
   const [status, setStatus] = useState<TrackingStatus>(row.t?.tracking_status ?? 'abierta');
   const [t, setT] = useState({
@@ -358,7 +405,7 @@ function ClashDrawer({
           <div className="font-bold truncate">{row.name}</div>
           <div className="text-xs text-slate-300 truncate">{row.test_name}</div>
         </div>
-        <button onClick={onClose}><X className="w-5 h-5" /></button>
+        <button onClick={onClose} title="Plegar panel" className="p-1 rounded hover:bg-slate-700"><PanelRightClose className="w-5 h-5" /></button>
       </div>
       <div className="flex-1 overflow-auto p-4 flex flex-col gap-4 text-sm">
         <div className="grid grid-cols-2 gap-2 text-xs">
@@ -368,7 +415,13 @@ function ClashDrawer({
           <div className="col-span-2"><span className="text-slate-500">{row.discipline1 ?? '?'}:</span> {row.item1}</div>
           <div className="col-span-2"><span className="text-slate-500">{row.discipline2 ?? '?'}:</span> {row.item2}</div>
         </div>
-        <Button variant="outline" size="sm" onClick={onOpenDetective}><ExternalLink className="w-3.5 h-3.5" /> Ver en Clash Detective (captura, 3D, propiedades)</Button>
+        {/* imagen del clash (clic: abrir en el Clash Detective) */}
+        <button onClick={onOpenDetective} className="relative group rounded-lg overflow-hidden border border-slate-300 bg-slate-900 h-[240px] shrink-0" title="Abrir en el Clash Detective (captura, 3D, propiedades)">
+          {img ? <img src={img} alt={row.name} className="w-full h-full object-cover" /> : <Loader2 className="w-5 h-5 animate-spin text-slate-400 absolute inset-0 m-auto" />}
+          <span className="absolute bottom-1.5 right-1.5 bg-slate-900/80 text-white text-[10px] rounded px-1.5 py-0.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
+            <ExternalLink className="w-3 h-3" /> Ver en Clash Detective
+          </span>
+        </button>
 
         <div className="rounded-lg border p-3 flex flex-col gap-2">
           <div className="font-semibold text-slate-700 text-xs uppercase">Seguimiento</div>
@@ -412,27 +465,27 @@ function ClashDrawer({
               </div>
             ))
           )}
-          {canEdit && (
-            <form
-              className="flex gap-2"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!body.trim()) return;
-                try {
-                  await addComment(project.id, row.clash_key, body.trim(), userName, roundNumber);
-                  setBody('');
-                  setComments(await listComments(project.id, row.clash_key));
-                } catch (err) {
-                  toast.err(err);
-                }
-              }}
-            >
-              <input className={inputCls} placeholder="Escribe un comentario…" value={body} onChange={(e) => setBody(e.target.value)} />
-              <Button size="sm"><Send className="w-3.5 h-3.5" /></Button>
-            </form>
-          )}
         </div>
       </div>
+          {canEdit && (
+        <form
+          className="flex gap-2 p-3 border-t bg-white"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!body.trim()) return;
+            try {
+              await addComment(project.id, row.clash_key, body.trim(), userName, roundNumber);
+              setBody('');
+              setComments(await listComments(project.id, row.clash_key));
+            } catch (err) {
+              toast.err(err);
+            }
+          }}
+        >
+          <input className={inputCls} placeholder="Escribe un comentario…" value={body} onChange={(e) => setBody(e.target.value)} />
+          <Button size="sm"><Send className="w-3.5 h-3.5" /></Button>
+        </form>
+      )}
     </div>
   );
 }
