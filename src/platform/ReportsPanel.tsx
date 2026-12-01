@@ -25,6 +25,7 @@ import {
   ReportDocument,
 } from './reportDocs';
 import { downloadCsv, downloadExcel, downloadWord, printReport } from './reportExport';
+import { paginate } from './paginate';
 import { FileText, ListChecks, Loader2, Printer, Download } from 'lucide-react';
 
 const PDF_STATUS: Record<string, { hex: string; bg: string; text: string; label: string }> = Object.fromEntries(
@@ -175,6 +176,33 @@ export function ReportsPanel() {
   const zoom = Math.min(1, (areaW - 32) / pageW);
 
   const ready = type === 'ejecutivo' ? !!tests : !!model;
+  const pageH = Math.round(PAPERS[paper].h * 96);
+  const narrow = pageW - 80 < 768;
+  const pagesRef = useRef<HTMLDivElement>(null);
+  const [pages, setPages] = useState(0);
+  // repartir el documento en hojas cada vez que cambia algo (espera a que las gráficas se dibujen)
+  useEffect(() => {
+    if (!ready) return;
+    setPages(0);
+    let cancel = false;
+    const t = setTimeout(async () => {
+      await (document as any).fonts?.ready;
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      if (cancel || !docRef.current || !pagesRef.current) return;
+      const n = paginate(docRef.current, pagesRef.current, {
+        pageW,
+        pageH,
+        margin: 40,
+        footerLeft: `${meta.companyName} · ${REPORT_LABEL[type]}${round ? ` · R${round.number}` : ''}`,
+        narrow,
+      });
+      setPages(n);
+    }, 450);
+    return () => {
+      cancel = true;
+      clearTimeout(t);
+    };
+  }, [ready, type, model, tests, meta, paper]);
   const needsBase = type === 'comparativa' && !base;
   const fileBase = `${REPORT_LABEL[type].replace(/\s+/g, '_')}_${(project.code || project.name).replace(/[^\w.-]+/g, '_')}_R${round?.number ?? ''}${type === 'comparativa' && base ? `_vs_R${base.number}` : ''}`;
 
@@ -183,7 +211,7 @@ export function ReportsPanel() {
     setBusy(true);
     try {
       if (file === 'pdf') {
-        if (docRef.current) await printReport(docRef.current, paper, fileBase);
+        if (pagesRef.current && pages) await printReport(pagesRef.current, paper, fileBase);
       } else if (file === 'word') {
         if (type === 'ejecutivo' && tests)
           generateNavisworksWordReport({ ...meta, tests, statusColors: PDF_STATUS, pageSize: paperCss(paper) });
@@ -272,7 +300,7 @@ export function ReportsPanel() {
         </div>
         <button
           onClick={run}
-          disabled={!ready || busy || needsBase}
+          disabled={!ready || busy || needsBase || (file === 'pdf' && !pages)}
           className="min-w-[200px] rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-2xl font-semibold px-6 flex items-center justify-center gap-3 shadow-md transition"
           title={file === 'pdf' ? 'Abre el diálogo de impresión: elige tu impresora o «Guardar como PDF»' : `Descarga el reporte en ${FILE_LABEL[file]}`}
         >
@@ -283,7 +311,7 @@ export function ReportsPanel() {
 
       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 -mt-1">
         <span>
-          Vista previa: {REPORT_LABEL[type]} · {file === 'excel' || file === 'csv' ? `${FILE_LABEL[file]} (sin tamaño de papel)` : PAPERS[paper].label} · escala {Math.round(zoom * 100)}%
+          Vista previa: {REPORT_LABEL[type]} · {PAPERS[paper].label} · {pages ? `${pages} hoja${pages > 1 ? 's' : ''}` : '…'} · escala {Math.round(zoom * 100)}%{file === 'excel' || file === 'csv' ? ` · ${FILE_LABEL[file]} no usa tamaño de papel` : ''}
         </span>
         <button className="ml-auto inline-flex items-center gap-1 text-blue-600 font-semibold hover:underline disabled:opacity-50" disabled={!tests || type !== 'ejecutivo'} onClick={() => setLista(true)} title="Disponible con «Reporte ejecutivo»">
           <ListChecks className="w-3.5 h-3.5" /> Lista de interferencias con capturas (PDF)
@@ -299,12 +327,19 @@ export function ReportsPanel() {
         ) : !ready ? (
           <div className="p-10 flex justify-center items-center gap-2 text-slate-500 text-sm"><Loader2 className="w-5 h-5 animate-spin" /> Preparando la vista previa…</div>
         ) : (
-          <div className="mx-auto" style={{ width: pageW * zoom }}>
-            {/* En Carta la hoja imprimible mide menos de 768 px: igual que al imprimir, las secciones van en una columna */}
-            {PAPERS[paper].w * 96 - 77 < 768 && (
-              <style>{`.rp-narrow .md\\:grid-cols-12{grid-template-columns:minmax(0,1fr)!important}.rp-narrow [class*="md:col-span"]{grid-column:auto!important}`}</style>
+          <>
+            {pages === 0 && (
+              <div className="p-10 flex justify-center items-center gap-2 text-slate-500 text-sm"><Loader2 className="w-5 h-5 animate-spin" /> Acomodando el reporte en hojas…</div>
             )}
-            <div style={{ zoom }} className={PAPERS[paper].w * 96 - 77 < 768 ? 'rp-narrow' : ''}>
+            {/* hojas paginadas (vista previa = impresión) */}
+            <div className="mx-auto" style={{ width: pageW * zoom }}>
+              <div style={{ zoom }}>
+                <div ref={pagesRef} className="rp-pages flex flex-col gap-6 [&_.rp-sheet]:shadow-lg [&_.rp-sheet]:border [&_.rp-sheet]:border-slate-300" />
+              </div>
+            </div>
+            {/* documento fuente (oculto) que se reparte en hojas */}
+            <div aria-hidden style={{ position: 'fixed', left: -100000, top: 0, visibility: 'hidden', pointerEvents: 'none' }} className={narrow ? 'rp-narrow' : ''}>
+              {narrow && <style>{`.rp-narrow .md\\:grid-cols-12{grid-template-columns:minmax(0,1fr)!important}.rp-narrow [class*="md:col-span"]{grid-column:auto!important}`}</style>}
               <div ref={docRef}>
                 {type === 'ejecutivo' && tests ? (
                   <ExecutiveReportDocument {...meta} tests={tests} statusColors={PDF_STATUS} pageWidth={pageW} />
@@ -313,7 +348,7 @@ export function ReportsPanel() {
                 ) : null}
               </div>
             </div>
-          </div>
+          </>
         )}
       </div>
 

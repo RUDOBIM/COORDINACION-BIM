@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { wordHeaderFooter, wordPageCss } from '../utils/wordPaging';
 import { PAPERS, type PaperId, type ReportMeta, type ReportModel, type ReportTable } from './reportDocs';
 
 const save = (blob: Blob, name: string) => {
@@ -12,7 +13,7 @@ const save = (blob: Blob, name: string) => {
 };
 
 /**
- * Imprime el documento de la vista previa en el tamaño de papel elegido.
+ * Imprime las hojas ya paginadas de la vista previa (mismo tamaño de papel, encabezado y pie).
  * Abre el diálogo de impresión del navegador (impresora o «Guardar como PDF»).
  */
 export async function printReport(el: HTMLElement, paper: PaperId, title: string) {
@@ -27,14 +28,13 @@ export async function printReport(el: HTMLElement, paper: PaperId, title: string
   doc.open();
   doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${styles}
 <style>
-  @page { size: ${p.w}in ${p.h}in; margin: 0.4in; }
-  html, body { background: #fff !important; margin: 0; }
+  @page { size: ${p.w}in ${p.h}in; margin: 0; }
+  html, body { background: #fff !important; margin: 0; padding: 0; }
   * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-  [data-report-page] { width: 100% !important; max-width: none !important; box-shadow: none !important; border: 0 !important; padding: 0 !important; }
-  section, tr { break-inside: avoid; }
+  .rp-sheet { box-shadow: none !important; margin: 0 !important; break-after: page; page-break-after: always; }
+  .rp-sheet:last-child { break-after: auto; page-break-after: auto; }
 </style></head><body>${el.innerHTML}</body></html>`);
   doc.close();
-  // esperar hojas de estilo
   await Promise.all(
     [...doc.querySelectorAll('link[rel="stylesheet"]')].map(
       (l) => new Promise((res) => ((l as HTMLLinkElement).sheet ? res(null) : ((l as HTMLLinkElement).onload = (l as HTMLLinkElement).onerror = () => res(null))))
@@ -80,8 +80,7 @@ export function downloadWord(model: ReportModel, meta: ReportMeta, paper: PaperI
 <head><meta charset="utf-8"><title>${esc(model.title)}</title>
 <!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom></w:WordDocument></xml><![endif]-->
 <style>
-@page Section1 { size: ${p.w}in ${p.h}in; ${p.w > p.h ? 'mso-page-orientation: landscape;' : ''} margin: 0.6in; }
-div.Section1 { page: Section1; }
+${wordPageCss(`${p.w}in ${p.h}in`, p.w > p.h, '0.7in')}
 body { font-family: Calibri, Arial, sans-serif; color: #1e293b; }
 </style></head><body><div class="Section1">
 <p style="font-size:8pt;font-weight:bold;color:#2563eb;letter-spacing:2px;text-transform:uppercase;margin:0;">${esc(model.kicker)}</p>
@@ -90,8 +89,9 @@ body { font-family: Calibri, Arial, sans-serif; color: #1e293b; }
 <p style="font-size:9pt;color:#64748b;margin:0 0 6pt;">${esc(model.subtitle)}</p>
 <p style="font-size:8.5pt;color:#475569;border-bottom:2px solid #0f172a;padding-bottom:6pt;">Fecha: <b>${esc(meta.reportDate)}</b> · Coordinador: <b>${esc(meta.coordinatorName)}</b> · Organización: <b>${esc(meta.companyName)}</b>${model.metaExtra.map((m) => ` · ${esc(m.label)}: <b>${esc(m.value)}</b>`).join('')}</p>
 ${kpis}${sections}
-<p style="font-size:7pt;color:#94a3b8;border-top:1px solid #cbd5e1;margin-top:12pt;">Generado con BIM Loading · Coordinación e Interferencias</p>
-</div></body></html>`;
+</div>
+${wordHeaderFooter(`${model.kicker} · ${meta.projectName}`, `${meta.reportDate} · ${meta.coordinatorName}`, `${meta.companyName} · ${model.title}`)}
+</body></html>`;
   save(new Blob(['﻿', html], { type: 'application/msword' }), fileName.endsWith('.doc') ? fileName : `${fileName}.doc`);
 }
 

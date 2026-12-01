@@ -130,8 +130,11 @@ export function buildComparisonModel(v1: { round: Round; tests: ClashTest[] }, v
   const meta = (r: Round, id: string) => ({ id, name: `R${r.number} · ${r.name}`, versionTag: `R${r.number}`, date: r.issued_at, author: '' });
   const c = compareNavisworksVersions(v1.tests, v2.tests, meta(v1.round, 'v1'), meta(v2.round, 'v2'));
   const byType = (Object.keys(DIFF_LABEL) as ClashDiffType[]).map((k) => ({ k, n: c.allClashesDiff.filter((d) => d.diffType === k).length }));
-  const detailHead = ['Interferencia', 'Test', 'Cambio', `Estatus R${v1.round.number}`, `Estatus R${v2.round.number}`, 'Elemento 1', 'Elemento 2', 'Ubicación'];
-  const detailRows = c.allClashesDiff.map((d) => [d.name, d.testName, DIFF_LABEL[d.diffType], d.v1Status ?? '—', d.v2Status ?? '—', d.item1Name, d.item2Name, d.gridLocation]);
+  const multiTest = new Set(c.allClashesDiff.map((d) => d.testName.toLowerCase())).size > 1;
+  const csvHead = ['Interferencia', 'Test', 'Cambio', `Estatus R${v1.round.number}`, `Estatus R${v2.round.number}`, 'Elemento 1', 'Elemento 2', 'Ubicación'];
+  const csvRows = c.allClashesDiff.map((d) => [d.name, d.testName, DIFF_LABEL[d.diffType], d.v1Status ?? '—', d.v2Status ?? '—', d.item1Name, d.item2Name, d.gridLocation]);
+  const detailHead = multiTest ? csvHead : csvHead.filter((_, i) => i !== 1);
+  const detailRows = multiTest ? csvRows : csvRows.map((r) => r.filter((_, i) => i !== 1));
   return {
     kicker: 'Reporte de comparativa de versiones',
     title: `R${v1.round.number} vs R${v2.round.number}`,
@@ -160,7 +163,7 @@ export function buildComparisonModel(v1: { round: Round; tests: ClashTest[] }, v
       },
       { title: 'Detalle de interferencias', table: { head: detailHead, rows: detailRows } },
     ],
-    csv: { head: detailHead, rows: detailRows },
+    csv: { head: csvHead, rows: csvRows },
   };
 }
 
@@ -191,8 +194,11 @@ export function buildAssignmentsModel(round: Round, rows: AssignRow[], memberNam
   const resp = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
   const count = (l: AssignRow[], s: TrackingStatus) => l.filter((r) => st(r) === s).length;
   const assigned = rows.filter((r) => r.t?.responsible_email || r.t?.responsible_discipline).length;
-  const detailHead = ['Test', 'Interferencia', 'Seguimiento', 'Prioridad', 'Responsable', 'Disciplina resp.', 'Fecha compromiso', 'Elemento 1', 'Elemento 2', 'Ubicación'];
-  const detailRows = rows.map((r) => [r.test_name, r.name, TRACKING_LABEL[st(r)], PRIORITY_LABEL[r.t?.priority ?? 'media'], memberName(r.t?.responsible_email) || '—', r.t?.responsible_discipline ?? '—', (r.t?.due_date ?? '—') + (late(r) ? ' (vencida)' : ''), r.item1 ?? '', r.item2 ?? '', r.grid_location ?? '']);
+  const multiTest = new Set(rows.map((r) => r.test_name)).size > 1;
+  const detailHead = ['Interferencia', 'Seguimiento', 'Prioridad', 'Responsable', 'Disciplina resp.', 'Fecha compromiso', 'Elemento 1', 'Elemento 2', 'Ubicación', ...(multiTest ? ['Test'] : [])];
+  const detailRows = rows.map((r) => [r.name, TRACKING_LABEL[st(r)], PRIORITY_LABEL[r.t?.priority ?? 'media'], memberName(r.t?.responsible_email) || '—', r.t?.responsible_discipline ?? '—', (r.t?.due_date ?? '—') + (late(r) ? ' (vencida)' : ''), r.item1 ?? '', r.item2 ?? '', r.grid_location ?? '', ...(multiTest ? [r.test_name] : [])]);
+  const csvHead = ['Test', 'Interferencia', 'Seguimiento', 'Prioridad', 'Responsable', 'Disciplina resp.', 'Fecha compromiso', 'Elemento 1', 'Elemento 2', 'Ubicación'];
+  const csvRows = rows.map((r) => [r.test_name, r.name, TRACKING_LABEL[st(r)], PRIORITY_LABEL[r.t?.priority ?? 'media'], memberName(r.t?.responsible_email) || '', r.t?.responsible_discipline ?? '', r.t?.due_date ?? '', r.item1 ?? '', r.item2 ?? '', r.grid_location ?? '']);
   return {
     kicker: 'Reporte de asignaciones',
     title: `Asignaciones · R${round.number}`,
@@ -218,7 +224,7 @@ export function buildAssignmentsModel(round: Round, rows: AssignRow[], memberNam
       },
       { title: 'Detalle de asignaciones', table: { head: detailHead, rows: detailRows } },
     ],
-    csv: { head: detailHead, rows: detailRows },
+    csv: { head: csvHead, rows: csvRows },
   };
 }
 

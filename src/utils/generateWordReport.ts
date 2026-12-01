@@ -1,4 +1,5 @@
 import { ClashTest } from '../types';
+import { wordHeaderFooter, wordPageCss } from './wordPaging';
 import { computeGlobalProjectStats, GlobalProjectStats } from './pdfReportStats';
 
 export interface WordReportOptions {
@@ -42,12 +43,7 @@ export function generateNavisworksWordReport(options: WordReportOptions): void {
   </xml>
   <![endif]-->
   <style>
-    @page {
-      size: ${options.pageSize ?? '8.5in 11in'};
-      margin: 0.75in 0.75in 0.75in 0.75in;
-      mso-header-margin: 0.5in;
-      mso-footer-margin: 0.5in;
-    }
+    ${wordPageCss(options.pageSize ?? '8.5in 11in', !!options.pageSize && parseFloat(options.pageSize) > parseFloat(options.pageSize.split(' ')[1] ?? '0'))}
     body {
       font-family: 'Calibri', 'Segoe UI', Arial, sans-serif;
       font-size: 11pt;
@@ -168,6 +164,7 @@ export function generateNavisworksWordReport(options: WordReportOptions): void {
   </style>
 </head>
 <body>
+<div class="Section1">
 
   <!-- HEADER -->
   <div class="header-banner">
@@ -353,6 +350,8 @@ export function generateNavisworksWordReport(options: WordReportOptions): void {
     Documento compatible con Microsoft Word y Google Docs • Fecha de emisión: ${reportDate}
   </div>
 
+</div>
+${wordHeaderFooter(`REPORTE DE COORDINACIÓN ESPACIAL BIM · ${projectName}`, `${reportDate} · ${coordinatorName}`, `${companyName} · Reporte ejecutivo`)}
 </body>
 </html>
   `.trim();
