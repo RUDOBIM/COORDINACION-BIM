@@ -145,7 +145,9 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
     (clash: ClashResult) => {
       const indexInTest = currentTest ? currentTest.results.findIndex((r) => r.id === clash.id) : 0;
       const targetIdx = indexInTest >= 0 ? indexInTest : 0;
-      const resolved = resolveClashImage(clash, targetIdx, imageMap);
+      // Si la interferencia ya trae su captura (p. ej. ronda guardada en la nube), se respeta;
+      // solo se busca en las imágenes locales cuando no la tiene.
+      const resolved = clash.hasCustomImage && clash.imageUrl ? clash : resolveClashImage(clash, targetIdx, imageMap);
       setSelectedClash(resolved);
 
       // Trigger IFC 3D Viewer highlight and automatic camera zoom directly to conflict elements

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { ClashResult, ClashStatus } from '../types';
 import { generateClashSnapshotSvg } from '../utils/imageMatcher';
 import { ClashListPdfModal } from './ClashListPdfModal';
@@ -46,6 +46,21 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
   testName = 'Clash Detective Test',
   projectName = 'PROYECTO DE COORDINACIÓN BIM',
 }) => {
+  // Sincronía bidireccional: si la interferencia se elige desde el modelo o las fichas,
+  // la tabla desplaza su scroll interno hasta la fila (sin mover la página).
+  const tableWrapRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!selectedClash) return;
+    const wrap = tableWrapRef.current;
+    const row = wrap?.querySelector<HTMLElement>(`[data-clash-row="${CSS.escape(selectedClash.id)}"]`);
+    if (!wrap || !row) return;
+    let sc: HTMLElement | null = row.parentElement;
+    while (sc && sc !== wrap.parentElement && !(sc.scrollHeight > sc.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement;
+    if (!sc || sc === wrap.parentElement) return;
+    const r = row.getBoundingClientRect(), c = sc.getBoundingClientRect();
+    if (r.top < c.top + 30 || r.bottom > c.bottom) sc.scrollTop += r.top - c.top - c.height / 3;
+  }, [selectedClash?.id]);
+
   const [sortField, setSortField] = useState<SortField>('name');
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
   const [tableSearch, setTableSearch] = useState<string>('');
@@ -118,7 +133,7 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
   };
 
   return (
-    <div id="main-clash-table-container" className="bg-white rounded-lg border border-slate-200 shadow-xs flex flex-col overflow-hidden">
+    <div ref={tableWrapRef} id="main-clash-table-container" className="bg-white rounded-lg border border-slate-200 shadow-xs flex flex-col overflow-hidden">
       {/* Table Toolbar matching Bento Grid */}
       <div className="p-2.5 sm:p-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 text-xs flex-wrap">
@@ -254,6 +269,7 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
                 return (
                   <tr
                     key={clash.id}
+                    data-clash-row={clash.id}
                     onClick={() => onSelectClash(clash)}
                     className={`cursor-pointer transition-colors ${
                       isSelected
