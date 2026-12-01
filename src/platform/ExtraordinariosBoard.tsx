@@ -386,21 +386,7 @@ function ExtraDrawer({
           </div>,
           document.body
         )}
-        <div className="flex flex-wrap gap-2 text-xs">
-          <button onClick={onOpenDetective} className="text-blue-600 hover:underline flex items-center gap-1"><ExternalLink className="w-3.5 h-3.5" /> Ver en Clash Detective</button>
-          {img && (
-            <button
-              onClick={async () => {
-                const name = `${extCode(r.number)}_${(r.clash_name || '').replace(/[^\w.-]+/g, '_')}.png`;
-                const res = await saveBlobAs(name, async () => (await fetch(img)).blob());
-                if (res === 'saved') toast.ok('Imagen guardada en la carpeta elegida.');
-                else if (res === 'download') toast.ok('Tu navegador no permitió elegir carpeta (sitio sin https); la imagen se descargó en Descargas.');
-              }}
-              className="text-blue-600 hover:underline flex items-center gap-1"
-            >
-              <Download className="w-3.5 h-3.5" /> Guardar imagen en…
-            </button>
-          )}
+        <div className="flex flex-wrap gap-2 text-xs empty:hidden">
           {r.onedrive_path && <span className="text-slate-400 truncate" title={r.onedrive_path}>Guardado: {r.onedrive_path.includes('/') ? '…/' + r.onedrive_path.split('/').slice(-2).join('/') : r.onedrive_path}</span>}
         </div>
 

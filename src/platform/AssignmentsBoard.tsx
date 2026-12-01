@@ -560,7 +560,6 @@ function ClashDrawer({
           <div className="flex items-center gap-1 text-[11px]">
             <button onClick={() => setMedia('modelo')} className={cx('flex items-center gap-1 rounded px-2 py-0.5 font-semibold border', media === 'modelo' ? 'bg-slate-900 text-white border-slate-900' : 'text-slate-600 border-slate-300 hover:bg-slate-100')}><Box className="w-3 h-3" /> Modelo</button>
             <button onClick={() => setMedia('imagen')} className={cx('flex items-center gap-1 rounded px-2 py-0.5 font-semibold border', media === 'imagen' ? 'bg-slate-900 text-white border-slate-900' : 'text-slate-600 border-slate-300 hover:bg-slate-100')}><ImageIcon className="w-3 h-3" /> Imagen</button>
-            <button onClick={onOpenDetective} className="ml-auto text-blue-600 hover:underline flex items-center gap-1" title="Abrir en el Clash Detective (captura, 3D, propiedades)"><ExternalLink className="w-3 h-3" /> Clash Detective</button>
           </div>
           <div className="relative rounded-lg overflow-hidden border border-slate-300 bg-slate-900 h-[240px] shrink-0">
             {media === 'modelo' ? (
