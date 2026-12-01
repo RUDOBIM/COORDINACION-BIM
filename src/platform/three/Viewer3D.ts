@@ -172,32 +172,35 @@ export class Viewer3D {
     this.dirty = true;
   }
 
-  /** Esferas de interferencias. depthTest=false las mantiene visibles a través del modelo. */
+  /** Esferas de interferencias: sombreadas (3D), translúcidas y con su tamaño en metros. */
   setMarkers(
-    points: { p: THREE.Vector3; color: number; active?: boolean; size?: number; opacity?: number; id?: string; ring?: boolean }[],
+    points: { p: THREE.Vector3; color: number; active?: boolean; size?: number; opacity?: number; id?: string }[],
     size = 0.15,
-    alwaysOnTop = true
+    alwaysOnTop = false
   ) {
     this.markers.children.forEach((c: any) => c.material?.dispose?.());
     this.markers.clear();
-    const geo = this.sphereGeo ?? (this.sphereGeo = new THREE.SphereGeometry(1, 20, 14));
+    const geo = this.sphereGeo ?? (this.sphereGeo = new THREE.SphereGeometry(1, 32, 20));
     points.forEach(({ p, color, active, size: s, opacity, id }) => {
       const m = new THREE.Mesh(
         geo,
-        new THREE.MeshBasicMaterial({ color, depthTest: !alwaysOnTop && !active, transparent: true, opacity: opacity ?? (active ? 1 : 0.9), depthWrite: false })
+        new THREE.MeshStandardMaterial({
+          color,
+          emissive: color,
+          emissiveIntensity: active ? 0.45 : 0.25,
+          roughness: 0.35,
+          metalness: 0.1,
+          transparent: true,
+          opacity: opacity ?? 0.75,
+          depthWrite: false,
+          depthTest: !alwaysOnTop,
+        })
       );
       m.position.copy(p);
-      m.scale.setScalar((s ?? size) * (active ? 1.8 : 1));
+      m.scale.setScalar((s ?? size) * (active ? 1.5 : 1));
       m.renderOrder = active ? 999 : 10;
       m.userData.markerId = id;
       this.markers.add(m);
-      if (active) {
-        const halo = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25, depthTest: false, depthWrite: false }));
-        halo.position.copy(p);
-        halo.scale.setScalar((s ?? size) * 3);
-        halo.renderOrder = 998;
-        this.markers.add(halo);
-      }
     });
     this.dirty = true;
   }

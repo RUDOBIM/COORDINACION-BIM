@@ -9,7 +9,7 @@ import { ensurePermission, getLinkedFolder } from './archive';
 import { supabase } from './supabase';
 import { ModelTransformControl } from './ModelTransformControl';
 import { getClashLevel } from '../components/IFCViewerPanel';
-import { densities, heatPlane, levelColorMap, PALETTES, samplePalette, type PaletteId } from './levelColors';
+import { densities, levelColorMap, PALETTES, samplePalette, type PaletteId } from './levelColors';
 import {
   AlertTriangle,
   Box,
@@ -227,9 +227,11 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const sceneSize = useMemo(() => {
     const box = new THREE.Box3();
     models.forEach((m) => m.root.visible && box.expandByObject(m.root));
-    filtered.forEach((c) => posOf.get(c.id) && box.expandByPoint(posOf.get(c.id)!));
+    if (box.isEmpty()) filtered.forEach((c) => posOf.get(c.id) && box.expandByPoint(posOf.get(c.id)!));
     return box.isEmpty() ? 20 : box.getSize(new THREE.Vector3()).length();
   }, [models, filtered, posOf]);
+  /** Radio de esfera: pequeño y proporcional al edificio (entre 8 y 30 cm). */
+  const sphereR = Math.min(0.3, Math.max(0.08, sceneSize / 500));
 
   const heatRadius = Math.max(1.5, sceneSize / 30);
   const density = useMemo(() => {
@@ -348,23 +350,15 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     filtered
       .filter((c) => posOf.has(c.id))
       .map((c) => {
-        const base = Math.max(0.12, sceneSize / 160);
         if (mode === 'calor') {
-          const t = (density.map.get(c.id) ?? 1) / density.max;
-          return { id: c.id, p: posOf.get(c.id)!, color: samplePalette(PALETTES.termico.stops, t).getHex(), size: base * (0.8 + 1.4 * t), opacity: 0.55 + 0.4 * t, active: c.id === activeId };
+          // el mapa de calor se expresa solo en el color de cada esfera
+          const t = density.max > 1 ? ((density.map.get(c.id) ?? 1) - 1) / (density.max - 1) : 0;
+          return { id: c.id, p: posOf.get(c.id)!, color: samplePalette(PALETTES.termico.stops, t).getHex(), size: sphereR, opacity: 0.75, active: c.id === activeId };
         }
-        return { id: c.id, p: posOf.get(c.id)!, color: (colors.get(levelOf.get(c.id)!) ?? new THREE.Color('#94a3b8')).getHex(), size: base, active: c.id === activeId };
+        return { id: c.id, p: posOf.get(c.id)!, color: (colors.get(levelOf.get(c.id)!) ?? new THREE.Color('#94a3b8')).getHex(), size: sphereR, opacity: 0.75, active: c.id === activeId };
       });
 
-  useEffect(() => {
-    const v = viewerRef.current;
-    if (!v) return;
-    // mapa de calor en planta
-    if (mode === 'calor') {
-      const pts = filtered.map((c) => posOf.get(c.id)).filter(Boolean) as THREE.Vector3[];
-      v.setOverlay(heatPlane(pts, heatRadius, PALETTES.termico.stops));
-    } else v.setOverlay(null);
-  }, [mode, filtered, posOf, heatRadius]);
+
 
   useEffect(() => {
     const v = viewerRef.current;
