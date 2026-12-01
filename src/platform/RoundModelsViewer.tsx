@@ -14,6 +14,7 @@ import {
   AlertTriangle,
   Box,
   Building,
+  CircleDot,
   CloudDownload,
   Crosshair,
   Eye,
@@ -100,7 +101,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [ghost, setGhost] = useState(true);
   const [notFound, setNotFound] = useState('');
   const [panel, setPanel] = useState(true);
-  const [mode, setMode] = useState<'niveles' | 'calor'>('niveles');
+  const [mode, setMode] = useState<'niveles' | 'estatus' | 'calor'>('niveles');
   const [palette, setPalette] = useState<PaletteId>('bimloading');
   const [overview, setOverview] = useState(true); // vista general: todas las interferencias como esferas
   const [level, setLevel] = useState('');
@@ -355,6 +356,9 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
           const t = density.max > 1 ? ((density.map.get(c.id) ?? 1) - 1) / (density.max - 1) : 0;
           return { id: c.id, p: posOf.get(c.id)!, color: samplePalette(PALETTES.termico.stops, t).getHex(), size: sphereR, opacity: 0.75, active: c.id === activeId };
         }
+        if (mode === 'estatus') {
+          return { id: c.id, p: posOf.get(c.id)!, color: new THREE.Color(STATUS[c.status]?.color ?? '#94a3b8').getHex(), size: sphereR, opacity: 0.75, active: c.id === activeId };
+        }
         return { id: c.id, p: posOf.get(c.id)!, color: (colors.get(levelOf.get(c.id)!) ?? new THREE.Color('#94a3b8')).getHex(), size: sphereR, opacity: 0.75, active: c.id === activeId };
       });
 
@@ -438,10 +442,15 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         <input ref={fileRef} type="file" multiple accept={MODEL_ACCEPT} className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; loadFiles(fl); }} />
         <input ref={dirRef} type="file" multiple className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; loadFiles(fl); }} />
         <span className="mx-1 h-4 w-px bg-slate-700" />
-        <div className="flex rounded overflow-hidden border border-slate-700">
-          <button onClick={() => setMode('niveles')} className={`${btn} rounded-none ${mode === 'niveles' ? 'bg-cyan-600' : 'hover:bg-slate-700'}`}><Building className="w-3.5 h-3.5" /> Esferas por nivel</button>
-          <button onClick={() => setMode('calor')} className={`${btn} rounded-none ${mode === 'calor' ? 'bg-orange-600' : 'hover:bg-slate-700'}`}><Flame className="w-3.5 h-3.5" /> Mapa de calor</button>
-        </div>
+        <label className="flex items-center gap-1.5" title="Cómo colorear las esferas de las interferencias">
+          {mode === 'calor' ? <Flame className="w-3.5 h-3.5 text-orange-400" /> : mode === 'estatus' ? <CircleDot className="w-3.5 h-3.5 text-sky-400" /> : <Building className="w-3.5 h-3.5 text-cyan-300" />}
+          Color de esferas:
+          <select className="bg-slate-800 border border-slate-700 rounded px-1.5 py-1" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
+            <option value="niveles">Por nivel</option>
+            <option value="estatus">Por estatus</option>
+            <option value="calor">Mapa de calor (densidad)</option>
+          </select>
+        </label>
         {mode === 'niveles' && (
           <select className="bg-slate-800 border border-slate-700 rounded px-1.5 py-1" value={palette} onChange={(e) => setPalette(e.target.value as PaletteId)} title="Colores por nivel">
             {Object.entries(PALETTES).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
@@ -519,6 +528,17 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                   </button>
                 ))}
               </>
+            ) : mode === 'estatus' ? (
+              <>
+                <div className="font-bold mb-1 flex items-center gap-1"><CircleDot className="w-3 h-3" /> Interferencias por estatus</div>
+                {Object.entries(STATUS).map(([k, st]) => (
+                  <button key={k} onClick={() => setStatus(status === k ? '' : k)} className={`flex items-center gap-1.5 w-full text-left rounded px-1 ${status === k ? 'bg-slate-700' : ''}`}>
+                    <span className="inline-block w-3 h-3 rounded-full border border-white/40" style={{ background: st.color }} />
+                    <span className="flex-1">{st.label}</span>
+                    <span className="text-slate-400 ml-3">{statusCounts[k] ?? 0}</span>
+                  </button>
+                ))}
+              </>
             ) : (
               <>
                 <div className="font-bold mb-1 flex items-center gap-1"><Flame className="w-3 h-3 text-orange-400" /> Densidad de interferencias</div>
@@ -555,13 +575,12 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                   {[...colors.keys()].map((l) => <option key={l} value={l}>{l} ({levels.find((x) => x.name === l)?.count})</option>)}
                 </select>
               </div>
-              <div className="flex flex-wrap gap-1">
-                <button onClick={() => setStatus('')} className={`rounded-full px-2 py-0.5 border ${!status ? 'bg-white text-slate-900' : 'border-slate-700'}`}>Todos</button>
-                {Object.entries(STATUS).map(([k, s]) => (
-                  <button key={k} onClick={() => setStatus(status === k ? '' : k)} className={`rounded-full px-2 py-0.5 border flex items-center gap-1 ${status === k ? 'bg-slate-700 border-slate-500' : 'border-slate-700'}`}>
-                    <span className="w-1.5 h-1.5 rounded-full" style={{ background: s.color }} /> {s.label} ({statusCounts[k] ?? 0})
-                  </button>
-                ))}
+              <div>
+                <div className="text-slate-400 font-semibold mb-1 flex items-center gap-1"><CircleDot className="w-3 h-3 text-sky-400" /> Estatus</div>
+                <select value={status} onChange={(e) => setStatus(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5">
+                  <option value="">Todos los estatus ({Object.values(statusCounts).reduce((a, b) => a + b, 0)})</option>
+                  {Object.entries(STATUS).map(([k, st]) => <option key={k} value={k}>{st.label} ({statusCounts[k] ?? 0})</option>)}
+                </select>
               </div>
             </div>
             <div ref={listRef} className="flex-1 overflow-y-auto p-2 flex flex-col gap-2">
