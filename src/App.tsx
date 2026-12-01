@@ -84,7 +84,7 @@ export interface DetectiveWorkspaceProps {
   /** Visor de los modelos de la ronda (IFC/GLB/FBX) provisto por la plataforma */
   /** Geometría real de la interferencia para la ventana «Intersección 3D» */
   renderClashGeometry?: (clash: ClashResult, snapRef: React.MutableRefObject<(() => void) | undefined>) => React.ReactNode | null;
-  renderModelsViewer?: (p: { clashes: ClashResult[]; selectedClash: ClashResult | null; onSelectClash: (c: ClashResult) => void; units?: string; compact?: boolean }) => React.ReactNode;
+  renderModelsViewer?: (p: { clashes: ClashResult[]; selectedClash: ClashResult | null; onSelectClash: (c: ClashResult) => void; units?: string; compact?: boolean; toolbarExtra?: React.ReactNode }) => React.ReactNode;
 }
 
 export default function App({ initialTests, initialSelectedClashId, onPersistComment, renderModelsViewer, renderClashGeometry }: DetectiveWorkspaceProps = {}) {
@@ -471,6 +471,29 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
 
   const linkedImagesCount = Object.keys(imageMap).length;
 
+
+  // Botones Modelos / Dividido dentro de la barra del visor de la plataforma
+  const viewerModeButtons = (compact: boolean) => (
+    <div className="flex items-center gap-0.5 bg-slate-800 border border-slate-600 rounded p-0.5">
+      <button
+        onClick={() => setVisualMode('models')}
+        className={`flex items-center gap-1 rounded px-2 py-1 font-semibold ${visualMode === 'models' ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-slate-700'}`}
+        title="Modelos de la ronda (IFC, GLB, FBX) con los elementos de cada interferencia resaltados"
+      >
+        <Box className="w-3.5 h-3.5" />
+        {!compact && <span>Modelos (IFC/GLB/FBX)</span>}
+      </button>
+      <button
+        onClick={() => setVisualMode('split')}
+        className={`flex items-center gap-1 rounded px-2 py-1 font-semibold ${visualMode === 'split' ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-slate-700'}`}
+        title="Modelos a la izquierda e imagen del clash a la derecha"
+      >
+        <Columns className="w-3.5 h-3.5" />
+        {!compact && <span>Dividido</span>}
+      </button>
+    </div>
+  );
+
   return (
     <div
       id="clash-dashboard-root"
@@ -805,7 +828,8 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                 )}
               </div>
 
-              {/* Visual Mode Buttons */}
+              {/* Visual Mode Buttons (en la plataforma van dentro de la barra del visor) */}
+              {(!renderModelsViewer || (visualMode !== 'models' && visualMode !== 'split')) && (
               <div className="flex items-center bg-slate-100 p-0.5 rounded-md border border-slate-200 flex-wrap gap-0.5">
                 {renderModelsViewer && (
                   <button
@@ -866,6 +890,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                   <span>Dividido</span>
                 </button>
               </div>
+              )}
             </div>
 
             {/* View Containers based on visualMode */}
@@ -876,6 +901,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                   selectedClash,
                   onSelectClash: handleSelectClash,
                   units: currentTest?.units,
+                  toolbarExtra: viewerModeButtons(false),
                 })}
               </div>
             )}
@@ -918,6 +944,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                     onSelectClash: handleSelectClash,
                     units: currentTest?.units,
                     compact: true,
+                    toolbarExtra: viewerModeButtons(true),
                   })}
                 </div>
                 <div className="h-[72vh] min-h-[520px] w-full">

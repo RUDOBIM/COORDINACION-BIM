@@ -43,6 +43,8 @@ export interface ModelsViewerProps {
   units?: string;
   /** vista dividida: panel de fichas oculto al inicio */
   compact?: boolean;
+  /** botones extra al final de la barra (p. ej. Modelos / Dividido) */
+  toolbarExtra?: React.ReactNode;
 }
 
 import { sessionCache, overviewShown, elementKeys, itemKeys, cameraState } from './roundModelStore';
@@ -58,7 +60,7 @@ const STATUS: Record<string, { label: string; color: string }> = {
 
 const hex = (c: THREE.Color) => `#${c.getHexString()}`;
 
-export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, selectedClash, onSelectClash, units, compact }: ModelsViewerProps) {
+export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, selectedClash, onSelectClash, units, compact, toolbarExtra }: ModelsViewerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Viewer3D | null>(null);
   const [models, setModels] = useState<LoadedModel[]>(() => sessionCache.get(roundId) ?? []);
@@ -492,7 +494,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         {!compact && <span className="mx-1 h-5 w-px bg-slate-700" />}
         <button onClick={() => viewerRef.current?.fitAll()} className={`${btn} hover:bg-slate-700`} title="Ajustar a todo el modelo"><Maximize className="w-3.5 h-3.5" />{!compact && ' Ajustar'}</button>
         <label className="flex items-center gap-1" title="Atenuar modelo"><input type="checkbox" checked={ghost} onChange={(e) => setGhost(e.target.checked)} /> {compact ? 'Atenuar' : 'Atenuar modelo'}</label>
-        <button onClick={() => setPanel(!panel)} className={`${btn} hover:bg-slate-700 ml-auto`} title="Lista de conflictos">
+        {toolbarExtra && <div className="ml-auto">{toolbarExtra}</div>}
+        <button onClick={() => setPanel(!panel)} className={`${btn} hover:bg-slate-700 ${toolbarExtra ? '' : 'ml-auto'}`} title="Lista de conflictos">
           {panel ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
         </button>
       </div>
