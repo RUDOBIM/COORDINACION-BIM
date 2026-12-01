@@ -5,6 +5,7 @@ import type { RoundModel } from './types';
 import { Viewer3D } from './three/Viewer3D';
 import { disposeModel, fetchWithProgress, loadModelBuffer, MODEL_ACCEPT, type LoadedElement, type LoadedModel } from './three/modelLoaders';
 import { nwToScene } from './three/clashEngine';
+import { generateClashSnapshotSvg } from '../utils/imageMatcher';
 import { ensurePermission, getLinkedFolder } from './archive';
 import { supabase } from './supabase';
 import { ModelTransformControl } from './ModelTransformControl';
@@ -65,6 +66,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [loading, setLoading] = useState<{ msg: string; pct: number } | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [ghost, setGhost] = useState(true);
+  const [spheres, setSpheres] = useState(true);
   const [notFound, setNotFound] = useState('');
   const [panel, setPanel] = useState(!compact);
   const [mode, setMode] = useState<'niveles' | 'estatus' | 'calor'>('niveles');
@@ -342,7 +344,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     if (overview || !selectedClash) {
       setNotFound('');
       v.highlight([], models.length > 0 && ghost);
-      v.setMarkers(markerList());
+      v.setMarkers(spheres ? markerList() : []);
       return;
     }
     const a = find(selectedClash.item1);
@@ -361,7 +363,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
       const p = posOf.get(selectedClash.id);
       if (p) v.fitBox(new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(6, 6, 6)));
     }
-  }, [selectedClash?.id, overview, models, index, ghost, mode, filtered, colors, posOf, density]);
+  }, [selectedClash?.id, overview, models, index, ghost, mode, filtered, colors, posOf, density, spheres]);
 
   const goOverview = (onlyPoints = !!(level || status || q)) => {
     setOverview(true);
@@ -399,12 +401,14 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   }, [clashes, level, levelOf]);
 
   const btn = 'flex items-center gap-1 rounded px-2 py-1';
+  const seg = 'flex items-center gap-1 rounded px-2.5 py-1 border font-semibold transition';
+  const segOn = 'bg-slate-100 text-slate-900 border-white';
+  const segOff = 'border-slate-500 text-white hover:bg-slate-700';
   return (
     <div className="h-full w-full flex flex-col rounded-lg overflow-hidden border border-slate-800 bg-slate-900">
       {/* Barra superior */}
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-slate-900 text-white text-xs border-b border-slate-800">
-        <Layers className="w-4 h-4 text-cyan-300" />
-        <span className="font-bold">Modelos de la ronda</span>
+      <div className={`flex flex-wrap items-center ${compact ? 'gap-1.5 px-2' : 'gap-2 px-3'} py-2 bg-slate-900 text-white text-xs border-b border-slate-800`}>
+        <button onClick={() => goOverview()} className={`${seg} ${overview ? segOn : segOff}`} title="Ver todas las interferencias"><Globe2 className="w-3.5 h-3.5" />{!compact && ' Vista general'}</button>
         {pending.length > 0 && (
           <button onClick={() => loadRoundModels(true)} className={`${btn} bg-blue-600 hover:bg-blue-700 font-semibold`}>
             <CloudDownload className="w-3.5 h-3.5" /> Cargar modelos de la ronda ({pending.length})
@@ -412,24 +416,26 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         )}
         <input ref={fileRef} type="file" multiple accept={MODEL_ACCEPT} className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; loadFiles(fl); }} />
         <input ref={dirRef} type="file" multiple className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; loadFiles(fl); }} />
-        <span className="mx-1 h-4 w-px bg-slate-700" />
-        <label className="flex items-center gap-1.5" title="Cómo colorear las esferas de las interferencias">
-          {mode === 'calor' ? <Flame className="w-3.5 h-3.5 text-orange-400" /> : mode === 'estatus' ? <CircleDot className="w-3.5 h-3.5 text-sky-400" /> : <Building className="w-3.5 h-3.5 text-cyan-300" />}
-          Color de esferas:
-          <select className="bg-slate-800 border border-slate-700 rounded px-1.5 py-1" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
-            <option value="niveles">Por nivel</option>
-            <option value="estatus">Por estatus</option>
-            <option value="calor">Mapa de calor (densidad)</option>
-          </select>
-        </label>
-        {mode === 'niveles' && (
-          <select className="bg-slate-800 border border-slate-700 rounded px-1.5 py-1" value={palette} onChange={(e) => setPalette(e.target.value as PaletteId)} title="Colores por nivel">
-            {Object.entries(PALETTES).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
-          </select>
-        )}
-        <button onClick={() => goOverview()} className={`${btn} ${overview ? 'bg-slate-600' : 'hover:bg-slate-700'}`} title="Ver todas las interferencias"><Globe2 className="w-3.5 h-3.5" /> Vista general</button>
-        <button onClick={() => viewerRef.current?.fitAll()} className={`${btn} hover:bg-slate-700`}><Maximize className="w-3.5 h-3.5" /> Ajustar</button>
-        <label className="flex items-center gap-1"><input type="checkbox" checked={ghost} onChange={(e) => setGhost(e.target.checked)} /> Atenuar modelo</label>
+        {!compact && <span className="mx-1 h-5 w-px bg-slate-700" />}
+        <span className="font-semibold text-slate-300">Esferas</span>
+        <button onClick={() => setSpheres(!spheres)} className={`${seg} ${spheres ? segOn : segOff}`} title="Mostrar u ocultar las esferas">
+          {spheres ? 'On' : 'Off'}
+        </button>
+        <button onClick={() => setMode('niveles')} className={`${seg} ${mode === 'niveles' ? segOn : segOff}`} title="Color de esferas por nivel"><Building className="w-3.5 h-3.5" /> Nivel</button>
+        <button onClick={() => setMode('estatus')} className={`${seg} ${mode === 'estatus' ? segOn : segOff}`} title="Color de esferas por estatus"><CircleDot className="w-3.5 h-3.5" /> Estatus</button>
+        <select
+          className={`bg-slate-800 border border-slate-600 rounded px-1.5 py-1 disabled:opacity-40 ${compact ? 'max-w-[110px]' : ''}`}
+          value={palette}
+          onChange={(e) => setPalette(e.target.value as PaletteId)}
+          disabled={mode !== 'niveles'}
+          title="Colores por nivel"
+        >
+          {Object.entries(PALETTES).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
+        </select>
+        <button onClick={() => setMode('calor')} className={`${seg} ${mode === 'calor' ? segOn : segOff}`} title="Color de esferas por densidad de interferencias (mapa de calor)"><Flame className="w-3.5 h-3.5" />{compact ? ' Calor' : ' Mapa de calor'}</button>
+        {!compact && <span className="mx-1 h-5 w-px bg-slate-700" />}
+        <button onClick={() => viewerRef.current?.fitAll()} className={`${btn} hover:bg-slate-700`} title="Ajustar a todo el modelo"><Maximize className="w-3.5 h-3.5" />{!compact && ' Ajustar'}</button>
+        <label className="flex items-center gap-1" title="Atenuar modelo"><input type="checkbox" checked={ghost} onChange={(e) => setGhost(e.target.checked)} /> {compact ? 'Atenuar' : 'Atenuar modelo'}</label>
         <button onClick={() => setPanel(!panel)} className={`${btn} hover:bg-slate-700 ml-auto`} title="Lista de conflictos">
           {panel ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
         </button>
@@ -529,7 +535,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
 
         {/* Panel de fichas */}
         {panel && (
-          <aside className="w-[320px] shrink-0 bg-slate-950 border-l border-slate-800 flex flex-col text-white text-xs">
+          <aside className="w-[340px] shrink-0 bg-slate-950 border-l border-slate-800 flex flex-col text-white text-xs">
             <div className="p-3 border-b border-slate-800 flex flex-col gap-2">
               <div className="flex items-center justify-between">
                 <span className="font-bold flex items-center gap-1.5"><ListFilter className="w-4 h-4 text-cyan-300" /> Lista de conflictos</span>
@@ -565,25 +571,38 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                     key={c.id}
                     data-clash={c.id}
                     onClick={() => select(c)}
-                    className={`text-left rounded-lg border p-2.5 transition ${active ? 'border-blue-500 bg-blue-950/50 ring-1 ring-blue-500' : 'border-slate-800 bg-slate-900 hover:border-slate-600'}`}
+                    className={`text-left rounded-lg border p-2 transition flex gap-2 ${active ? 'border-blue-500 bg-blue-950/50 ring-1 ring-blue-500' : 'border-slate-800 bg-slate-900 hover:border-slate-600'}`}
                   >
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full" style={{ background: st.color }} />
-                      <b className="flex-1 truncate">{c.name}</b>
-                      <span className="text-[10px] font-bold rounded px-1.5 py-0.5 text-white" style={{ background: st.color }}>{st.label.toUpperCase()}</span>
-                      <Crosshair className="w-3.5 h-3.5 text-slate-500" />
+                    {/* imagen del clash */}
+                    <img
+                      src={c.imageUrl || generateClashSnapshotSvg(c)}
+                      onError={(e) => {
+                        const im = e.currentTarget;
+                        if (im.dataset.fb !== '1') {
+                          im.dataset.fb = '1';
+                          im.src = generateClashSnapshotSvg(c);
+                        }
+                      }}
+                      loading="lazy"
+                      alt=""
+                      className="w-[92px] h-[70px] shrink-0 rounded object-cover border border-slate-700 bg-slate-950"
+                    />
+                    <div className="flex-1 min-w-0 flex flex-col gap-1">
+                      <div className="flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: st.color }} />
+                        <b className="flex-1 truncate">{c.name}</b>
+                        <span className="text-[9px] font-bold rounded px-1 py-0.5 text-white shrink-0" style={{ background: st.color }}>{st.label.toUpperCase()}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="flex items-center gap-1 text-[9px] rounded border border-slate-700 px-1 py-0.5 truncate">
+                          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: col ? hex(col) : '#94a3b8' }} /> <span className="truncate">{lvl}</span>
+                        </span>
+                        <span className="font-mono text-[10px] text-amber-300 shrink-0">{c.distance?.toFixed(3)} m</span>
+                      </div>
+                      <span className="truncate text-[10px]" title={c.item1?.itemName}><span className="inline-block w-1.5 h-1.5 rounded-full bg-red-500 mr-1" />{c.item1?.itemName}</span>
+                      <span className="truncate text-[10px]" title={c.item2?.itemName}><span className="inline-block w-1.5 h-1.5 rounded-full bg-green-500 mr-1" />{c.item2?.itemName}</span>
+                      {c.gridLocation && <span className="text-[9px] text-slate-500 truncate" title={c.gridLocation}>{c.gridLocation}</span>}
                     </div>
-                    <div className="flex items-center justify-between mt-1.5">
-                      <span className="flex items-center gap-1 text-[10px] rounded border border-slate-700 px-1.5 py-0.5">
-                        <span className="w-2 h-2 rounded-full" style={{ background: col ? hex(col) : '#94a3b8' }} /> {lvl}
-                      </span>
-                      <span className="font-mono text-amber-300">{c.distance?.toFixed(3)} m</span>
-                    </div>
-                    <div className="mt-1.5 rounded border border-slate-800 bg-slate-950 p-1.5 flex flex-col gap-0.5">
-                      <span className="truncate"><span className="inline-block w-1.5 h-1.5 rounded-full bg-red-500 mr-1" />{c.item1?.itemName}</span>
-                      <span className="truncate"><span className="inline-block w-1.5 h-1.5 rounded-full bg-green-500 mr-1" />{c.item2?.itemName}</span>
-                    </div>
-                    {c.gridLocation && <div className="mt-1 text-[10px] text-slate-500 truncate">{c.gridLocation}</div>}
                   </button>
                 );
               })}
