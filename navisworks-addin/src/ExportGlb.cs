@@ -120,9 +120,27 @@ namespace BIMLoading.WebToXml
             catch { return null; }
         }
 
+        private static readonly Dictionary<ModelItem, string> idCache = new Dictionary<ModelItem, string>();
         private static string ElementIdOf(ModelItem it)
         {
-            return Prop(it, "Element ID", "Value") ?? Prop(it, "Id. de elemento", "Valor") ?? Prop(it, "Element", "Id") ?? Prop(it, "Elemento", "Id");
+            string r;
+            if (idCache.TryGetValue(it, out r)) return r;
+            r = null;
+            try
+            {
+                PropertyCategory pc = it.PropertyCategories.FindCategoryByDisplayName("Element ID") ?? it.PropertyCategories.FindCategoryByDisplayName("Id. de elemento");
+                if (pc != null)
+                    foreach (DataProperty p in pc.Properties)
+                    {
+                        if (p.Value == null) continue;
+                        string s = p.Value.IsDisplayString ? p.Value.ToDisplayString() : p.Value.ToString();
+                        if (s != null && s.StartsWith("DisplayString:")) s = s.Substring(14);
+                        if (!string.IsNullOrEmpty(s)) { r = s.Trim(); break; }
+                    }
+            }
+            catch { }
+            idCache[it] = r;
+            return r;
         }
 
         /// <summary>Objeto «elemento» al que pertenece una geometría (el primer antecesor con Element ID).</summary>
@@ -131,16 +149,26 @@ namespace BIMLoading.WebToXml
             ModelItem r;
             if (cache.TryGetValue(it, out r)) return r;
             r = it;
-            for (ModelItem a = it; a != null; a = a.Parent)
+            int depth = 0;
+            for (ModelItem a = it; a != null && depth < 6; a = a.Parent, depth++)
+            {
+                ModelItem c;
+                if (a != it && cache.TryGetValue(a, out c) && c != a) { r = c; break; }
                 if (ElementIdOf(a) != null) { r = a; break; }
+            }
             cache[it] = r;
             return r;
         }
 
+        private static readonly Dictionary<ModelItem, bool> hidCache = new Dictionary<ModelItem, bool>();
         private static bool Hidden(ModelItem it)
         {
-            for (ModelItem a = it; a != null; a = a.Parent) if (a.IsHidden) return true;
-            return false;
+            if (it == null) return false;
+            bool h;
+            if (hidCache.TryGetValue(it, out h)) return h;
+            h = it.IsHidden || Hidden(it.Parent);
+            hidCache[it] = h;
+            return h;
         }
 
         // ------------------------------------------------------------------ ejecución
@@ -155,7 +183,7 @@ namespace BIMLoading.WebToXml
             }
             string outPath;
             bool onlySel = false;
-            if (silent) outPath = parameters[0];
+            if (silent) { outPath = parameters[0]; Trace = outPath + ".trace"; }
             else
             {
                 int selCount = doc.CurrentSelection.SelectedItems.Count;
@@ -199,9 +227,12 @@ namespace BIMLoading.WebToXml
             return 0;
         }
 
+        private static string Trace;
         private static string Export(Document doc, string outPath, bool onlySel, Progress prog)
         {
+            if (Trace != null) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " inicio\r\n");
             double scale = UnitConversion.ScaleFactor(doc.Units, Units.Meters);
+            idCache.Clear(); hidCache.Clear();
 
             // elementos con geometría
             List<ModelItem> geo = new List<ModelItem>();
@@ -210,6 +241,7 @@ namespace BIMLoading.WebToXml
             foreach (ModelItem r in roots)
                 foreach (ModelItem it in r.DescendantsAndSelf)
                     if (it.HasGeometry && seen.Add(it) && !Hidden(it)) geo.Add(it);
+            if (Trace != null) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " geometrias " + geo.Count + "\r\n");
             if (geo.Count == 0) throw new Exception("No hay elementos visibles con geometría para exportar.");
 
             // origen: centro de la caja del modelo (redondeado al metro) → precisión float32 en los vértices
@@ -228,6 +260,7 @@ namespace BIMLoading.WebToXml
             for (int gi = 0; gi < geo.Count; gi++)
             {
                 if (gi % 50 == 0 && !prog.Update((double)gi / geo.Count * 0.9)) return null;
+                if (Trace != null && gi % 1000 == 0) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " " + gi + "/" + geo.Count + "\r\n");
                 ModelItem it = geo[gi];
                 ModelItem owner = OwnerOf(it, ownerCache);
                 Elem e;
