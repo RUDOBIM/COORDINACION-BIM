@@ -8,7 +8,28 @@ import { nwToScene } from './three/clashEngine';
 import { ensurePermission, getLinkedFolder } from './archive';
 import { supabase } from './supabase';
 import { ModelTransformControl } from './ModelTransformControl';
-import { Box, CloudDownload, Eye, EyeOff, FolderOpen, Layers, Loader2, Maximize, Plus, AlertTriangle } from 'lucide-react';
+import { getClashLevel } from '../components/IFCViewerPanel';
+import { densities, heatPlane, levelColorMap, PALETTES, samplePalette, type PaletteId } from './levelColors';
+import {
+  AlertTriangle,
+  Box,
+  Building,
+  CloudDownload,
+  Crosshair,
+  Eye,
+  EyeOff,
+  Flame,
+  FolderOpen,
+  Globe2,
+  Layers,
+  ListFilter,
+  Loader2,
+  Maximize,
+  PanelRightClose,
+  PanelRightOpen,
+  Plus,
+  Search,
+} from 'lucide-react';
 
 export interface ModelsViewerProps {
   projectId: string;
@@ -24,6 +45,13 @@ export interface ModelsViewerProps {
 const sessionCache = new Map<string, LoadedModel[]>();
 
 const UNIT_TO_M: Record<string, number> = { m: 1, cm: 0.01, mm: 0.001, ft: 0.3048, in: 0.0254, feet: 0.3048, inches: 0.0254 };
+const STATUS: Record<string, { label: string; color: string }> = {
+  new: { label: 'New', color: '#ef4444' },
+  active: { label: 'Active', color: '#0ea5e9' },
+  reviewed: { label: 'Reviewed', color: '#f97316' },
+  approved: { label: 'Approved', color: '#22c55e' },
+  resolved: { label: 'Resolved', color: '#eab308' },
+};
 
 /** Claves con que un elemento puede aparecer en un reporte de Navisworks. */
 function elementKeys(e: LoadedElement): string[] {
@@ -60,6 +88,8 @@ function itemKeys(it?: ClashItem): string[] {
   return out;
 }
 
+const hex = (c: THREE.Color) => `#${c.getHexString()}`;
+
 export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, selectedClash, onSelectClash, units }: ModelsViewerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Viewer3D | null>(null);
@@ -69,23 +99,48 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [errors, setErrors] = useState<string[]>([]);
   const [ghost, setGhost] = useState(true);
   const [notFound, setNotFound] = useState('');
+  const [panel, setPanel] = useState(true);
+  const [mode, setMode] = useState<'niveles' | 'calor'>('niveles');
+  const [palette, setPalette] = useState<PaletteId>('bimloading');
+  const [overview, setOverview] = useState(true); // vista general: todas las interferencias como esferas
+  const [level, setLevel] = useState('');
+  const [status, setStatus] = useState('');
+  const [q, setQ] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
   const dirRef = useRef<HTMLInputElement>(null);
   const autoTried = useRef(false);
+  const initialSel = useRef(selectedClash?.id);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const v = new Viewer3D(hostRef.current!);
     viewerRef.current = v;
     (sessionCache.get(roundId) ?? []).forEach((m) => v.addModel(m));
     if (sessionCache.get(roundId)?.length) setTimeout(() => v.fitAll(), 30);
-    return () => v.dispose();
+    return () => {
+      v.setOverlay(null);
+      v.dispose();
+    };
   }, [roundId]);
 
   useEffect(() => {
     sessionCache.set(roundId, models);
   }, [models, roundId]);
 
-  // índice de elementos
+  // al elegir otra interferencia desde la tabla del Detective se sale de la vista general
+  // la primera selección es automática (el Detective elige la primera fila): se ignora
+  const autoSel = useRef(true);
+  useEffect(() => {
+    if (!selectedClash) return;
+    if (autoSel.current && (initialSel.current === undefined || selectedClash.id === initialSel.current)) {
+      autoSel.current = false;
+      return;
+    }
+    autoSel.current = false;
+    setOverview(false);
+  }, [selectedClash?.id]);
+
+  // ---------------- índice de elementos ----------------
   const index = useMemo(() => {
     const map = new Map<string, LoadedElement>();
     models.forEach((m) => m.elements.forEach((e) => elementKeys(e).forEach((k) => !map.has(k) && map.set(k, e))));
@@ -100,18 +155,120 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     return undefined;
   };
 
-  // clic en un elemento → interferencia que lo contiene
+  // ---------------- niveles, filtros, posiciones ----------------
+  const factor = UNIT_TO_M[(units || 'm').toLowerCase()] ?? 1;
+  const levelOf = useMemo(() => new Map(clashes.map((c) => [c.id, getClashLevel(c) || 'Sin nivel'])), [clashes]);
+
+  /** Desfase entre coordenadas de Navisworks y de los modelos (mediana de elemento − punto). */
+  const calibration = useMemo(() => {
+    const d: THREE.Vector3[] = [];
+    for (const c of clashes) {
+      if (!c.clashPoint || d.length >= 200) continue;
+      const a = find(c.item1), b = find(c.item2);
+      if (!a && !b) continue;
+      const box = new THREE.Box3();
+      if (a && b) box.copy(a.box).intersect(b.box);
+      if (box.isEmpty()) {
+        box.makeEmpty();
+        if (a) box.union(a.box);
+        if (b) box.union(b.box);
+      }
+      const p = nwToScene({ x: c.clashPoint.x * factor, y: c.clashPoint.y * factor, z: c.clashPoint.z * factor });
+      d.push(box.getCenter(new THREE.Vector3()).sub(p));
+    }
+    if (d.length < 2) return new THREE.Vector3();
+    const med = (k: 'x' | 'y' | 'z') => d.map((v) => v[k]).sort((x, y) => x - y)[Math.floor(d.length / 2)];
+    const v = new THREE.Vector3(med('x'), med('y'), med('z'));
+    return v.length() > 0.5 ? v : new THREE.Vector3();
+  }, [clashes, index, factor]);
+
+  const posOf = useMemo(() => {
+    const m = new Map<string, THREE.Vector3>();
+    clashes.forEach((c) => {
+      if (c.clashPoint) m.set(c.id, nwToScene({ x: c.clashPoint.x * factor, y: c.clashPoint.y * factor, z: c.clashPoint.z * factor }).add(calibration));
+      else {
+        const a = find(c.item1), b = find(c.item2);
+        if (a || b) {
+          const box = new THREE.Box3();
+          if (a) box.union(a.box);
+          if (b) box.union(b.box);
+          m.set(c.id, box.getCenter(new THREE.Vector3()));
+        }
+      }
+    });
+    return m;
+  }, [clashes, calibration, index]);
+
+  const levels = useMemo(() => {
+    const acc = new Map<string, { n: number; y: number }>();
+    clashes.forEach((c) => {
+      const l = levelOf.get(c.id)!;
+      const a = acc.get(l) ?? { n: 0, y: 0 };
+      a.n++;
+      a.y += posOf.get(c.id)?.y ?? 0;
+      acc.set(l, a);
+    });
+    return [...acc.entries()].map(([name, a]) => ({ name, count: a.n, elevation: a.y / a.n }));
+  }, [clashes, levelOf, posOf]);
+
+  const colors = useMemo(() => levelColorMap(levels, palette), [levels, palette]);
+
+  const filtered = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return clashes.filter((c) => {
+      if (level && levelOf.get(c.id) !== level) return false;
+      if (status && c.status !== status) return false;
+      if (s && ![c.name, c.item1?.itemName, c.item2?.itemName, c.guid, c.gridLocation, c.item1?.elementId, c.item2?.elementId].some((x) => String(x ?? '').toLowerCase().includes(s)))
+        return false;
+      return true;
+    });
+  }, [clashes, level, status, q, levelOf]);
+
+  const sceneSize = useMemo(() => {
+    const box = new THREE.Box3();
+    models.forEach((m) => m.root.visible && box.expandByObject(m.root));
+    filtered.forEach((c) => posOf.get(c.id) && box.expandByPoint(posOf.get(c.id)!));
+    return box.isEmpty() ? 20 : box.getSize(new THREE.Vector3()).length();
+  }, [models, filtered, posOf]);
+
+  const heatRadius = Math.max(1.5, sceneSize / 30);
+  const density = useMemo(() => {
+    const pts = filtered.map((c) => posOf.get(c.id)).filter(Boolean) as THREE.Vector3[];
+    const ds = densities(pts, heatRadius);
+    const m = new Map<string, number>();
+    let i = 0;
+    filtered.forEach((c) => posOf.get(c.id) && m.set(c.id, ds[i++]));
+    return { map: m, max: Math.max(1, ...ds) };
+  }, [filtered, posOf, heatRadius]);
+
+  // ---------------- interacción ----------------
+  const select = (c: ClashResult) => {
+    setOverview(false);
+    onSelectClash(c);
+  };
+
   useEffect(() => {
     const v = viewerRef.current;
     if (!v) return;
+    v.onMarkerPick = (id) => {
+      const c = clashes.find((x) => x.id === id);
+      if (c) select(c);
+    };
     v.onPick = (el) => {
       if (!el) return;
       const keys = new Set(elementKeys(el));
-      const c = clashes.find((x) => itemKeys(x.item1).some((k) => keys.has(k)) || itemKeys(x.item2).some((k) => keys.has(k)));
-      if (c) onSelectClash(c);
+      const c = filtered.find((x) => itemKeys(x.item1).some((k) => keys.has(k)) || itemKeys(x.item2).some((k) => keys.has(k)));
+      if (c) select(c);
     };
-  }, [clashes, index]);
+  }, [clashes, filtered, index]);
 
+  // desplazar la lista a la ficha activa
+  useEffect(() => {
+    if (!selectedClash || overview) return;
+    listRef.current?.querySelector(`[data-clash="${CSS.escape(selectedClash.id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [selectedClash?.id, overview]);
+
+  // ---------------- carga de modelos ----------------
   const addModel = (m: LoadedModel) => {
     setModels((prev) => {
       if (prev.some((p) => p.name === m.name)) return prev;
@@ -180,70 +337,133 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     setLoading(null);
   };
 
-  // carga automática de lo que está en la nube
   useEffect(() => {
     if (autoTried.current) return;
     autoTried.current = true;
     if (pending.some((m) => m.storage_path)) loadRoundModels(false);
   }, []);
 
-  // resaltar la interferencia seleccionada
+  // ---------------- dibujo ----------------
+  const markerList = (activeId?: string) =>
+    filtered
+      .filter((c) => posOf.has(c.id))
+      .map((c) => {
+        const base = Math.max(0.12, sceneSize / 160);
+        if (mode === 'calor') {
+          const t = (density.map.get(c.id) ?? 1) / density.max;
+          return { id: c.id, p: posOf.get(c.id)!, color: samplePalette(PALETTES.termico.stops, t).getHex(), size: base * (0.8 + 1.4 * t), opacity: 0.55 + 0.4 * t, active: c.id === activeId };
+        }
+        return { id: c.id, p: posOf.get(c.id)!, color: (colors.get(levelOf.get(c.id)!) ?? new THREE.Color('#94a3b8')).getHex(), size: base, active: c.id === activeId };
+      });
+
   useEffect(() => {
     const v = viewerRef.current;
-    if (!v || !models.length) return;
-    const factor = UNIT_TO_M[(units || 'm').toLowerCase()] ?? 1;
-    const pts = clashes
-      .filter((c) => c.clashPoint)
-      .map((c) => ({
-        p: nwToScene({ x: c.clashPoint!.x * factor, y: c.clashPoint!.y * factor, z: c.clashPoint!.z * factor }),
-        color: c.id === selectedClash?.id ? 0xf59e0b : 0xdc2626,
-        active: c.id === selectedClash?.id,
-      }));
-    if (!selectedClash) {
-      v.clearHighlight();
-      v.setMarkers(pts, 0.12);
+    if (!v) return;
+    // mapa de calor en planta
+    if (mode === 'calor') {
+      const pts = filtered.map((c) => posOf.get(c.id)).filter(Boolean) as THREE.Vector3[];
+      v.setOverlay(heatPlane(pts, heatRadius, PALETTES.termico.stops));
+    } else v.setOverlay(null);
+  }, [mode, filtered, posOf, heatRadius]);
+
+  useEffect(() => {
+    const v = viewerRef.current;
+    if (!v) return;
+    if (overview || !selectedClash) {
+      setNotFound('');
+      v.highlight([], models.length > 0 && ghost);
+      v.setMarkers(markerList());
       return;
     }
     const a = find(selectedClash.item1);
     const b = find(selectedClash.item2);
     v.highlight([a && { el: a, color: 0xef4444 }, b && { el: b, color: 0x22c55e }].filter(Boolean) as any, ghost && !!(a || b));
+    v.setMarkers(markerList(selectedClash.id));
     if (a || b) {
       const box = new THREE.Box3();
       if (a) box.union(a.box);
       if (b) box.union(b.box);
       v.fitBox(box, 1.6);
       setNotFound(!a || !b ? `No se encontró ${!a ? `el elemento 1 (${selectedClash.item1?.itemName ?? ''})` : `el elemento 2 (${selectedClash.item2?.itemName ?? ''})`} en los modelos cargados.` : '');
-      v.setMarkers([], 0.1);
     } else {
       setNotFound('Los elementos de esta interferencia no están en los modelos cargados (se buscan por Element ID / GUID). Se muestra su punto de choque.');
-      v.setMarkers(pts, 0.12);
-      const sel = pts.find((p) => p.active);
-      if (sel) v.fitBox(new THREE.Box3().setFromCenterAndSize(sel.p, new THREE.Vector3(6, 6, 6)));
+      const p = posOf.get(selectedClash.id);
+      if (p) v.fitBox(new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(6, 6, 6)));
     }
-  }, [selectedClash?.id, models, index, ghost]);
+  }, [selectedClash?.id, overview, models, index, ghost, mode, filtered, colors, posOf, density]);
 
+  const goOverview = (onlyPoints = !!(level || status || q)) => {
+    setOverview(true);
+    const v = viewerRef.current;
+    if (!v) return;
+    const box = new THREE.Box3();
+    filtered.forEach((c) => posOf.get(c.id) && box.expandByPoint(posOf.get(c.id)!));
+    if (!onlyPoints || box.isEmpty()) models.forEach((m) => m.root.visible && box.expandByObject(m.root));
+    if (onlyPoints) box.expandByScalar(Math.max(1.5, sceneSize / 40));
+    v.fitBox(box, 1.15);
+  };
+
+  // al filtrar por nivel / estatus se vuelve a la vista general encuadrando lo filtrado
+  const firstFilter = useRef(true);
+  useEffect(() => {
+    if (firstFilter.current) {
+      firstFilter.current = false;
+      return;
+    }
+    goOverview(!!(level || status || q));
+  }, [level, status]);
+
+  // encuadre inicial en vista general cuando ya hay modelos
+  useEffect(() => {
+    if (overview && models.length) setTimeout(() => goOverview(), 60);
+  }, [models.length]);
+
+  const statusCounts = useMemo(() => {
+    const m: Record<string, number> = {};
+    clashes.forEach((c) => {
+      if (level && levelOf.get(c.id) !== level) return;
+      m[c.status] = (m[c.status] ?? 0) + 1;
+    });
+    return m;
+  }, [clashes, level, levelOf]);
+
+  const btn = 'flex items-center gap-1 rounded px-2 py-1';
   return (
     <div className="h-full w-full flex flex-col rounded-lg overflow-hidden border border-slate-800 bg-slate-900">
+      {/* Barra superior */}
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-slate-900 text-white text-xs border-b border-slate-800">
         <Layers className="w-4 h-4 text-cyan-300" />
         <span className="font-bold">Modelos de la ronda</span>
         {pending.length > 0 && (
-          <button onClick={() => loadRoundModels(true)} className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 rounded px-2 py-1 font-semibold">
+          <button onClick={() => loadRoundModels(true)} className={`${btn} bg-blue-600 hover:bg-blue-700 font-semibold`}>
             <CloudDownload className="w-3.5 h-3.5" /> Cargar modelos de la ronda ({pending.length})
           </button>
         )}
-        <button onClick={() => dirRef.current?.click()} className="flex items-center gap-1 bg-slate-700 hover:bg-slate-600 rounded px-2 py-1">
-          <FolderOpen className="w-3.5 h-3.5" /> Carpeta de modelos
-        </button>
-        <button onClick={() => fileRef.current?.click()} className="flex items-center gap-1 bg-slate-700 hover:bg-slate-600 rounded px-2 py-1">
-          <Plus className="w-3.5 h-3.5" /> Archivos
-        </button>
+        <button onClick={() => dirRef.current?.click()} className={`${btn} bg-slate-700 hover:bg-slate-600`}><FolderOpen className="w-3.5 h-3.5" /> Carpeta de modelos</button>
+        <button onClick={() => fileRef.current?.click()} className={`${btn} bg-slate-700 hover:bg-slate-600`}><Plus className="w-3.5 h-3.5" /> Archivos</button>
         <input ref={fileRef} type="file" multiple accept={MODEL_ACCEPT} className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; loadFiles(fl); }} />
         <input ref={dirRef} type="file" multiple className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; loadFiles(fl); }} />
         <span className="mx-1 h-4 w-px bg-slate-700" />
-        <button onClick={() => viewerRef.current?.fitAll()} className="flex items-center gap-1 hover:bg-slate-700 rounded px-2 py-1"><Maximize className="w-3.5 h-3.5" /> Ajustar</button>
-        <label className="flex items-center gap-1"><input type="checkbox" checked={ghost} onChange={(e) => setGhost(e.target.checked)} /> Atenuar el resto</label>
-        <div className="flex flex-wrap gap-1 ml-auto">
+        <div className="flex rounded overflow-hidden border border-slate-700">
+          <button onClick={() => setMode('niveles')} className={`${btn} rounded-none ${mode === 'niveles' ? 'bg-cyan-600' : 'hover:bg-slate-700'}`}><Building className="w-3.5 h-3.5" /> Esferas por nivel</button>
+          <button onClick={() => setMode('calor')} className={`${btn} rounded-none ${mode === 'calor' ? 'bg-orange-600' : 'hover:bg-slate-700'}`}><Flame className="w-3.5 h-3.5" /> Mapa de calor</button>
+        </div>
+        {mode === 'niveles' && (
+          <select className="bg-slate-800 border border-slate-700 rounded px-1.5 py-1" value={palette} onChange={(e) => setPalette(e.target.value as PaletteId)} title="Colores por nivel">
+            {Object.entries(PALETTES).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
+          </select>
+        )}
+        <button onClick={() => goOverview()} className={`${btn} ${overview ? 'bg-slate-600' : 'hover:bg-slate-700'}`} title="Ver todas las interferencias"><Globe2 className="w-3.5 h-3.5" /> Vista general</button>
+        <button onClick={() => viewerRef.current?.fitAll()} className={`${btn} hover:bg-slate-700`}><Maximize className="w-3.5 h-3.5" /> Ajustar</button>
+        <label className="flex items-center gap-1"><input type="checkbox" checked={ghost} onChange={(e) => setGhost(e.target.checked)} /> Atenuar modelo</label>
+        <button onClick={() => setPanel(!panel)} className={`${btn} hover:bg-slate-700 ml-auto`} title="Lista de conflictos">
+          {panel ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
+        </button>
+      </div>
+
+      {/* Modelos cargados */}
+      {models.length > 0 && (
+        <div className="flex flex-wrap gap-1 px-3 py-1 bg-slate-900 border-b border-slate-800 text-[11px] text-white">
           {models.map((m) => (
             <span key={m.id} className="flex items-center gap-1 bg-slate-800 rounded px-1.5 py-0.5">
               <button title="Mostrar/ocultar" onClick={() => {
@@ -263,36 +483,130 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
               }}>×</button>
             </span>
           ))}
+          {calibration.length() > 0 && <span className="text-cyan-300 ml-auto">Esferas alineadas automáticamente a los modelos</span>}
         </div>
-      </div>
-      {(errors.length > 0 || notFound) && (
+      )}
+      {(errors.length > 0 || (notFound && models.length > 0)) && (
         <div className="px-3 py-1.5 bg-amber-950/60 text-amber-200 text-[11px] flex flex-col gap-0.5 border-b border-amber-900">
           {notFound && models.length > 0 && <span className="flex items-center gap-1"><AlertTriangle className="w-3 h-3" /> {notFound}</span>}
           {errors.map((e) => <span key={e}>{e}</span>)}
         </div>
       )}
-      <div className="relative flex-1 min-h-0">
-        <div ref={hostRef} className="absolute inset-0" />
-        {loading && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-slate-900/90 text-white text-xs rounded-lg px-4 py-2 flex items-center gap-2 shadow">
-            <Loader2 className="w-4 h-4 animate-spin" /> {loading.msg}
-          </div>
-        )}
-        {!models.length && !loading && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="text-center text-slate-400 text-sm max-w-md px-6">
-              <Box className="w-10 h-10 mx-auto mb-2 text-slate-500" />
-              {viewable.length > 0
-                ? `Esta ronda tiene ${viewable.length} modelo(s) registrados. Pulsa «Cargar modelos de la ronda».`
-                : 'Esta ronda no tiene modelos registrados. Elige la carpeta de modelos (IFC, GLB o FBX) para verlos y resaltar las interferencias.'}
+
+      <div className="flex-1 min-h-0 flex">
+        {/* Visor */}
+        <div className="relative flex-1 min-w-0">
+          <div ref={hostRef} className="absolute inset-0" />
+          {loading && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-slate-900/90 text-white text-xs rounded-lg px-4 py-2 flex items-center gap-2 shadow z-10">
+              <Loader2 className="w-4 h-4 animate-spin" /> {loading.msg}
             </div>
+          )}
+          {!models.length && !loading && !filtered.some((c) => posOf.has(c.id)) && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <div className="text-center text-slate-400 text-sm max-w-md px-6">
+                <Box className="w-10 h-10 mx-auto mb-2 text-slate-500" />
+                {viewable.length > 0
+                  ? `Esta ronda tiene ${viewable.length} modelo(s) registrados. Pulsa «Cargar modelos de la ronda».`
+                  : 'Esta ronda no tiene modelos registrados. Elige la carpeta de modelos (IFC, GLB o FBX) para verlos y resaltar las interferencias.'}
+              </div>
+            </div>
+          )}
+          {/* Leyenda */}
+          <div className="absolute bottom-2 left-2 bg-slate-900/90 text-white text-[11px] rounded-lg px-2.5 py-2 max-w-[260px] z-10">
+            {mode === 'niveles' ? (
+              <>
+                <div className="font-bold mb-1 flex items-center gap-1"><Building className="w-3 h-3" /> Interferencias por nivel</div>
+                {[...colors.entries()].map(([name, c]) => (
+                  <button key={name} onClick={() => setLevel(level === name ? '' : name)} className={`flex items-center gap-1.5 w-full text-left rounded px-1 ${level === name ? 'bg-slate-700' : ''}`}>
+                    <span className="inline-block w-3 h-3 rounded-full border border-white/40" style={{ background: hex(c) }} />
+                    <span className="truncate flex-1">{name}</span>
+                    <span className="text-slate-400">{levels.find((l) => l.name === name)?.count}</span>
+                  </button>
+                ))}
+              </>
+            ) : (
+              <>
+                <div className="font-bold mb-1 flex items-center gap-1"><Flame className="w-3 h-3 text-orange-400" /> Densidad de interferencias</div>
+                <div className="h-2.5 w-48 rounded" style={{ background: `linear-gradient(90deg, ${PALETTES.termico.stops.join(',')})` }} />
+                <div className="flex justify-between w-48 text-slate-400"><span>1</span><span>{density.max} en {heatRadius.toFixed(1)} m</span></div>
+              </>
+            )}
           </div>
-        )}
-        {selectedClash && models.length > 0 && (
-          <div className="absolute bottom-2 left-2 bg-slate-900/90 text-white text-[11px] rounded px-2 py-1 flex gap-3">
-            <span><span className="inline-block w-2 h-2 rounded-full bg-red-500 mr-1" />{selectedClash.item1?.itemName}</span>
-            <span><span className="inline-block w-2 h-2 rounded-full bg-green-500 mr-1" />{selectedClash.item2?.itemName}</span>
-          </div>
+          {selectedClash && !overview && (
+            <div className="absolute top-2 left-2 bg-slate-900/90 text-white text-[11px] rounded px-2 py-1 flex gap-3 z-10">
+              <b>{selectedClash.name}</b>
+              <span><span className="inline-block w-2 h-2 rounded-full bg-red-500 mr-1" />{selectedClash.item1?.itemName}</span>
+              <span><span className="inline-block w-2 h-2 rounded-full bg-green-500 mr-1" />{selectedClash.item2?.itemName}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Panel de fichas */}
+        {panel && (
+          <aside className="w-[320px] shrink-0 bg-slate-950 border-l border-slate-800 flex flex-col text-white text-xs">
+            <div className="p-3 border-b border-slate-800 flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold flex items-center gap-1.5"><ListFilter className="w-4 h-4 text-cyan-300" /> Lista de conflictos</span>
+                <span className="font-mono bg-blue-900/60 text-blue-200 rounded-full px-2">{filtered.length} de {clashes.length}</span>
+              </div>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-2 top-2 text-slate-500" />
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar nombre, elemento, ID…" className="w-full bg-slate-900 border border-slate-700 rounded pl-7 pr-2 py-1.5" />
+              </div>
+              <div>
+                <div className="text-slate-400 font-semibold mb-1 flex items-center gap-1"><Building className="w-3 h-3 text-emerald-400" /> Nivel de proyecto <span className="ml-auto font-mono">{levels.length} niveles</span></div>
+                <select value={level} onChange={(e) => setLevel(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5">
+                  <option value="">Todos los niveles ({clashes.length})</option>
+                  {[...colors.keys()].map((l) => <option key={l} value={l}>{l} ({levels.find((x) => x.name === l)?.count})</option>)}
+                </select>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                <button onClick={() => setStatus('')} className={`rounded-full px-2 py-0.5 border ${!status ? 'bg-white text-slate-900' : 'border-slate-700'}`}>Todos</button>
+                {Object.entries(STATUS).map(([k, s]) => (
+                  <button key={k} onClick={() => setStatus(status === k ? '' : k)} className={`rounded-full px-2 py-0.5 border flex items-center gap-1 ${status === k ? 'bg-slate-700 border-slate-500' : 'border-slate-700'}`}>
+                    <span className="w-1.5 h-1.5 rounded-full" style={{ background: s.color }} /> {s.label} ({statusCounts[k] ?? 0})
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div ref={listRef} className="flex-1 overflow-y-auto p-2 flex flex-col gap-2">
+              {filtered.slice(0, 600).map((c) => {
+                const lvl = levelOf.get(c.id)!;
+                const col = colors.get(lvl);
+                const active = !overview && selectedClash?.id === c.id;
+                const st = STATUS[c.status] ?? { label: c.status, color: '#94a3b8' };
+                return (
+                  <button
+                    key={c.id}
+                    data-clash={c.id}
+                    onClick={() => select(c)}
+                    className={`text-left rounded-lg border p-2.5 transition ${active ? 'border-blue-500 bg-blue-950/50 ring-1 ring-blue-500' : 'border-slate-800 bg-slate-900 hover:border-slate-600'}`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full" style={{ background: st.color }} />
+                      <b className="flex-1 truncate">{c.name}</b>
+                      <span className="text-[10px] font-bold rounded px-1.5 py-0.5 text-white" style={{ background: st.color }}>{st.label.toUpperCase()}</span>
+                      <Crosshair className="w-3.5 h-3.5 text-slate-500" />
+                    </div>
+                    <div className="flex items-center justify-between mt-1.5">
+                      <span className="flex items-center gap-1 text-[10px] rounded border border-slate-700 px-1.5 py-0.5">
+                        <span className="w-2 h-2 rounded-full" style={{ background: col ? hex(col) : '#94a3b8' }} /> {lvl}
+                      </span>
+                      <span className="font-mono text-amber-300">{c.distance?.toFixed(3)} m</span>
+                    </div>
+                    <div className="mt-1.5 rounded border border-slate-800 bg-slate-950 p-1.5 flex flex-col gap-0.5">
+                      <span className="truncate"><span className="inline-block w-1.5 h-1.5 rounded-full bg-red-500 mr-1" />{c.item1?.itemName}</span>
+                      <span className="truncate"><span className="inline-block w-1.5 h-1.5 rounded-full bg-green-500 mr-1" />{c.item2?.itemName}</span>
+                    </div>
+                    {c.gridLocation && <div className="mt-1 text-[10px] text-slate-500 truncate">{c.gridLocation}</div>}
+                  </button>
+                );
+              })}
+              {filtered.length > 600 && <div className="text-slate-500 p-2">Mostrando 600 de {filtered.length}. Usa los filtros.</div>}
+              {filtered.length === 0 && <div className="text-slate-500 p-4 text-center">Sin interferencias con estos filtros.</div>}
+            </div>
+          </aside>
         )}
       </div>
     </div>

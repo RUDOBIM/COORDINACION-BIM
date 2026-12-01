@@ -42,6 +42,8 @@ export class Viewer3D {
     this.renderer.domElement.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY }));
     this.renderer.domElement.addEventListener('pointerup', (e) => {
       if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
+      const mk = this.onMarkerPick ? this.pickMarker(e.clientX, e.clientY) : null;
+      if (mk) return this.onMarkerPick!(mk);
       this.onPick?.(this.pick(e.clientX, e.clientY));
     });
     const loop = () => {
@@ -135,6 +137,7 @@ export class Viewer3D {
 
   /** Resalta elementos (rojo/verde) y opcionalmente atenúa el resto. */
   highlight(groups: { el: LoadedElement; color: number }[], ghostOthers: boolean) {
+    // ghostOthers sin grupos = atenuar todo el modelo (vista general de esferas)
     this.clearHighlight();
     if (ghostOthers) {
       this.ghosted = true;
@@ -169,17 +172,63 @@ export class Viewer3D {
     this.dirty = true;
   }
 
-  setMarkers(points: { p: THREE.Vector3; color: number; active?: boolean }[], size = 0.15) {
+  /** Esferas de interferencias. depthTest=false las mantiene visibles a través del modelo. */
+  setMarkers(
+    points: { p: THREE.Vector3; color: number; active?: boolean; size?: number; opacity?: number; id?: string; ring?: boolean }[],
+    size = 0.15,
+    alwaysOnTop = true
+  ) {
+    this.markers.children.forEach((c: any) => c.material?.dispose?.());
     this.markers.clear();
-    const geo = new THREE.SphereGeometry(1, 12, 8);
-    points.forEach(({ p, color, active }) => {
-      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, depthTest: !active, transparent: true, opacity: active ? 1 : 0.85 }));
+    const geo = this.sphereGeo ?? (this.sphereGeo = new THREE.SphereGeometry(1, 20, 14));
+    points.forEach(({ p, color, active, size: s, opacity, id }) => {
+      const m = new THREE.Mesh(
+        geo,
+        new THREE.MeshBasicMaterial({ color, depthTest: !alwaysOnTop && !active, transparent: true, opacity: opacity ?? (active ? 1 : 0.9), depthWrite: false })
+      );
       m.position.copy(p);
-      m.scale.setScalar(active ? size * 2 : size);
-      m.renderOrder = active ? 999 : 1;
+      m.scale.setScalar((s ?? size) * (active ? 1.8 : 1));
+      m.renderOrder = active ? 999 : 10;
+      m.userData.markerId = id;
       this.markers.add(m);
+      if (active) {
+        const halo = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25, depthTest: false, depthWrite: false }));
+        halo.position.copy(p);
+        halo.scale.setScalar((s ?? size) * 3);
+        halo.renderOrder = 998;
+        this.markers.add(halo);
+      }
     });
     this.dirty = true;
+  }
+
+  private sphereGeo?: THREE.SphereGeometry;
+  private overlay: THREE.Object3D | null = null;
+  onMarkerPick?: (id: string) => void;
+
+  /** Objeto auxiliar (p. ej. plano del mapa de calor). */
+  setOverlay(o: THREE.Object3D | null) {
+    if (this.overlay) {
+      this.scene.remove(this.overlay);
+      this.overlay.traverse((x: any) => {
+        x.geometry?.dispose?.();
+        x.material?.map?.dispose?.();
+        x.material?.dispose?.();
+      });
+    }
+    this.overlay = o;
+    if (o) this.scene.add(o);
+    this.dirty = true;
+  }
+
+  pickMarker(cx: number, cy: number): string | null {
+    if (!this.markers.children.length) return null;
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, this.camera);
+    const hit = rc.intersectObjects(this.markers.children, false).find((h) => h.object.userData.markerId);
+    return (hit?.object.userData.markerId as string) ?? null;
   }
 
   snapshot(w = 800, h = 500, type = 'image/jpeg'): Promise<Blob> {
