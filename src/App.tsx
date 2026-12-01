@@ -686,6 +686,15 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
               </div>
             )}
 
+            {/* Selected Test Summary Breakdown Table (encima de Quick Slicers & Filters) */}
+            {currentTest && (
+              <SummaryTestTable
+                summary={currentTest.summary}
+                activeStatusFilter={filters.clashStatus}
+                onSelectStatus={(status) => handleFilterChange('clashStatus', status)}
+              />
+            )}
+
             {/* Top Slicers Row */}
             <FiltersBar
               filters={filters}
@@ -954,17 +963,6 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
 
           {/* RESUMEN, LISTA DE INTERFERENCIAS E INSPECCIÓN */}
           <section className="flex flex-col gap-3">
-            <div className="flex flex-col gap-2.5">
-              {/* Selected Test Summary Breakdown Table */}
-              {currentTest && (
-                <SummaryTestTable
-                  summary={currentTest.summary}
-                  activeStatusFilter={filters.clashStatus}
-                  onSelectStatus={(status) => handleFilterChange('clashStatus', status)}
-                />
-              )}
-            </div>
-
             {/* Main Clash Table */}
             <MainClashTable
               clashes={filteredClashes}
