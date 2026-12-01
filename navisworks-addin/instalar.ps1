@@ -31,6 +31,8 @@ foreach ($y in '2025', '2026', '2027') {
   New-Item -ItemType Directory -Force $out | Out-Null
   $res = & $csc /nologo /codepage:65001 /target:library /optimize+ /platform:x64 "/out:$out\BIMLoading.WebToXml.dll" "/r:$nw\Autodesk.Navisworks.Api.dll" "/r:$nw\Autodesk.Navisworks.Clash.dll" /r:System.Windows.Forms.dll /r:System.Xml.dll /r:System.Drawing.dll $src 2>&1
   if ($LASTEXITCODE -ne 0) { [void]$log.AppendLine("Navisworks Manage $y`: ERROR al compilar`n$($res -join "`n")"); continue }
+  # cinta «BIM Loading»: diseño de la pestaña (por idioma) e íconos
+  Copy-Item (Join-Path $here 'res\*') $out -Recurse -Force
   $components += @"
   <Components>
     <RuntimeRequirements OS="Win64" Platform="NAVMAN" SeriesMin="$($series[$y])" SeriesMax="$($series[$y])" />
@@ -54,4 +56,4 @@ $xml = @"
 $components</ApplicationPackage>
 "@
 [IO.File]::WriteAllText((Join-Path $bundle 'PackageContents.xml'), $xml, (New-Object System.Text.UTF8Encoding($false)))
-Fin ("Complemento «Web to XML» instalado.`n`n" + $log.ToString() + "`nAbre Navisworks Manage, ve a la pestaña «Complementos de herramientas» (Tool Add-ins) y pulsa «Web to XML».") 'Information'
+Fin ("Complemento «Web to XML» instalado.`n`n" + $log.ToString() + "`nAbre Navisworks Manage, ve a la pestaña «BIM Loading» y pulsa «Web to XML».") 'Information'

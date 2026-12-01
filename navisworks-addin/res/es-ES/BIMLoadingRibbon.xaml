@@ -1,0 +1,12 @@
+<RibbonControl x:Uid="ID_BIMLoading_RibbonControl"
+    xmlns="clr-namespace:Autodesk.Windows;assembly=AdWindows"
+    xmlns:local="clr-namespace:Autodesk.Navisworks.Gui.Roamer.AIRLook;assembly=navisworks.gui.roamer"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <RibbonTab Id="ID_BIMLoading_Tab" KeyTip="BL">
+    <RibbonPanel x:Uid="ID_BL_Panel_Coordinacion">
+      <RibbonPanelSource x:Uid="ID_BL_PanelSource_Coordinacion" Title="Coordinación" KeyTip="C">
+        <local:NWRibbonButton x:Uid="ID_BL_WebToXml" Id="ID_BL_WebToXml" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="W" />
+      </RibbonPanelSource>
+    </RibbonPanel>
+  </RibbonTab>
+</RibbonControl>

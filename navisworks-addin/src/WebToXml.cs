@@ -15,6 +15,29 @@ using Autodesk.Navisworks.Api.Plugins;
 
 namespace BIMLoading.WebToXml
 {
+    /// <summary>Pestaña «BIM Loading» en la cinta de opciones de Navisworks.</summary>
+    [Plugin("BIMLoadingRibbon", "BIMLoading", DisplayName = "BIM Loading")]
+    [RibbonLayout("BIMLoadingRibbon.xaml")]
+    [RibbonTab("ID_BIMLoading_Tab", DisplayName = "BIM Loading")]
+    [Command("ID_BL_WebToXml", DisplayName = "Web to XML", Icon = "Images\\WebToXml_16.png", LargeIcon = "Images\\WebToXml_32.png",
+        ToolTip = "Web to XML", ExtendedToolTip = "Actualiza el Clash Detective (estatus, asignado, aprobado por, fecha de aprobación y comentarios) con el XML exportado desde la plataforma de coordinación BIM Loading.")]
+    public class BIMLoadingRibbon : CommandHandlerPlugin
+    {
+        public override int ExecuteCommand(string name, params string[] parameters)
+        {
+            if (name == "ID_BL_WebToXml") return new WebToXmlPlugin().Execute();
+            return 0;
+        }
+
+        public override CommandState CanExecuteCommand(string name)
+        {
+            CommandState st = new CommandState(true);
+            Document doc = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            st.IsEnabled = doc != null && !doc.IsClear;
+            return st;
+        }
+    }
+
     [Plugin("WebToXml", "BIMLoading", DisplayName = "Web to XML", ToolTip = "Actualiza el Clash Detective con el XML «Web to XML» de la plataforma de coordinación BIM Loading")]
     [AddInPlugin(AddInLocation.AddIn)]
     public class WebToXmlPlugin : AddInPlugin

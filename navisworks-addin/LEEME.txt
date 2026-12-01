@@ -18,7 +18,8 @@ Instalar (una sola vez)
 
 Usar
   1. Abre en Navisworks el NWF/NWD donde están tus Clash Tests (guarda una copia antes).
-  2. Pestaña «Complementos de herramientas» (Tool Add-ins) → «Web to XML».
+  2. Pestaña «BIM Loading» → panel «Coordinación» → «Web to XML».
+     (también sigue disponible en «Complementos de herramientas» / Tool Add-ins)
   3. Elige el XML descargado de la plataforma → Aceptar.
   4. Al terminar verás un resumen: cuántas interferencias se actualizaron y cuáles no se encontraron.
   5. Guarda el NWF/NWD.
