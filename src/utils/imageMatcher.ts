@@ -443,7 +443,7 @@ export function generateClashSnapshotSvg(clash: ClashResult, seqIndex: number = 
   const clashGuidShort = clash.guid ? clash.guid.substring(0, 18) + '...' : 'N/A';
 
   const svg = `
-<svg xmlns="http://www.w3.org/2001/svg" viewBox="0 0 800 500" width="800" height="500" style="background:#131826; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500" style="background:#131826; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
   <defs>
     <linearGradient id="bgGrad" x1="0%" y1="0%" x2="0%" y2="100%">
       <stop offset="0%" stop-color="#1e293b"/>

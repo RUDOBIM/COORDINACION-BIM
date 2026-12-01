@@ -8,7 +8,7 @@ import {
   ClashDiffRecord,
   ClashDiffType,
 } from '../utils/versionComparator';
-import { buildImageMap, resolveClashImage, applyImagesToTests, ImageMap } from '../utils/imageMatcher';
+import { buildImageMap, resolveClashImage, applyImagesToTests, ImageMap, generateClashSnapshotSvg } from '../utils/imageMatcher';
 import { SAMPLE_VERSION_1_XML, SAMPLE_VERSION_2_XML } from '../data/versionCompareData';
 import { generateSearchableVersionComparePdf } from '../utils/generateVersionComparePdf';
 import {
@@ -61,6 +61,16 @@ import {
   CheckCircle,
   ArrowLeftRight,
 } from 'lucide-react';
+
+// Imagen del clash: foto/snapshot real o, si no hay o falla, el snapshot generado
+const clashImg = (c?: ClashResult | null) => (c ? c.imageUrl || generateClashSnapshotSvg(c) : '');
+const onImgError = (c?: ClashResult | null) => (e: React.SyntheticEvent<HTMLImageElement>) => {
+  const img = e.currentTarget;
+  if (c && img.dataset.fallback !== '1') {
+    img.dataset.fallback = '1';
+    img.src = generateClashSnapshotSvg(c);
+  }
+};
 
 interface VersionPreset {
   token: number; // cambia cada vez que se pide cargar
@@ -1484,7 +1494,8 @@ export function VersionComparePanel({
                     {currentVisualClash.v1Clash ? (
                       <>
                         <img
-                          src={currentVisualClash.v1Clash.imageUrl}
+                          src={clashImg(currentVisualClash.v1Clash)}
+                          onError={onImgError(currentVisualClash.v1Clash)}
                           alt={`V1 ${currentVisualClash.name}`}
                           className="w-full h-full object-contain max-h-[350px] transition duration-200"
                         />
@@ -1640,7 +1651,8 @@ export function VersionComparePanel({
                     ) : currentVisualClash.v2Clash ? (
                       <>
                         <img
-                          src={currentVisualClash.v2Clash.imageUrl}
+                          src={clashImg(currentVisualClash.v2Clash)}
+                          onError={onImgError(currentVisualClash.v2Clash)}
                           alt={`V2 ${currentVisualClash.name}`}
                           className="w-full h-full object-contain max-h-[350px] transition duration-200"
                         />
@@ -1752,7 +1764,8 @@ export function VersionComparePanel({
                 <div className="flex items-center gap-2 overflow-x-auto pb-1.5 pt-0.5">
                   {filteredClashes.map((c) => {
                     const isSelected = c.key === currentVisualClash.key;
-                    const thumbUrl = c.v2Clash?.imageUrl || c.v1Clash?.imageUrl;
+                    const thumbClash = c.v2Clash || c.v1Clash;
+                    const thumbUrl = clashImg(thumbClash);
                     return (
                       <button
                         key={c.key}
@@ -1766,7 +1779,7 @@ export function VersionComparePanel({
                       >
                         <div className="w-full h-16 bg-slate-950 rounded overflow-hidden mb-1 flex items-center justify-center relative">
                           {thumbUrl ? (
-                            <img src={thumbUrl} alt={c.name} className="w-full h-full object-cover" />
+                            <img src={thumbUrl} onError={onImgError(thumbClash)} alt={c.name} className="w-full h-full object-cover" />
                           ) : (
                             <span className="text-[10px] text-slate-400">Sin foto</span>
                           )}
@@ -2244,7 +2257,8 @@ export function VersionComparePanel({
               <div className="flex-1 flex items-center justify-center min-h-[300px] my-2 bg-slate-950 rounded-lg overflow-hidden">
                 {lightboxClash.v1Clash ? (
                   <img
-                    src={lightboxClash.v1Clash.imageUrl}
+                    src={clashImg(lightboxClash.v1Clash)}
+                          onError={onImgError(lightboxClash.v1Clash)}
                     alt="V1 Clash"
                     className="w-full h-full object-contain max-h-[60vh]"
                   />
@@ -2270,7 +2284,8 @@ export function VersionComparePanel({
               <div className="flex-1 flex items-center justify-center min-h-[300px] my-2 bg-slate-950 rounded-lg overflow-hidden">
                 {lightboxClash.v2Clash ? (
                   <img
-                    src={lightboxClash.v2Clash.imageUrl}
+                    src={clashImg(lightboxClash.v2Clash)}
+                          onError={onImgError(lightboxClash.v2Clash)}
                     alt="V2 Clash"
                     className="w-full h-full object-contain max-h-[60vh]"
                   />
