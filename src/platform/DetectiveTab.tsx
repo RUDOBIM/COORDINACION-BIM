@@ -11,6 +11,7 @@ import { Layers, Loader2 } from 'lucide-react';
 import { RoundModelsViewer } from './RoundModelsViewer';
 import { ClashRealGeometry } from './ClashRealGeometry';
 import { clashGeometry } from './roundModelStore';
+import { createExtra, extCode } from './extraordinaries';
 
 /** arg = "<roundId>" o "<roundId>~<clashId>" */
 export function DetectiveTab({ arg }: { arg?: string }) {
@@ -72,6 +73,23 @@ export function DetectiveTab({ arg }: { arg?: string }) {
             <RoundModelsViewer projectId={project.id} roundId={round.id} roundModels={round.models ?? []} {...p} />
           )}
           teamMembers={team}
+          authorName={userName}
+          onSaveExtraordinary={
+            canEdit
+              ? async (clash, p) => {
+                  try {
+                    const { extra, savedTo } = await createExtra({ projectId: project.id, round, clash, clashKey: clashMatchKey(clash), image: p.image, annotations: p.annotations, userName });
+                    toast.ok(
+                      `${extCode(extra.number)} guardado en «Extraordinarios». ` +
+                        (savedTo === 'onedrive' ? 'Copia en la carpeta de la ronda (EXTRAORDINARIOS).' : 'Se descargó la imagen: guárdala en la carpeta de la ronda › EXTRAORDINARIOS.')
+                    );
+                    return extCode(extra.number);
+                  } catch (e) {
+                    toast.err(e);
+                  }
+                }
+              : undefined
+          }
           canEditFields={canCoordinate}
           canEditComments={canEdit}
           onPersistClashEdit={async (clash, patch) => {

@@ -39,6 +39,8 @@ import {
   GitCompare,
   LayoutDashboard,
   Box,
+  ChevronUp,
+  ChevronDown,
 } from 'lucide-react';
 
 // Status Color Palette (Consistently applied across tables, chips, 3D markers and badges)
@@ -90,11 +92,15 @@ export interface DetectiveWorkspaceProps {
   onPersistCommentEdit?: (clash: ClashResult, comment: ClashComment, body: string) => void | Promise<void>;
   /** Visor de los modelos de la ronda (IFC/GLB/FBX) provisto por la plataforma */
   /** Geometría real de la interferencia para la ventana «Intersección 3D» */
-  renderClashGeometry?: (clash: ClashResult, snapRef: React.MutableRefObject<(() => void) | undefined>) => React.ReactNode | null;
+  renderClashGeometry?: (clash: ClashResult, snapRef: React.MutableRefObject<((o?: { blob?: boolean; w?: number; h?: number }) => any) | undefined>) => React.ReactNode | null;
+  /** guarda el snapshot anotado de «Intersección 3D» como Extraordinario (devuelve su clave, p. ej. EXT-003) */
+  onSaveExtraordinary?: (clash: ClashResult, p: { image: Blob; annotations: import('./components/AnnotationLayer').Annotation[] }) => Promise<string | void>;
+  /** nombre del usuario para las anotaciones */
+  authorName?: string;
   renderModelsViewer?: (p: { clashes: ClashResult[]; selectedClash: ClashResult | null; onSelectClash: (c: ClashResult) => void; units?: string; compact?: boolean; toolbarExtra?: React.ReactNode; onOpenComments?: (c: ClashResult) => void }) => React.ReactNode;
 }
 
-export default function App({ initialTests, initialSelectedClashId, onPersistComment, renderModelsViewer, renderClashGeometry, teamMembers, canEditFields, canEditComments, onPersistClashEdit, onPersistCommentEdit }: DetectiveWorkspaceProps = {}) {
+export default function App({ initialTests, initialSelectedClashId, onPersistComment, renderModelsViewer, renderClashGeometry, teamMembers, canEditFields, canEditComments, onPersistClashEdit, onPersistCommentEdit, onSaveExtraordinary, authorName }: DetectiveWorkspaceProps = {}) {
   // State: Loaded Tests from XML
   const [tests, setTests] = useState<ClashTest[]>(initialTests ?? []);
   const pendingFocusRef = useRef<string | undefined>(initialSelectedClashId);
@@ -111,6 +117,20 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
   const [activeViewTab, setActiveViewTab] = useState<'items' | 'comments' | 'image'>('items');
   const [visualMode, setVisualMode] = useState<'viewpoint' | 'ifc' | 'split' | 'models'>(renderModelsViewer ? 'models' : 'viewpoint');
   const [chartViewMode, setChartViewMode] = useState<'general' | 'status' | 'both'>(renderModelsViewer ? 'both' : 'general');
+  const [showGeneralChart, setShowGeneralChart] = useState(true);
+  const [showStatusChart, setShowStatusChart] = useState(true);
+  /** botón para mostrar / ocultar una gráfica desde su propio encabezado */
+  const chartToggle = (label: string, on: boolean, toggle: () => void, icon: React.ReactNode) => (
+    <button
+      onClick={toggle}
+      className={`px-2.5 py-1 rounded-md border text-xs font-semibold flex items-center gap-1.5 transition ${on ? 'bg-white text-indigo-700 border-slate-300 shadow-xs' : 'bg-slate-100 text-slate-500 border-slate-200 hover:text-slate-800'}`}
+      title={on ? 'Ocultar la gráfica' : 'Mostrar la gráfica'}
+    >
+      {icon}
+      <span>{label}</span>
+      {on ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+    </button>
+  );
   const [workspaceMode, setWorkspaceMode] = useState<'detective' | 'ifc_viewer' | 'version_compare'>('detective');
   const [isImageModalOpen, setIsImageModalOpen] = useState<boolean>(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState<boolean>(false);
@@ -774,7 +794,8 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
 
             {/* Interactive Analytics & Pie Charts Suite */}
             <div className="flex flex-col gap-2.5">
-              {/* Chart Mode Switcher Header */}
+              {/* Chart Mode Switcher Header (en la plataforma cada gráfica lleva su propio botón) */}
+              {!renderModelsViewer && (
               <div className="flex items-center justify-between bg-white px-3 py-2 rounded-lg border border-slate-200 shadow-xs">
                 <div className="flex items-center gap-2">
                   <PieChartIcon className="w-4 h-4 text-blue-600" />
@@ -825,10 +846,13 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                   </button>
                 </div>
               </div>
+              )}
 
               {/* Render Selected Chart(s) */}
-              {(chartViewMode === 'general' || chartViewMode === 'both') && tests.length > 0 && (
+              {(renderModelsViewer || chartViewMode === 'general' || chartViewMode === 'both') && tests.length > 0 && (
                 <GeneralTestPieChart
+                  collapsed={!!renderModelsViewer && !showGeneralChart}
+                  headerButton={renderModelsViewer ? chartToggle('General (Por Test)', showGeneralChart, () => setShowGeneralChart((v) => !v), <Layers className="w-3.5 h-3.5" />) : undefined}
                   tests={tests}
                   selectedTestName={currentTest ? currentTest.name : ''}
                   onSelectTest={(testName) => handleFilterChange('testName', testName)}
@@ -836,8 +860,10 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                 />
               )}
 
-              {(chartViewMode === 'status' || chartViewMode === 'both') && currentTest && (
+              {(renderModelsViewer || chartViewMode === 'status' || chartViewMode === 'both') && currentTest && (
                 <ClashStatusPieChart
+                  collapsed={!!renderModelsViewer && !showStatusChart}
+                  headerButton={renderModelsViewer ? chartToggle('Por Estatus', showStatusChart, () => setShowStatusChart((v) => !v), <CheckCircle2 className="w-3.5 h-3.5" />) : undefined}
                   summary={currentTest.summary}
                   activeStatusFilter={filters.clashStatus}
                   onSelectStatus={(status) => handleFilterChange('clashStatus', status)}
@@ -1109,6 +1135,8 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
         <ClashVolume3DModal
           clash={selectedClash}
           renderRealGeometry={renderClashGeometry ? (snap) => renderClashGeometry(selectedClash, snap) : undefined}
+          onSaveExtraordinary={onSaveExtraordinary ? (p) => onSaveExtraordinary(selectedClash, p) : undefined}
+          authorName={authorName}
           onClose={() => setIsImageModalOpen(false)}
           statusColors={STATUS_COLORS}
         />

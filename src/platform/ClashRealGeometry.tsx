@@ -10,7 +10,7 @@ import { Maximize, Box as BoxIcon, Eye } from 'lucide-react';
  * Vista 3D de la interferencia con la geometría real de los modelos cargados en «Modelos (IFC/GLB/FBX)».
  * Reutiliza la geometría en memoria (no vuelve a descargar ni a procesar los archivos).
  */
-export function ClashRealGeometry({ roundId, clash, snapRef }: { roundId: string; clash: ClashResult; snapRef?: React.MutableRefObject<(() => void) | undefined> }) {
+export function ClashRealGeometry({ roundId, clash, snapRef }: { roundId: string; clash: ClashResult; snapRef?: React.MutableRefObject<((o?: { blob?: boolean; w?: number; h?: number }) => any) | undefined> }) {
   const host = useRef<HTMLDivElement>(null);
   const viewer = useRef<Viewer3D | null>(null);
   const focusBox = useRef(new THREE.Box3());
@@ -62,7 +62,8 @@ export function ClashRealGeometry({ roundId, clash, snapRef }: { roundId: string
     setStats(`${geo.a ? geo.a.name : '—'} × ${geo.b ? geo.b.name : '—'} · ${n} elementos de contexto`);
 
     if (snapRef)
-      snapRef.current = async () => {
+      snapRef.current = async (o?: { blob?: boolean; w?: number; h?: number }) => {
+        if (o?.blob) return v.snapshot(o.w ?? 1600, o.h ?? 1000, 'image/png');
         const blob = await v.snapshot(1600, 1000, 'image/png');
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);

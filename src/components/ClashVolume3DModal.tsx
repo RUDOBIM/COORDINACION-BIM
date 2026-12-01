@@ -1,13 +1,18 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { ClashResult, ClashStatus } from '../types';
-import { X, ZoomIn, ZoomOut, Rotate3d, Download, Layers, ShieldCheck, Box, Info } from 'lucide-react';
+import { X, ZoomIn, ZoomOut, Rotate3d, Download, Layers, ShieldCheck, Box, Info, Star, Loader2, MessageSquare } from 'lucide-react';
+import { AnnotationForm, AnnotationLayer, AnnotationToolbar, ANN_STATUS, drawAnnotations, type AnnStatus, type AnnTool, type Annotation } from './AnnotationLayer';
 
 interface ClashVolume3DModalProps {
   clash: ClashResult;
   onClose: () => void;
   statusColors: Record<ClashStatus, { bg: string; text: string; hex: string; dot: string }>;
   /** Vista con la geometría real de los modelos cargados (si existe); recibe una referencia para la captura */
-  renderRealGeometry?: (snapRef: React.MutableRefObject<(() => void) | undefined>) => React.ReactNode | null;
+  renderRealGeometry?: (snapRef: React.MutableRefObject<((o?: { blob?: boolean; w?: number; h?: number }) => any) | undefined>) => React.ReactNode | null;
+  /** nombre para las anotaciones */
+  authorName?: string;
+  /** guarda el snapshot anotado como «Extraordinario» (plataforma) */
+  onSaveExtraordinary?: (p: { image: Blob; annotations: Annotation[] }) => Promise<string | void>;
 }
 
 export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
@@ -15,8 +20,55 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
   onClose,
   statusColors,
   renderRealGeometry,
+  authorName,
+  onSaveExtraordinary,
 }) => {
-  const realSnap = useRef<(() => void) | undefined>(undefined);
+  const realSnap = useRef<((o?: { blob?: boolean; w?: number; h?: number }) => any) | undefined>(undefined);
+  // ---- anotaciones
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const [tool, setTool] = useState<AnnTool>('select');
+  const [annStatus, setAnnStatus] = useState<AnnStatus>('corregir');
+  const [annWidth, setAnnWidth] = useState(3);
+  const [anns, setAnns] = useState<Annotation[]>([]);
+  const [pending, setPending] = useState<Omit<Annotation, 'id' | 'n' | 'author' | 'comment' | 'created_at'> | null>(null);
+  const [hl, setHl] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
+  const lastAuthor = useRef(authorName || '');
+
+  /** imagen de la vista actual + anotaciones */
+  const composite = async (): Promise<Blob> => {
+    const el = viewportRef.current!;
+    const W = el.clientWidth, H = el.clientHeight, k = 2;
+    const cv = document.createElement('canvas');
+    cv.width = W * k;
+    cv.height = H * k;
+    const ctx = cv.getContext('2d')!;
+    let base: Blob | null = null;
+    if (realView && realSnap.current) base = await realSnap.current({ blob: true, w: W * k, h: H * k });
+    else if (canvasRef.current) base = await new Promise<Blob | null>((r) => canvasRef.current!.toBlob(r, 'image/png'));
+    if (base) {
+      const img = await createImageBitmap(base);
+      ctx.drawImage(img, 0, 0, W * k, H * k);
+    } else {
+      ctx.fillStyle = '#dfe5ec';
+      ctx.fillRect(0, 0, W * k, H * k);
+    }
+    drawAnnotations(ctx, anns, W * k, H * k, k);
+    return new Promise((r) => cv.toBlob((b) => r(b!), 'image/png'));
+  };
+
+  const saveExtra = async () => {
+    if (!onSaveExtraordinary || !anns.length) return;
+    setSaving(true);
+    try {
+      const image = await composite();
+      const code = await onSaveExtraordinary({ image, annotations: anns });
+      setSaved(code || 'Guardado');
+    } finally {
+      setSaving(false);
+    }
+  };
   const realView = renderRealGeometry ? renderRealGeometry(realSnap) : null;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [rotation, setRotation] = useState<{ pitch: number; yaw: number }>({ pitch: 30, yaw: 35 });
@@ -242,7 +294,15 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
 
   const handleMouseUp = () => setIsDragging(false);
 
-  const downloadSnapshot = () => {
+  const downloadSnapshot = async () => {
+    if (anns.length) {
+      const b = await composite();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(b);
+      a.download = `${clash.name}_anotado.png`;
+      a.click();
+      return;
+    }
     if (realView && realSnap.current) return realSnap.current();
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -260,7 +320,7 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
     >
       <div
         id="clash-volume-modal-content"
-        className={`bg-slate-900 border border-slate-700 w-full ${realView ? "max-w-6xl" : "max-w-4xl"} rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]`}
+        className={`bg-slate-900 border border-slate-700 w-full ${realView || onSaveExtraordinary ? "max-w-6xl" : "max-w-4xl"} rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -288,6 +348,17 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {onSaveExtraordinary && (
+              <button
+                onClick={saveExtra}
+                disabled={!anns.length || saving}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 text-xs font-bold rounded-md transition"
+                title={anns.length ? 'Guarda el snapshot con anotaciones en Extraordinarios y en la carpeta de la ronda' : 'Agrega al menos una anotación'}
+              >
+                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Star className="w-3.5 h-3.5" />}
+                <span>{saved ? `${saved} ✓` : 'Guardar como extraordinario'}</span>
+              </button>
+            )}
             <button
               onClick={downloadSnapshot}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-md border border-slate-700 transition"
@@ -308,8 +379,37 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
         {/* Modal Body */}
         <div className={`flex-1 grid grid-cols-1 md:grid-cols-3 ${realView ? "min-h-[560px]" : "min-h-[420px]"} bg-slate-950`}>
           {/* Left / Center 3D Isometric Viewport */}
-          <div className="md:col-span-2 relative bg-slate-900 flex items-center justify-center border-r border-slate-800">
+          <div ref={viewportRef} className="md:col-span-2 relative select-none bg-slate-900 flex items-center justify-center border-r border-slate-800">
             {realView}
+            <AnnotationLayer
+              tool={tool}
+              status={annStatus}
+              width={annWidth}
+              annotations={anns}
+              highlight={hl}
+              onShape={(a) => setPending(a)}
+            />
+            <div className="absolute top-2 left-1/2 -translate-x-1/2 z-10">
+              <AnnotationToolbar tool={tool} setTool={setTool} status={annStatus} setStatus={setAnnStatus} width={annWidth} setWidth={setAnnWidth} count={anns.length} onClear={() => confirm('¿Borrar todas las anotaciones?') && setAnns([])} />
+            </div>
+            {anns.length > 0 && tool === 'select' && (
+              <div className="absolute top-14 left-1/2 -translate-x-1/2 z-10 text-[10px] bg-amber-50 text-amber-800 border border-amber-200 rounded px-2 py-0.5">
+                Las anotaciones quedan sobre esta vista: si giras el modelo ya no coincidirán.
+              </div>
+            )}
+            {pending && (
+              <AnnotationForm
+                initialStatus={pending.status}
+                initialAuthor={lastAuthor.current}
+                onCancel={() => setPending(null)}
+                onSave={(v) => {
+                  lastAuthor.current = v.author;
+                  setAnns((l) => [...l, { ...pending, status: v.status, id: crypto.randomUUID(), n: (l[l.length - 1]?.n ?? 0) + 1, author: v.author, comment: v.comment, created_at: new Date().toISOString() }]);
+                  setPending(null);
+                  setSaved(null);
+                }}
+              />
+            )}
             <canvas
               style={realView ? { display: 'none' } : undefined}
               ref={canvasRef}
@@ -424,6 +524,24 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
                 )}
               </div>
             </div>
+
+            {/* Anotaciones */}
+            {anns.length > 0 && (
+              <div className="bg-white rounded-lg border border-slate-300 overflow-hidden">
+                <div className="px-3 py-1.5 text-[10px] uppercase font-bold text-slate-500 border-b flex items-center gap-1.5"><MessageSquare className="w-3 h-3" /> Anotaciones ({anns.length})</div>
+                {anns.map((a) => (
+                  <div key={a.id} onMouseEnter={() => setHl(a.id)} onMouseLeave={() => setHl(null)} className="flex items-start gap-2 px-3 py-2 border-b last:border-0 hover:bg-slate-50">
+                    <span className="w-6 h-6 rounded-full text-white text-[11px] font-bold flex items-center justify-center shrink-0" style={{ background: ANN_STATUS[a.status].color }}>{a.n}</span>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[10px] text-slate-500 truncate">{clash.name} · {ANN_STATUS[a.status].label}</div>
+                      <div className="text-sm font-semibold text-slate-800 break-words">{a.comment || <span className="text-slate-400 italic">Sin comentario</span>}</div>
+                      <div className="text-[10px] text-slate-400">{a.author} · {new Date(a.created_at).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })}</div>
+                    </div>
+                    <button onClick={() => setAnns((l) => l.filter((x) => x.id !== a.id))} className="p-1 text-slate-400 hover:text-red-600" title="Quitar"><X className="w-3.5 h-3.5" /></button>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Clash Point Coordinates */}
             {clash.clashPoint && (

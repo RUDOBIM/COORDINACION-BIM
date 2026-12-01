@@ -8,6 +8,9 @@ interface GeneralTestPieChartProps {
   selectedTestName: string;
   onSelectTest: (testName: string) => void;
   onOpenPdfReport?: () => void;
+  /** botón del encabezado (mostrar / ocultar la gráfica) */
+  headerButton?: React.ReactNode;
+  collapsed?: boolean;
 }
 
 // Visually distinct, pleasant color palette for different tests
@@ -29,6 +32,8 @@ export const GeneralTestPieChart: React.FC<GeneralTestPieChartProps> = ({
   selectedTestName,
   onSelectTest,
   onOpenPdfReport,
+  headerButton,
+  collapsed,
 }) => {
   const chartData = tests.map((test, index) => {
     const clashCount = test.summary?.total || test.results?.length || 0;
@@ -115,6 +120,7 @@ export const GeneralTestPieChart: React.FC<GeneralTestPieChartProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          {headerButton}
           {onOpenPdfReport && (
             <button
               onClick={onOpenPdfReport}
@@ -132,6 +138,7 @@ export const GeneralTestPieChart: React.FC<GeneralTestPieChartProps> = ({
         </div>
       </div>
 
+      {!collapsed && (<>
       {/* Main Grid: Donut Canvas + Interactive Test Selection List */}
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
         {/* Pie Chart */}
@@ -244,6 +251,7 @@ export const GeneralTestPieChart: React.FC<GeneralTestPieChartProps> = ({
           </div>
         </div>
       </div>
+      </>)}
     </div>
   );
 };

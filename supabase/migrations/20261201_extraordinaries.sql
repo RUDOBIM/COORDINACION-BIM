@@ -1,0 +1,4 @@
+-- Extraordinarios: snapshots anotados desde «Intersección 3D» con seguimiento (estatus, prioridad, responsable, compromiso).
+-- Tabla public.extraordinaries con RLS por proyecto y número consecutivo por proyecto (EXT-001…).
+-- Imagen en el bucket clash-images: <project_id>/extra/<id>.png · comentarios en clash_comments con clash_key 'ext:<id>'.
+-- Aplicada vía MCP como migración «extraordinaries».

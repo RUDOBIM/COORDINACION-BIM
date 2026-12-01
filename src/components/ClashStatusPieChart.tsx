@@ -8,6 +8,9 @@ interface ClashStatusPieChartProps {
   activeStatusFilter: FilterState['clashStatus'];
   onSelectStatus: (status: FilterState['clashStatus']) => void;
   statusColors?: Record<string, string>;
+  /** botón del encabezado (mostrar / ocultar la gráfica) */
+  headerButton?: React.ReactNode;
+  collapsed?: boolean;
 }
 
 const DEFAULT_STATUS_COLORS: Record<string, string> = {
@@ -31,6 +34,8 @@ export const ClashStatusPieChart: React.FC<ClashStatusPieChartProps> = ({
   activeStatusFilter,
   onSelectStatus,
   statusColors = DEFAULT_STATUS_COLORS,
+  headerButton,
+  collapsed,
 }) => {
   const chartData = [
     { key: 'new', name: 'Nuevo', fullName: 'Nuevo (New)', value: summary.newCount, color: statusColors.new || '#ef4444' },
@@ -88,6 +93,7 @@ export const ClashStatusPieChart: React.FC<ClashStatusPieChartProps> = ({
           </h3>
         </div>
 
+        <div className="flex items-center gap-2">
         {activeStatusFilter !== 'All' && (
           <button
             onClick={() => onSelectStatus('All')}
@@ -98,8 +104,11 @@ export const ClashStatusPieChart: React.FC<ClashStatusPieChartProps> = ({
             <span>Ver Todos ({summary.total})</span>
           </button>
         )}
+        {headerButton}
+        </div>
       </div>
 
+      {!collapsed && (<>
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
         {/* Pie Chart Canvas with center KPI */}
         <div className="sm:col-span-6 h-[170px] relative flex items-center justify-center">
@@ -220,6 +229,7 @@ export const ClashStatusPieChart: React.FC<ClashStatusPieChartProps> = ({
           </div>
         </div>
       </div>
+      </>)}
     </div>
   );
 };

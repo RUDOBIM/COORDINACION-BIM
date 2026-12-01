@@ -17,7 +17,9 @@ import {
   Loader2,
   ChevronRight,
   Send,
+  Star,
 } from 'lucide-react';
+import { ExtraordinariosBoard } from './ExtraordinariosBoard';
 import { TransmittalPanel } from './TransmittalPanel';
 import { TrackingPanel, ComparePanel } from './TrackingPanel';
 import { ReportsPanel } from './ReportsPanel';
@@ -48,6 +50,7 @@ export const useProject = () => useContext(Ctx)!;
 const TABS = [
   { id: 'rondas', label: 'Rondas', icon: Layers },
   { id: 'detective', label: 'Clash Detective', icon: Search },
+  { id: 'extraordinarios', label: 'Extraordinarios', icon: Star },
   { id: 'comparar', label: 'Comparar versiones', icon: GitCompare },
   { id: 'asignaciones', label: 'Asignaciones', icon: ClipboardList },
   { id: 'resumen', label: 'Seguimiento', icon: LayoutDashboard },
@@ -163,6 +166,7 @@ export function ProjectShell({ projectId, tab: rawTab, arg, session }: { project
           {tab === 'comparar' && <ComparePanel />}
           {tab === 'reportes' && <ReportsPanel />}
           {tab === 'transmittal' && <TransmittalPanel />}
+          {tab === 'extraordinarios' && <ExtraordinariosBoard />}
           {tab === 'equipo' && <TeamPanel />}
         </main>
         {toast.node}
