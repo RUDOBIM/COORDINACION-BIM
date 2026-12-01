@@ -23,6 +23,7 @@ import { compareNavisworksVersions, type GlobalVersionComparison } from '../util
 import { generateSearchableVersionComparePdf } from '../utils/generateVersionComparePdf';
 import { navigate } from './PlatformApp';
 import { VersionComparePanel } from '../components/VersionComparePanel';
+import { RoundModelsViewer } from './RoundModelsViewer';
 import { STATUS_COLORS } from '../App';
 import type { ClashTest } from '../types';
 import { Activity, FileDown, GitCompare, Grid3x3, LineChart, Loader2, PieChart as PieIcon, TrendingDown } from 'lucide-react';
@@ -283,6 +284,8 @@ export function ComparePanel() {
   const [current, setCurrent] = useState<ClashTest[]>([]);
   const [p1, setP1] = useState<any>(null);
   const [p2, setP2] = useState<any>(null);
+  // qué ronda corresponde a cada conjunto de tests cargado (por identidad del arreglo)
+  const sourceRef = React.useRef(new Map<ClashTest[], (typeof rounds)[number]>());
 
   const meta = (r: (typeof rounds)[number]) => ({
     id: r.id,
@@ -300,6 +303,8 @@ export function ComparePanel() {
     setBusy(true);
     try {
       const [ta, tb] = await Promise.all([loadRoundTests(ra), loadRoundTests(rb)]);
+      sourceRef.current.set(ta, ra);
+      sourceRef.current.set(tb, rb);
       setP1({ token: Date.now(), tests: ta, meta: meta(ra) });
       setP2({ token: Date.now() + 1, tests: tb, meta: meta(rb) });
       setCurrent(tb);
@@ -314,7 +319,13 @@ export function ComparePanel() {
   // al abrir: la última ronda queda disponible como «Usar actual»
   useEffect(() => {
     const last = rounds[rounds.length - 1];
-    if (last) loadRoundTests(last).then(setCurrent).catch(() => undefined);
+    if (last)
+      loadRoundTests(last)
+        .then((t) => {
+          sourceRef.current.set(t, last);
+          setCurrent(t);
+        })
+        .catch(() => undefined);
   }, [rounds.length]);
 
   return (
@@ -339,7 +350,37 @@ export function ComparePanel() {
       )}
 
       {/* Comparador de versiones original completo */}
-      <VersionComparePanel currentTests={current} statusColors={STATUS_COLORS} presetV1={p1} presetV2={p2} />
+      <VersionComparePanel
+        currentTests={current}
+        statusColors={STATUS_COLORS}
+        presetV1={p1}
+        presetV2={p2}
+        renderModelViewer={({ side, tests, clash, onSelectClash }) => {
+          const r = sourceRef.current.get(tests);
+          if (!r) return null;
+          if (!(r.models ?? []).length)
+            return (
+              <div className="h-full flex items-center justify-center text-center text-xs text-slate-400 p-6">
+                R{r.number} no tiene modelos (IFC/GLB/FBX) vinculados.<br />Agrégalos en Rondas → botón «Carpeta».
+              </div>
+            );
+          const all = tests.flatMap((t) => t.results);
+          const units = tests.find((t) => t.name === clash?.testName)?.units ?? tests[0]?.units;
+          return (
+            <RoundModelsViewer
+              key={side + r.id}
+              projectId={project.id}
+              roundId={r.id}
+              roundModels={r.models ?? []}
+              clashes={all}
+              selectedClash={clash}
+              onSelectClash={onSelectClash}
+              units={units}
+              compact
+            />
+          );
+        }}
+      />
 
       {rounds.length > 1 && (
         <details className="bg-white rounded-xl border border-slate-200 shadow-sm">
