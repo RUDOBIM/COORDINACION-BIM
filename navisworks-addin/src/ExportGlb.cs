@@ -434,6 +434,7 @@ namespace BIMLoading.WebToXml
         }
 
         private static double Cell = 0.01;
+        private static bool Quant = true;
 
         /// <summary>Ventana de opciones: alcance y calidad (simplificación).</summary>
         private static bool AskOptions(int selCount, out bool onlySel, out double cell)
@@ -587,8 +588,14 @@ namespace BIMLoading.WebToXml
                 boxed.Append("\n  · ").Append(e.Name).Append(e.ElementId != null ? " [" + e.ElementId + "]" : "").Append(": ").Append(t.ToString("N0")).Append(" triángulos → caja");
             }
 
-            // partes de máximo ~48 MB (límite de 50 MB por modelo en la plataforma)
-            const long MaxPart = 42L * 1048576;
+            // ¿está el optimizador de BIM Loading (glTF-Transform + Draco, el mismo de los GLB de Revit)?
+            string optDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BIMLoading", "optimizador");
+            string node = FindNode();
+            bool compress = node != null && File.Exists(Path.Combine(optDir, "optimizar.mjs")) && Directory.Exists(Path.Combine(optDir, "node_modules"));
+            Quant = !compress;
+            // partes: sin optimizador, ~42 MB (límite de 50 MB por modelo en la plataforma); con optimizador, un solo
+            // archivo salvo modelos enormes (el GLB comprimido queda muy por debajo)
+            long MaxPart = compress ? 500L * 1048576 : 42L * 1048576;
             List<List<Elem>> parts = new List<List<Elem>>();
             List<Elem> cur = new List<Elem>();
             long curBytes = 0;
@@ -630,12 +637,24 @@ namespace BIMLoading.WebToXml
             {
                 prog.Update(0.92 + 0.08 * pi / parts.Count);
                 string path = parts.Count == 1 ? outPath : Path.Combine(Path.GetDirectoryName(outPath), Path.GetFileNameWithoutExtension(outPath) + "_parte" + (pi + 1) + ".glb");
-                long bytes = WriteGlb(path, doc, parts[pi], mats, ox, oy, oz, parts.Count > 1 ? " (parte " + (pi + 1) + " de " + parts.Count + ")" : "");
+                string label = parts.Count > 1 ? " (parte " + (pi + 1) + " de " + parts.Count + ")" : "";
+                long bytes;
+                if (compress)
+                {
+                    string raw = Path.Combine(Path.GetTempPath(), "blg_navis_" + Guid.NewGuid().ToString("N") + ".glb");
+                    WriteGlb(raw, doc, parts[pi], mats, ox, oy, oz, label);
+                    string err = Optimize(node, optDir, raw, path, prog);
+                    try { File.Delete(raw); } catch { }
+                    if (err == "cancel") return null;
+                    if (err != null) throw new Exception("No se pudo comprimir el GLB (optimizador BIM Loading):\n" + err);
+                    bytes = new FileInfo(path).Length;
+                }
+                else bytes = WriteGlb(path, doc, parts[pi], mats, ox, oy, oz, label);
                 total += bytes;
                 files.Append("\n  · ").Append(Path.GetFileName(path)).Append("  —  ").Append((bytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)).Append(" MB");
             }
 
-            string s = (parts.Count == 1 ? "GLB exportado:" : "GLB exportado en " + parts.Count + " partes (máx. 50 MB c/u para la plataforma):") + files +
+            string s = (parts.Count == 1 ? "GLB exportado" : "GLB exportado en " + parts.Count + " partes") + (compress ? " (comprimido con Draco, igual que los GLB de Revit):" : " (sin el optimizador de BIM Loading: geometría de 16 bits, máx. 50 MB por parte):") + files +
                 "\n\nElementos: " + order.Count.ToString("N0") + " (" + withId.ToString("N0") + " con Element ID)\nTriángulos: " + col.Triangles.ToString("N0") + (exported < col.Triangles ? " (exportados: " + exported.ToString("N0") + ")" : "") +
                 "\n\nCategorías más pesadas (triángulos):" + top + "\n\nElementos más pesados:" + topEl;
             if (Cell > 0 && beforeSimp > 0)
@@ -645,6 +664,53 @@ namespace BIMLoading.WebToXml
             if (exported > 3000000)
                 s += "\n\nSugerencia: el modelo es muy pesado para el navegador. Oculta en Navisworks lo que no participa en la coordinación (p. ej. armado/varillas o detalles) y vuelve a exportar: lo oculto no se exporta.";
             return s;
+        }
+
+        private static string FindNode()
+        {
+            string[] cands = {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "nodejs", "node.exe") };
+            foreach (string c in cands) if (File.Exists(c)) return c;
+            string path = Environment.GetEnvironmentVariable("PATH") ?? "";
+            foreach (string d in path.Split(';'))
+                try { string c = Path.Combine(d.Trim().Trim('"'), "node.exe"); if (d.Trim().Length > 0 && File.Exists(c)) return c; } catch { }
+            return null;
+        }
+
+        /// <summary>Ejecuta el optimizador de BIM Loading (simplifica y comprime con Draco). null = bien; "cancel"; o el error.</summary>
+        private static string Optimize(string node, string optDir, string raw, string final, Progress prog)
+        {
+            string res = Path.Combine(Path.GetTempPath(), "blg_navis_" + Guid.NewGuid().ToString("N") + ".json");
+            System.Diagnostics.ProcessStartInfo si = new System.Diagnostics.ProcessStartInfo(node,
+                "\"" + Path.Combine(optDir, "optimizar.mjs") + "\" \"" + raw + "\" - --draco-salida \"" + final + "\" --resultado \"" + res + "\" --modo bim");
+            si.WorkingDirectory = optDir;
+            si.UseShellExecute = false; si.CreateNoWindow = true;
+            si.RedirectStandardOutput = true; si.RedirectStandardError = true;
+            StringBuilder log = new StringBuilder();
+            using (System.Diagnostics.Process pr = new System.Diagnostics.Process())
+            {
+                pr.StartInfo = si;
+                pr.OutputDataReceived += delegate (object o, System.Diagnostics.DataReceivedEventArgs a) { if (a.Data != null) lock (log) log.AppendLine(a.Data); };
+                pr.ErrorDataReceived += delegate (object o, System.Diagnostics.DataReceivedEventArgs a) { if (a.Data != null) lock (log) log.AppendLine(a.Data); };
+                pr.Start(); pr.BeginOutputReadLine(); pr.BeginErrorReadLine();
+                double f = 0.93;
+                while (!pr.WaitForExit(500))
+                {
+                    f = Math.Min(0.995, f + 0.0015);
+                    if (!prog.Update(f)) { try { pr.Kill(); } catch { } return "cancel"; }
+                }
+                pr.WaitForExit();
+            }
+            string json = File.Exists(res) ? File.ReadAllText(res) : "";
+            try { File.Delete(res); } catch { }
+            if (Trace != null) File.AppendAllText(Trace, "optimizador:\r\n" + log + json + "\r\n");
+            if (!File.Exists(final) || json.IndexOf("\"ok\": true", StringComparison.Ordinal) < 0)
+            {
+                string t = log.ToString();
+                return t.Length > 600 ? t.Substring(t.Length - 600) : (t.Length > 0 ? t : "sin detalles");
+            }
+            return null;
         }
 
         private static long EstimateBytes(Elem e)
@@ -727,34 +793,52 @@ namespace BIMLoading.WebToXml
                 {
                     if (p.Idx.Count == 0) continue;
                     int vc = p.Pos.Count / 3;
-                    // posiciones: UNSIGNED_SHORT normalizado, stride 8
-                    for (int i = 0; i < vc; i++)
+                    int vPos, vNrm;
+                    float[] pmn = { float.MaxValue, float.MaxValue, float.MaxValue }, pmx = { float.MinValue, float.MinValue, float.MinValue };
+                    if (Quant)
                     {
-                        for (int k = 0; k < 3; k++)
+                        // posiciones: UNSIGNED_SHORT normalizado, stride 8
+                        for (int i = 0; i < vc; i++)
                         {
-                            double q = Math.Round((p.Pos[i * 3 + k] - mn[k]) / sc[k]);
-                            bw.Write((ushort)Math.Max(0, Math.Min(65535, q)));
+                            for (int k = 0; k < 3; k++)
+                            {
+                                double q = Math.Round((p.Pos[i * 3 + k] - mn[k]) / sc[k]);
+                                bw.Write((ushort)Math.Max(0, Math.Min(65535, q)));
+                            }
+                            bw.Write((ushort)0);
                         }
-                        bw.Write((ushort)0);
+                        vPos = view(vc * 8, 34962, 8);
+                        // normales: BYTE normalizado, stride 4 (corregidas por la escala no uniforme del nodo)
+                        for (int i = 0; i < vc; i++)
+                        {
+                            double nx = p.Nrm[i * 3] * sc[0], ny = p.Nrm[i * 3 + 1] * sc[1], nz = p.Nrm[i * 3 + 2] * sc[2];
+                            double l = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+                            if (l < 1e-12) { nx = 0; ny = 1; nz = 0; l = 1; }
+                            bw.Write((sbyte)Math.Round(nx / l * 127)); bw.Write((sbyte)Math.Round(ny / l * 127)); bw.Write((sbyte)Math.Round(nz / l * 127)); bw.Write((sbyte)0);
+                        }
+                        vNrm = view(vc * 4, 34962, 4);
+
                     }
-                    int vPos = view(vc * 8, 34962, 8);
-                    // normales: BYTE normalizado, stride 4 (corregidas por la escala no uniforme del nodo)
-                    for (int i = 0; i < vc; i++)
+                    else
                     {
-                        double nx = p.Nrm[i * 3] * sc[0], ny = p.Nrm[i * 3 + 1] * sc[1], nz = p.Nrm[i * 3 + 2] * sc[2];
-                        double l = Math.Sqrt(nx * nx + ny * ny + nz * nz);
-                        if (l < 1e-12) { nx = 0; ny = 1; nz = 0; l = 1; }
-                        bw.Write((sbyte)Math.Round(nx / l * 127)); bw.Write((sbyte)Math.Round(ny / l * 127)); bw.Write((sbyte)Math.Round(nz / l * 127)); bw.Write((sbyte)0);
+                        // sin cuantizar (para el optimizador Draco): FLOAT
+                        for (int i = 0; i < p.Pos.Count; i++) { float v = p.Pos[i]; bw.Write(v); int k = i % 3; if (v < pmn[k]) pmn[k] = v; if (v > pmx[k]) pmx[k] = v; }
+                        vPos = view(p.Pos.Count * 4, 34962, 0);
+                        foreach (float v in p.Nrm) bw.Write(v);
+                        vNrm = view(p.Nrm.Count * 4, 34962, 0);
                     }
-                    int vNrm = view(vc * 4, 34962, 4);
                     bool small = vc < 65536;
                     foreach (int i in p.Idx) { if (small) bw.Write((ushort)i); else bw.Write((uint)i); }
                     int vIdx = view(p.Idx.Count * (small ? 2 : 4), 34963, 0);
 
                     if (accs.Length > 0) accs.Append(',');
-                    accs.Append("{\"bufferView\":").Append(vPos).Append(",\"componentType\":5123,\"normalized\":true,\"count\":").Append(vc).Append(",\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,1]}");
+                    if (Quant)
+                        accs.Append("{\"bufferView\":").Append(vPos).Append(",\"componentType\":5123,\"normalized\":true,\"count\":").Append(vc).Append(",\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,1]}");
+                    else
+                        accs.Append("{\"bufferView\":").Append(vPos).Append(",\"componentType\":5126,\"count\":").Append(vc).Append(",\"type\":\"VEC3\",\"min\":[")
+                            .Append(F(pmn[0])).Append(',').Append(F(pmn[1])).Append(',').Append(F(pmn[2])).Append("],\"max\":[").Append(F(pmx[0])).Append(',').Append(F(pmx[1])).Append(',').Append(F(pmx[2])).Append("]}");
                     int aPos = nAcc++;
-                    accs.Append(",{\"bufferView\":").Append(vNrm).Append(",\"componentType\":5120,\"normalized\":true,\"count\":").Append(vc).Append(",\"type\":\"VEC3\"}");
+                    accs.Append(",{\"bufferView\":").Append(vNrm).Append(Quant ? ",\"componentType\":5120,\"normalized\":true,\"count\":" : ",\"componentType\":5126,\"count\":").Append(vc).Append(",\"type\":\"VEC3\"}");
                     int aNrm = nAcc++;
                     accs.Append(",{\"bufferView\":").Append(vIdx).Append(",\"componentType\":").Append(small ? 5123 : 5125).Append(",\"count\":").Append(p.Idx.Count).Append(",\"type\":\"SCALAR\"}");
                     int aIdx = nAcc++;
@@ -766,9 +850,11 @@ namespace BIMLoading.WebToXml
                 string nodeName = e.ElementId != null ? e.Name + " [" + e.ElementId + "]" : e.Name;
                 if (meshes.Length > 0) meshes.Append(',');
                 meshes.Append("{\"name\":").Append(J(nodeName)).Append(",\"primitives\":[").Append(prims).Append("]}");
-                nodes.Append(",{\"name\":").Append(J(nodeName)).Append(",\"mesh\":").Append(nMesh++)
-                    .Append(",\"translation\":[").Append(F(mn[0])).Append(',').Append(F(mn[1])).Append(',').Append(F(mn[2]))
-                    .Append("],\"scale\":[").Append(F(sc[0] * 65535)).Append(',').Append(F(sc[1] * 65535)).Append(',').Append(F(sc[2] * 65535)).Append("],\"extras\":{");
+                nodes.Append(",{\"name\":").Append(J(nodeName)).Append(",\"mesh\":").Append(nMesh++);
+                if (Quant)
+                    nodes.Append(",\"translation\":[").Append(F(mn[0])).Append(',').Append(F(mn[1])).Append(',').Append(F(mn[2]))
+                        .Append("],\"scale\":[").Append(F(sc[0] * 65535)).Append(',').Append(F(sc[1] * 65535)).Append(',').Append(F(sc[2] * 65535)).Append(']');
+                nodes.Append(",\"extras\":{");
                 nodes.Append("\"elementid\":").Append(J(e.ElementId ?? ""));
                 if (e.Guid != null) nodes.Append(",\"guid\":").Append(J(e.Guid));
                 if (e.Category != null) nodes.Append(",\"category\":").Append(J(e.Category));
@@ -794,7 +880,8 @@ namespace BIMLoading.WebToXml
             string rootName = (string.IsNullOrEmpty(doc.FileName) ? "Modelo" : Path.GetFileName(doc.FileName)) + partLabel;
             StringBuilder js = new StringBuilder();
             js.Append("{\"asset\":{\"version\":\"2.0\",\"generator\":\"BIM Loading · Exportar GLB (Navisworks)\"},");
-            js.Append("\"extensionsUsed\":[\"KHR_mesh_quantization\"],\"extensionsRequired\":[\"KHR_mesh_quantization\"],\"scene\":0,");
+            if (Quant) js.Append("\"extensionsUsed\":[\"KHR_mesh_quantization\"],\"extensionsRequired\":[\"KHR_mesh_quantization\"],");
+            js.Append("\"scene\":0,");
             js.Append("\"scenes\":[{\"nodes\":[0],\"extras\":{\"origen\":\"navisworks\",\"unidades\":\"m\",\"origen_m\":[").Append(F(ox)).Append(',').Append(F(oy)).Append(',').Append(F(oz)).Append("]}}],");
             js.Append("\"nodes\":[{\"name\":").Append(J(rootName)).Append(",\"translation\":[").Append(F(ox)).Append(',').Append(F(oz)).Append(',').Append(F(-oy)).Append("],\"children\":[").Append(string.Join(",", children)).Append("]}").Append(nodes).Append("],");
             js.Append("\"meshes\":[").Append(meshes).Append("],");
