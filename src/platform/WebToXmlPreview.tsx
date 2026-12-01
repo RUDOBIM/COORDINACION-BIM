@@ -43,6 +43,15 @@ export function WebToXmlPreview({ data, keyOf, canEdit, onAttach }: { data: WebX
           </>
         )}
       </div>
+      <div className="rounded-lg bg-slate-50 border p-3 text-xs text-slate-600 flex flex-wrap items-center gap-3">
+        <span>
+          Navisworks no lee por sí solo los estatus y comentarios de un XML. Instala una vez el complemento <b>BIM Loading · Web to XML</b> (Navisworks Manage 2025, 2026 y 2027) y en Navisworks usa
+          <b> Complementos de herramientas → Web to XML</b> para cargar este archivo.
+        </span>
+        <a href={`${import.meta.env.BASE_URL}descargas/BIMLoading_WebToXml_Navisworks.zip`} download className="ml-auto shrink-0 font-semibold text-blue-700 border border-blue-200 bg-white rounded-lg px-3 py-1.5 hover:bg-blue-50">
+          Descargar complemento para Navisworks (.zip)
+        </a>
+      </div>
       <div className="text-xs text-slate-500">{rows.length} interferencias en {data.tests.length} test(s). Datos que se escriben en el XML:</div>
       <div className="overflow-auto max-h-[calc(100vh-460px)] min-h-[260px] border rounded-lg">
         <table className="w-full text-xs">

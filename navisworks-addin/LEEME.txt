@@ -1,0 +1,30 @@
+﻿BIM Loading · Web to XML — complemento para Navisworks Manage 2025, 2026 y 2027
+==============================================================================
+
+Qué hace
+  Lee el XML que exportas en la plataforma de coordinación (Reportes → Web to XML)
+  y actualiza el Clash Detective del modelo abierto:
+  · Estatus (New / Active / Reviewed / Approved / Resolved)
+  · Asignado a (Assigned To)
+  · Aprobado por (Approved By) y Fecha de aprobación (Approved Date)
+  · Comentarios nuevos (no borra ni duplica los que ya existen)
+  Las interferencias se buscan por su GUID; si no lo encuentra, por su nombre dentro del mismo test.
+
+Instalar (una sola vez)
+  1. Cierra Navisworks.
+  2. Descomprime este .zip en cualquier carpeta.
+  3. Doble clic en INSTALAR.bat.
+     Se compila e instala solo para las versiones de Navisworks Manage que tengas (2025, 2026, 2027).
+
+Usar
+  1. Abre en Navisworks el NWF/NWD donde están tus Clash Tests (guarda una copia antes).
+  2. Pestaña «Complementos de herramientas» (Tool Add-ins) → «Web to XML».
+  3. Elige el XML descargado de la plataforma → Aceptar.
+  4. Al terminar verás un resumen: cuántas interferencias se actualizaron y cuáles no se encontraron.
+  5. Guarda el NWF/NWD.
+
+Si Navisworks muestra un aviso de seguridad porque el complemento no está firmado,
+elige «Cargar siempre».
+
+Desinstalar
+  Doble clic en DESINSTALAR.bat.
