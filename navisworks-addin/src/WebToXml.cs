@@ -169,7 +169,7 @@ namespace BIMLoading.WebToXml
     }
 
     [Plugin("WebToXml", "BIMLoading", DisplayName = "Web to XML", ToolTip = "Actualiza el Clash Detective con el XML «Web to XML» de la plataforma de coordinación BIM Loading")]
-    [AddInPlugin(AddInLocation.AddIn)]
+    [AddInPlugin(AddInLocation.None)] // solo en la pestaña «BIM Loading» (no en «Tool add-ins»)
     public class WebToXmlPlugin : AddInPlugin
     {
         private class Stats

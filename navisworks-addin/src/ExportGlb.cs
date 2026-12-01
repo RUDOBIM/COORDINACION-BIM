@@ -18,7 +18,7 @@ using ComBridge = Autodesk.Navisworks.Api.ComApi.ComApiBridge;
 namespace BIMLoading.WebToXml
 {
     [Plugin("ExportGlb", "BIMLoading", DisplayName = "Exportar GLB", ToolTip = "Exporta el modelo a GLB ligero para la plataforma de coordinación BIM Loading")]
-    [AddInPlugin(AddInLocation.AddIn)]
+    [AddInPlugin(AddInLocation.None)] // solo en la pestaña «BIM Loading» (no en «Tool add-ins»)
     public class ExportGlbPlugin : AddInPlugin
     {
         // ------------------------------------------------------------------ datos
