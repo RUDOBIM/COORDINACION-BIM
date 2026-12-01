@@ -141,8 +141,13 @@ namespace BIMLoading.WebToXml
             {
                 DataProperty p = it.PropertyCategories.FindPropertyByDisplayName(cat, name);
                 if (p == null || p.Value == null) return null;
-                string s = p.Value.IsDisplayString ? p.Value.ToDisplayString() : p.Value.ToString();
+                string s;
+                if (p.Value.IsDisplayString) s = p.Value.ToDisplayString();
+                else if (p.Value.IsNamedConstant) s = p.Value.ToNamedConstant().DisplayName;
+                else s = p.Value.ToString();
                 if (s != null && s.StartsWith("DisplayString:")) s = s.Substring(14);
+                // «LcRevitElement(Level "NIVEL 1", #927266)» → «NIVEL 1»
+                if (s != null) { int q1 = s.IndexOf('"'), q2 = s.LastIndexOf('"'); if (s.Contains("LcRevit") && q1 >= 0 && q2 > q1) s = s.Substring(q1 + 1, q2 - q1 - 1); }
                 return string.IsNullOrEmpty(s) ? null : s.Trim();
             }
             catch { return null; }
@@ -206,7 +211,12 @@ namespace BIMLoading.WebToXml
             Elem e = new Elem();
             e.ElementId = id;
             e.Name = it.DisplayName;
-            if (string.IsNullOrEmpty(e.Name)) e.Name = it.ClassDisplayName ?? "Elemento";
+            if (string.IsNullOrEmpty(e.Name))
+            {
+                string pn = null;
+                try { ModelItem par = it.Parent; if (par != null) { pn = par.DisplayName; Free(par); } } catch { }
+                e.Name = !string.IsNullOrEmpty(pn) ? pn : (it.ClassDisplayName ?? "Elemento");
+            }
             try { if (it.InstanceGuid != Guid.Empty) e.Guid = it.InstanceGuid.ToString(); } catch { }
             if (id != null)
             {
@@ -234,7 +244,8 @@ namespace BIMLoading.WebToXml
             // el elemento es el antecesor MÁS CERCANO con Element ID (los niveles de Revit también tienen Element ID)
             {
                 string id = ElementIdOf(it);
-                if (id != null) owner = MakeElem(it, id, x);
+                // los subnodos «Composite» repiten el Element ID de su elemento: se quedan en el mismo
+                if (id != null && (owner == null || owner.ElementId != id)) owner = MakeElem(it, id, x);
             }
             if (it.HasGeometry)
             {
@@ -448,7 +459,7 @@ namespace BIMLoading.WebToXml
             if (order.Count == 0) throw new Exception("No se generó geometría.");
 
             // partes de máximo ~48 MB (límite de 50 MB por modelo en la plataforma)
-            const long MaxPart = 48L * 1048576;
+            const long MaxPart = 42L * 1048576;
             List<List<Elem>> parts = new List<List<Elem>>();
             List<Elem> cur = new List<Elem>();
             long curBytes = 0;
@@ -472,6 +483,12 @@ namespace BIMLoading.WebToXml
             }
             List<KeyValuePair<string, long>> cats = new List<KeyValuePair<string, long>>(byCat);
             cats.Sort(delegate (KeyValuePair<string, long> a, KeyValuePair<string, long> b) { return b.Value.CompareTo(a.Value); });
+            List<KeyValuePair<Elem, long>> heavy = new List<KeyValuePair<Elem, long>>();
+            foreach (Elem e in order) { long t = 0; foreach (Prim p in e.Prims.Values) t += p.Idx.Count / 3; heavy.Add(new KeyValuePair<Elem, long>(e, t)); }
+            heavy.Sort(delegate (KeyValuePair<Elem, long> a, KeyValuePair<Elem, long> b) { return b.Value.CompareTo(a.Value); });
+            StringBuilder topEl = new StringBuilder();
+            for (int i = 0; i < heavy.Count && i < 5; i++)
+                topEl.Append("\n  · ").Append(heavy[i].Key.Name).Append(heavy[i].Key.ElementId != null ? " [" + heavy[i].Key.ElementId + "]" : "").Append(" — ").Append(heavy[i].Key.Category).Append(": ").Append(heavy[i].Value.ToString("N0"));
             StringBuilder top = new StringBuilder();
             for (int i = 0; i < cats.Count && i < 6; i++)
                 top.Append("\n  · ").Append(cats[i].Key).Append(": ").Append(cats[i].Value.ToString("N0")).Append(" (").Append((100.0 * cats[i].Value / Math.Max(1, col.Triangles)).ToString("0")).Append("%)");
@@ -489,7 +506,7 @@ namespace BIMLoading.WebToXml
 
             string s = (parts.Count == 1 ? "GLB exportado:" : "GLB exportado en " + parts.Count + " partes (máx. 50 MB c/u para la plataforma):") + files +
                 "\n\nElementos: " + order.Count.ToString("N0") + " (" + withId.ToString("N0") + " con Element ID)\nTriángulos: " + col.Triangles.ToString("N0") +
-                "\n\nCategorías más pesadas (triángulos):" + top;
+                "\n\nCategorías más pesadas (triángulos):" + top + "\n\nElementos más pesados:" + topEl;
             if (col.Triangles > 3000000)
                 s += "\n\nSugerencia: el modelo es muy pesado para el navegador. Oculta en Navisworks lo que no participa en la coordinación (p. ej. armado/varillas o detalles) y vuelve a exportar: lo oculto no se exporta.";
             return s;
