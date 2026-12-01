@@ -4,6 +4,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as WEBIFC from 'web-ifc';
+import '../webIfcPatch';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export interface ElementProp {
@@ -294,12 +295,20 @@ export async function loadIfc(buffer: ArrayBuffer, id: string, name: string, dis
   try {
     // niveles por contención espacial
     const levelOf = new Map<number, string>();
-    const rels = api.GetLineIDsWithType(modelID, WEBIFC.IFCRELCONTAINEDINSPATIALSTRUCTURE);
-    for (let i = 0; i < rels.size(); i++) {
-      const rel = api.GetLine(modelID, rels.get(i));
-      const st = rel.RelatingStructure?.value ? api.GetLine(modelID, rel.RelatingStructure.value) : null;
-      const lname = st?.Name?.value ?? st?.LongName?.value ?? '';
-      (rel.RelatedElements ?? []).forEach((e: any) => levelOf.set(e.value, lname));
+    try {
+      const rels = api.GetLineIDsWithType(modelID, WEBIFC.IFCRELCONTAINEDINSPATIALSTRUCTURE);
+      for (let i = 0; i < rels.size(); i++) {
+        try {
+          const rel = api.GetLine(modelID, rels.get(i));
+          const st = rel?.RelatingStructure?.value ? api.GetLine(modelID, rel.RelatingStructure.value) : null;
+          const lname = st?.Name?.value ?? st?.LongName?.value ?? '';
+          (rel?.RelatedElements ?? []).forEach((e: any) => levelOf.set(e.value, lname));
+        } catch {
+          /* relación ilegible: se omite el nivel */
+        }
+      }
+    } catch (e) {
+      console.warn('[IFC] Sin niveles', e);
     }
 
     const root = new THREE.Group();
@@ -313,7 +322,12 @@ export async function loadIfc(buffer: ArrayBuffer, id: string, name: string, dis
 
     api.StreamAllMeshes(modelID, (flat: WEBIFC.FlatMesh) => {
       const expressID = flat.expressID;
-      const typeCode = api.GetLineType(modelID, expressID);
+      let typeCode = 0;
+      try {
+        typeCode = api.GetLineType(modelID, expressID);
+      } catch {
+        /* tipo ilegible */
+      }
       if (skip.has(typeCode)) return;
       const byMat = new Map<string, THREE.BufferGeometry[]>();
       const placed = flat.geometries;
@@ -346,7 +360,12 @@ export async function loadIfc(buffer: ArrayBuffer, id: string, name: string, dis
       } catch {
         /* sin propiedades */
       }
-      const typeName = prettyType(api.GetNameFromTypeCode(typeCode) || 'Elemento');
+      let typeName = 'Elemento';
+      try {
+        typeName = prettyType(api.GetNameFromTypeCode(typeCode) || 'Elemento');
+      } catch {
+        /* sin nombre de tipo */
+      }
       const guid = line?.GlobalId?.value ?? `${name}:${expressID}`;
       const uid = `${id}|${expressID}`;
       const meshes: THREE.Mesh[] = [];
@@ -370,7 +389,7 @@ export async function loadIfc(buffer: ArrayBuffer, id: string, name: string, dis
       });
       const props: ElementProp[] = [
         { name: 'GlobalId', value: guid },
-        { name: 'Tipo IFC', value: api.GetNameFromTypeCode(typeCode) },
+        { name: 'Tipo IFC', value: typeName },
         { name: 'ExpressID', value: String(expressID) },
       ];
       if (line?.ObjectType?.value) props.push({ name: 'ObjectType', value: line.ObjectType.value });
