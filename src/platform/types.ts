@@ -1,4 +1,5 @@
-export type MemberRole = 'admin' | 'coordinador' | 'disciplina' | 'lector';
+export type MemberRole = 'admin' | 'operativo' | 'visualizador';
+export type MemberAccess = 'activo' | 'sin_acceso';
 export type TrackingStatus = 'abierta' | 'en_proceso' | 'resuelta' | 'validada' | 'no_aplica';
 export type Priority = 'alta' | 'media' | 'baja';
 
@@ -18,11 +19,17 @@ export interface Member {
   id: string;
   project_id: string;
   user_id: string | null;
-  email: string;
+  email: string | null;
   display_name: string | null;
   role: MemberRole;
   discipline: string | null;
+  access: MemberAccess;
 }
+
+/** Clave con que se asigna a un integrante (correo, o nombre si es virtual sin correo). */
+export const memberKey = (m: Pick<Member, 'email' | 'display_name'>) => m.email || m.display_name || '';
+/** Nombre visible del integrante. */
+export const memberLabel = (m: Pick<Member, 'email' | 'display_name'>) => m.display_name || m.email?.split('@')[0] || '';
 
 export interface RoundStats {
   total: number;
@@ -110,9 +117,8 @@ export interface ModelRecord {
 
 export const ROLE_LABEL: Record<MemberRole, string> = {
   admin: 'Administrador',
-  coordinador: 'Coordinador BIM',
-  disciplina: 'Disciplina',
-  lector: 'Solo lectura',
+  operativo: 'Operativo',
+  visualizador: 'Visualizador',
 };
 
 export const TRACKING_LABEL: Record<TrackingStatus, string> = {

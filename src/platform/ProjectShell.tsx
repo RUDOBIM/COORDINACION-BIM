@@ -52,10 +52,14 @@ const TABS = [
   { id: 'reportes', label: 'Reportes', icon: FileText },
   { id: 'equipo', label: 'Equipo', icon: Users },
 ];
+/** El Visualizador no tiene acceso a Seguimiento, Reportes ni Equipo. */
+const VIEWER_HIDDEN = ['resumen', 'reportes', 'equipo'];
 
 export function ProjectShell({ projectId, tab: rawTab, arg, session }: { projectId: string; tab: string; arg?: string; session: Session }) {
-  // pestañas eliminadas (p. ej. Modelos) o desconocidas → Rondas
-  const tab = TABS.some((t) => t.id === rawTab) ? rawTab : 'rondas';
+  // pestañas eliminadas (p. ej. Modelos), desconocidas o sin permiso → Rondas
+  const [roleForTabs, setRoleForTabs] = useState<string | null>(null);
+  const visibleTabs = TABS.filter((t) => !(roleForTabs === 'visualizador' && VIEWER_HIDDEN.includes(t.id)));
+  const tab = visibleTabs.some((t) => t.id === rawTab) ? rawTab : 'rondas';
   const [project, setProject] = useState<Project | null>(null);
   const [role, setRole] = useState<MemberRole | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
@@ -73,7 +77,9 @@ export function ProjectShell({ projectId, tab: rawTab, arg, session }: { project
         if (e) throw e;
         if (!data) throw new Error('Proyecto no encontrado o sin acceso.');
         setProject(data as Project);
-        setRole((await myRole(projectId)) as MemberRole | null);
+        const r = (await myRole(projectId)) as MemberRole | null;
+        setRole(r);
+        setRoleForTabs(r);
         await Promise.all([reloadRounds(), reloadMembers()]);
       } catch (e: any) {
         setError(e.message);
@@ -100,8 +106,8 @@ export function ProjectShell({ projectId, tab: rawTab, arg, session }: { project
     setProject,
     session,
     role,
-    canCoordinate: role === 'admin' || role === 'coordinador',
-    canEdit: role === 'admin' || role === 'coordinador' || role === 'disciplina',
+    canCoordinate: role === 'admin' || role === 'operativo',
+    canEdit: role === 'admin' || role === 'operativo',
     members,
     reloadMembers,
     rounds,
@@ -121,7 +127,7 @@ export function ProjectShell({ projectId, tab: rawTab, arg, session }: { project
           </div>
         </TopBar>
         <nav className="bg-white border-b border-slate-200 px-2 sm:px-4 flex gap-1 overflow-x-auto sticky top-14 z-[140]">
-          {TABS.map((t) => (
+          {visibleTabs.map((t) => (
             <button
               key={t.id}
               onClick={() => navigate({ page: 'project', id: projectId, tab: t.id })}

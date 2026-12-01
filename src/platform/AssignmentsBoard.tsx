@@ -3,6 +3,7 @@ import { useProject } from './ProjectShell';
 import { addComment, fetchAll, listComments, listTracking, updateTracking } from './api';
 import { supabase } from './supabase';
 import type { DbComment, Priority, Tracking, TrackingStatus } from './types';
+import { memberKey, memberLabel } from './types';
 import { PRIORITY_LABEL, TRACKING_COLOR, TRACKING_LABEL } from './types';
 import { Button, Card, Empty, inputCls, cx } from './ui';
 import { navigate } from './PlatformApp';
@@ -87,8 +88,8 @@ export function AssignmentsBoard() {
   const tests = useMemo(() => [...new Set(rows?.map((r) => r.test_name) ?? [])], [rows]);
   const memberName = (email?: string | null) => {
     if (!email) return '';
-    const m = members.find((x) => x.email === email);
-    return m?.display_name || email.split('@')[0];
+    const m = members.find((x) => memberKey(x) === email);
+    return m ? memberLabel(m) : email.split('@')[0];
   };
 
   const applyBulk = async () => {
@@ -166,7 +167,7 @@ export function AssignmentsBoard() {
           </select>
           <select className={inputCls + ' !w-auto'} value={f.resp} onChange={(e) => setF({ ...f, resp: e.target.value })}>
             <option value="">Todos los responsables</option>
-            {members.map((m) => <option key={m.id} value={m.email}>{m.display_name || m.email}</option>)}
+            {members.map((m) => <option key={m.id} value={memberKey(m)}>{memberLabel(m)}</option>)}
           </select>
           <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
             <input type="checkbox" checked={f.mine} onChange={(e) => setF({ ...f, mine: e.target.checked })} /> Solo mis pendientes
@@ -178,12 +179,12 @@ export function AssignmentsBoard() {
           <div className="mt-3 flex flex-wrap items-end gap-2 bg-blue-50 border border-blue-200 rounded-lg p-3">
             <div className="text-sm font-bold text-blue-900 mr-2 flex items-center gap-1"><UserCheck className="w-4 h-4" /> {sel.size} seleccionadas</div>
             <select className={inputCls + ' !w-auto'} value={bulk.responsible_email} onChange={(e) => {
-              const m = members.find((x) => x.email === e.target.value);
+              const m = members.find((x) => memberKey(x) === e.target.value);
               setBulk({ ...bulk, responsible_email: e.target.value, responsible_discipline: m?.discipline ?? bulk.responsible_discipline });
             }}>
               <option value="">Responsable…</option>
               <option value="-">(quitar)</option>
-              {members.map((m) => <option key={m.id} value={m.email}>{m.display_name || m.email}{m.discipline ? ` · ${m.discipline}` : ''}</option>)}
+              {members.map((m) => <option key={m.id} value={memberKey(m)}>{memberLabel(m)}{m.discipline ? ` · ${m.discipline}` : ''}</option>)}
             </select>
             <select className={inputCls + ' !w-auto'} value={bulk.responsible_discipline} onChange={(e) => setBulk({ ...bulk, responsible_discipline: e.target.value })}>
               <option value="">Disciplina…</option>
@@ -379,11 +380,11 @@ function ClashDrawer({
               {Object.entries(PRIORITY_LABEL).map(([k, v]) => <option key={k} value={k}>Prioridad {v}</option>)}
             </select>
             <select disabled={!canEdit} className={inputCls + ' col-span-2'} value={t.responsible_email} onChange={(e) => {
-              const m = members.find((x) => x.email === e.target.value);
+              const m = members.find((x) => memberKey(x) === e.target.value);
               setT({ ...t, responsible_email: e.target.value, responsible_discipline: m?.discipline ?? t.responsible_discipline });
             }}>
               <option value="">Sin responsable</option>
-              {members.map((m) => <option key={m.id} value={m.email}>{m.display_name || m.email}{m.discipline ? ` · ${m.discipline}` : ''}</option>)}
+              {members.map((m) => <option key={m.id} value={memberKey(m)}>{memberLabel(m)}{m.discipline ? ` · ${m.discipline}` : ''}</option>)}
             </select>
             <select disabled={!canEdit} className={inputCls} value={t.responsible_discipline} onChange={(e) => setT({ ...t, responsible_discipline: e.target.value })}>
               <option value="">Disciplina…</option>

@@ -4,6 +4,7 @@ import { fetchAll, listTracking, loadProjectClashes, loadRoundTests } from './ap
 import { supabase } from './supabase';
 import type { ClashTest } from '../types';
 import type { ClashLite, Tracking } from './types';
+import { memberKey, memberLabel } from './types';
 import { Empty, inputCls } from './ui';
 import { ExecutiveReportDocument } from '../components/PdfReportModal';
 import { generateNavisworksWordReport } from '../utils/generateWordReport';
@@ -146,8 +147,8 @@ export function ReportsPanel() {
 
   const memberName = (email?: string | null) => {
     if (!email) return '';
-    const m = members.find((x) => x.email === email);
-    return m?.display_name || email.split('@')[0];
+    const m = members.find((x) => memberKey(x) === email);
+    return m ? memberLabel(m) : email.split('@')[0];
   };
 
   const model: ReportModel | null = useMemo(() => {

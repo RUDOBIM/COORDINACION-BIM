@@ -22,7 +22,8 @@ export function navigate(r: Route) {
 
 export default function PlatformApp() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
-  const [recovery, setRecovery] = useState(false);
+  // enlace de invitación por correo: la persona crea su contraseña al entrar
+  const [recovery, setRecovery] = useState(() => /type=(invite|recovery)/.test(window.location.hash));
   const [route, setRoute] = useState<Route>(parseHash());
 
   useEffect(() => {

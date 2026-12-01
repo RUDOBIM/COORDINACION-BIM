@@ -61,11 +61,40 @@ export async function listMembers(projectId: string): Promise<Member[]> {
   return data as Member[];
 }
 
-export async function upsertMember(m: Partial<Member> & { project_id: string; email: string }) {
-  const { error } = await supabase
-    .from('project_members')
-    .upsert({ ...m, email: m.email.trim().toLowerCase() }, { onConflict: 'project_id,email' });
+export async function addMember(m: { project_id: string; email?: string | null; display_name?: string | null; role: string; discipline?: string | null }) {
+  const email = m.email?.trim().toLowerCase() || null;
+  const { error } = await supabase.from('project_members').insert({ ...m, email, display_name: m.display_name?.trim() || null });
+  if (error?.code === '23505') throw new Error('Ese correo ya está en el equipo del proyecto.');
   fail(error);
+}
+
+export async function updateMember(id: string, patch: Partial<Member>) {
+  const { error } = await supabase.from('project_members').update(patch).eq('id', id);
+  fail(error);
+}
+
+/** Integrantes que ya se registraron e iniciaron sesión (estado «Activo»). */
+export async function memberStatus(projectId: string): Promise<Set<string>> {
+  const { data, error } = await supabase.rpc('member_status', { pid: projectId });
+  fail(error);
+  return new Set(((data ?? []) as { member_id: string; registered: boolean }[]).filter((r) => r.registered).map((r) => r.member_id));
+}
+
+/** Envía la invitación por correo (función invite-member). */
+export async function inviteMember(projectId: string, email: string, fullName?: string | null): Promise<{ already?: boolean }> {
+  const { data, error } = await supabase.functions.invoke('invite-member', {
+    body: { project_id: projectId, email, full_name: fullName || undefined, redirect_to: window.location.origin + window.location.pathname },
+  });
+  if (error) {
+    let msg = error.message;
+    try {
+      const j = await (error as any).context?.json?.();
+      if (j?.error) msg = j.error;
+    } catch {}
+    throw new Error(msg);
+  }
+  if ((data as any)?.error) throw new Error((data as any).error);
+  return data as { already?: boolean };
 }
 
 export async function removeMember(id: string) {

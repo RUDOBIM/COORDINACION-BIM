@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useProject } from './ProjectShell';
 import { addComment, loadRoundTests, refreshRoundStatusStats, updateClashData, updateComment } from './api';
 import { clashMatchKey } from './clashKey';
+import { memberLabel } from './types';
 import type { ClashTest } from '../types';
 import DetectiveWorkspace from '../App';
 import { navigate } from './PlatformApp';
@@ -14,7 +15,7 @@ import { clashGeometry } from './roundModelStore';
 /** arg = "<roundId>" o "<roundId>~<clashId>" */
 export function DetectiveTab({ arg }: { arg?: string }) {
   const { project, rounds, members, userName, canEdit, canCoordinate, toast, reloadRounds } = useProject();
-  const team = [...new Set(members.map((m) => m.display_name || m.email))].sort();
+  const team = [...new Set(members.map((m) => memberLabel(m)).filter(Boolean))].sort();
   const [roundId, clashId] = (arg ?? '').split('~');
   const round = rounds.find((r) => r.id === roundId) ?? rounds[rounds.length - 1];
   const [tests, setTests] = useState<ClashTest[] | null>(null);
