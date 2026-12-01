@@ -43,7 +43,7 @@ interface MainClashTableProps {
   projectName?: string;
 }
 
-type SortField = 'name' | 'status' | 'foundDate' | 'approvedBy' | 'approvedDate' | 'assignedTo' | 'distance' | 'comments';
+type SortField = 'eid1' | 'eid2' | 'name' | 'status' | 'foundDate' | 'approvedBy' | 'approvedDate' | 'assignedTo' | 'distance' | 'comments';
 type SortDirection = 'asc' | 'desc';
 
 export const MainClashTable: React.FC<MainClashTableProps> = ({
@@ -108,6 +108,8 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
           (c.assignedTo && c.assignedTo.toLowerCase().includes(q)) ||
           (c.approvedBy && c.approvedBy.toLowerCase().includes(q)) ||
           (c.item1.itemName && c.item1.itemName.toLowerCase().includes(q)) ||
+          (c.item1.elementId && c.item1.elementId.toLowerCase().includes(q)) ||
+          (c.item2.elementId && c.item2.elementId.toLowerCase().includes(q)) ||
           (c.item2.itemName && c.item2.itemName.toLowerCase().includes(q)) ||
           (c.comments && c.comments.some((cm) => cm.body.toLowerCase().includes(q) || cm.author.toLowerCase().includes(q)))
       );
@@ -117,6 +119,11 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
       let aVal: any = a[sortField];
       let bVal: any = b[sortField];
 
+      if (sortField === 'eid1' || sortField === 'eid2') {
+        const x = (sortField === 'eid1' ? a.item1 : a.item2)?.elementId ?? '';
+        const y = (sortField === 'eid1' ? b.item1 : b.item2)?.elementId ?? '';
+        return sortDirection === 'asc' ? x.localeCompare(y, undefined, { numeric: true }) : y.localeCompare(x, undefined, { numeric: true });
+      }
       if (sortField === 'distance') {
         aVal = a.distance;
         bVal = b.distance;
@@ -202,6 +209,23 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
                   {renderSortIcon('name')}
                 </div>
               </th>
+
+              {(['eid1', 'eid2'] as const).map((k, i) => (
+                <th
+                  key={k}
+                  onClick={() => handleSort(k)}
+                  className="py-2.5 px-2.5 border-r border-slate-100 cursor-pointer hover:bg-slate-50 transition whitespace-nowrap"
+                  title={`Element ID del elemento ${i + 1} en el clash`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full" style={{ background: i ? '#22c55e' : '#ef4444' }} />
+                      Element ID {i + 1}
+                    </span>
+                    {renderSortIcon(k)}
+                  </div>
+                </th>
+              ))}
 
               <th
                 onClick={() => handleSort('status')}
@@ -315,6 +339,20 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
                         <span className="text-slate-900 font-semibold truncate">{clash.name}</span>
                       </div>
                     </td>
+
+                    {/* Element ID de cada elemento en clash */}
+                    {[clash.item1, clash.item2].map((it, i) => (
+                      <td key={i} className="py-2 px-2.5 border-r border-slate-100 max-w-[150px]">
+                        {it?.elementId ? (
+                          <div className="leading-tight">
+                            <span className="font-mono text-[11px] font-semibold text-slate-800 select-all">{it.elementId}</span>
+                            {it.itemName && <div className="text-[10px] text-slate-400 truncate" title={it.itemName}>{it.itemName}</div>}
+                          </div>
+                        ) : (
+                          <span className="text-slate-300">—</span>
+                        )}
+                      </td>
+                    ))}
 
                     {/* Status Pill */}
                     <td className="py-2 px-2 border-r border-slate-100 text-center">
@@ -431,7 +469,7 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
               })
             ) : (
               <tr>
-                <td colSpan={8} className="py-8 text-center text-slate-400 italic">
+                <td colSpan={10} className="py-8 text-center text-slate-400 italic">
                   No hay interferencias que coincidan con los criterios de búsqueda.
                 </td>
               </tr>
