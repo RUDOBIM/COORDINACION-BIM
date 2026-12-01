@@ -9,6 +9,7 @@ import type { DbComment, Priority, TrackingStatus } from './types';
 import { memberKey, memberLabel, PRIORITY_LABEL, TRACKING_COLOR, TRACKING_LABEL } from './types';
 import { Button, Card, Empty, inputCls, cx } from './ui';
 import { navigate } from './PlatformApp';
+import { saveBlobAs } from '../lib/saveFile';
 import { AlertCircle, Download, ExternalLink, Loader2, Maximize2, MessageSquare, PanelRightClose, PanelRightOpen, Search, Send, Star, X } from 'lucide-react';
 
 /** Tablero de «Extraordinarios»: snapshots anotados desde «Intersección 3D», con seguimiento como Asignaciones. */
@@ -328,8 +329,20 @@ function ExtraDrawer({
         </div>
         <div className="flex flex-wrap gap-2 text-xs">
           <button onClick={onOpenDetective} className="text-blue-600 hover:underline flex items-center gap-1"><ExternalLink className="w-3.5 h-3.5" /> Ver en Clash Detective</button>
-          {img && <a href={img} download={`${extCode(r.number)}.png`} className="text-blue-600 hover:underline flex items-center gap-1"><Download className="w-3.5 h-3.5" /> Descargar imagen</a>}
-          {r.onedrive_path && <span className="text-slate-400 truncate" title={r.onedrive_path}>OneDrive: …/{r.onedrive_path.split('/').slice(-2).join('/')}</span>}
+          {img && (
+            <button
+              onClick={async () => {
+                const name = `${extCode(r.number)}_${(r.clash_name || '').replace(/[^\w.-]+/g, '_')}.png`;
+                const res = await saveBlobAs(name, async () => (await fetch(img)).blob());
+                if (res === 'saved') toast.ok('Imagen guardada en la carpeta elegida.');
+                else if (res === 'download') toast.ok('Tu navegador no permitió elegir carpeta (sitio sin https); la imagen se descargó en Descargas.');
+              }}
+              className="text-blue-600 hover:underline flex items-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5" /> Guardar imagen en…
+            </button>
+          )}
+          {r.onedrive_path && <span className="text-slate-400 truncate" title={r.onedrive_path}>Guardado: {r.onedrive_path.includes('/') ? '…/' + r.onedrive_path.split('/').slice(-2).join('/') : r.onedrive_path}</span>}
         </div>
 
         <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">

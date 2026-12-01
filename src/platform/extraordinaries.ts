@@ -77,7 +77,8 @@ export async function createExtra(o: {
   image: Blob;
   annotations: Annotation[];
   userName: string;
-}): Promise<{ extra: Extra; savedTo: 'onedrive' | 'descarga' }> {
+  fileHandle?: any;
+}): Promise<{ extra: Extra; savedTo: 'carpeta' | 'onedrive' | 'descarga' }> {
   const c = o.clash;
   const pick = (it?: ClashResult['item1']) => (it ? { itemName: it.itemName, elementId: it.elementId, layer: it.layer } : undefined);
   const { data, error } = await supabase
@@ -119,7 +120,21 @@ export async function createExtra(o: {
     throw new Error(up.message);
   }
 
-  // copia en OneDrive (carpeta de la ronda)
+  // 1) carpeta elegida por el usuario («Guardar como…»)
+  if (o.fileHandle) {
+    try {
+      const w = await o.fileHandle.createWritable();
+      await w.write(o.image);
+      await w.close();
+      const where = `${o.fileHandle.name}`;
+      await supabase.from('extraordinaries').update({ image_path: path, onedrive_path: where }).eq('id', extra.id);
+      extra = { ...extra, image_path: path, onedrive_path: where };
+      return { extra, savedTo: 'carpeta' as const };
+    } catch {
+      /* si falla, sigue con OneDrive / descarga */
+    }
+  }
+  // 2) copia en OneDrive (carpeta de la ronda)
   let onedrive: string | null = null;
   try {
     const root = await getLinkedFolder(o.projectId);

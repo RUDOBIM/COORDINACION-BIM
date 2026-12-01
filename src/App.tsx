@@ -94,7 +94,7 @@ export interface DetectiveWorkspaceProps {
   /** Geometría real de la interferencia para la ventana «Intersección 3D» */
   renderClashGeometry?: (clash: ClashResult, snapRef: React.MutableRefObject<((o?: { blob?: boolean; w?: number; h?: number }) => any) | undefined>) => React.ReactNode | null;
   /** guarda el snapshot anotado de «Intersección 3D» como Extraordinario (devuelve su clave, p. ej. EXT-003) */
-  onSaveExtraordinary?: (clash: ClashResult, p: { image: Blob; annotations: import('./components/AnnotationLayer').Annotation[] }) => Promise<string | void>;
+  onSaveExtraordinary?: (clash: ClashResult, p: { image: Blob; annotations: import('./components/AnnotationLayer').Annotation[]; fileHandle?: any }) => Promise<string | void>;
   /** nombre del usuario para las anotaciones */
   authorName?: string;
   renderModelsViewer?: (p: { clashes: ClashResult[]; selectedClash: ClashResult | null; onSelectClash: (c: ClashResult) => void; units?: string; compact?: boolean; toolbarExtra?: React.ReactNode; onOpenComments?: (c: ClashResult) => void }) => React.ReactNode;

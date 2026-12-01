@@ -1,3 +1,4 @@
+import { pickSaveFile } from '../lib/saveFile';
 import React, { useRef, useState, useEffect } from 'react';
 import { ClashResult, ClashStatus } from '../types';
 import { X, ZoomIn, ZoomOut, Rotate3d, Download, Layers, ShieldCheck, Box, Info, Star, Loader2, MessageSquare } from 'lucide-react';
@@ -12,7 +13,7 @@ interface ClashVolume3DModalProps {
   /** nombre para las anotaciones */
   authorName?: string;
   /** guarda el snapshot anotado como «Extraordinario» (plataforma) */
-  onSaveExtraordinary?: (p: { image: Blob; annotations: Annotation[] }) => Promise<string | void>;
+  onSaveExtraordinary?: (p: { image: Blob; annotations: Annotation[]; fileHandle?: any }) => Promise<string | void>;
 }
 
 export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
@@ -60,10 +61,13 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
 
   const saveExtra = async () => {
     if (!onSaveExtraordinary || !anns.length) return;
+    // primero se elige carpeta (el navegador exige que sea justo después del clic)
+    const fh = await pickSaveFile(`${clash.name.replace(/[^\w.-]+/g, '_')}_extraordinario.png`);
+    if (fh === 'cancel') return;
     setSaving(true);
     try {
       const image = await composite();
-      const code = await onSaveExtraordinary({ image, annotations: anns });
+      const code = await onSaveExtraordinary({ image, annotations: anns, fileHandle: fh || undefined });
       setSaved(code || 'Guardado');
     } finally {
       setSaving(false);
@@ -294,24 +298,6 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
 
   const handleMouseUp = () => setIsDragging(false);
 
-  const downloadSnapshot = async () => {
-    if (anns.length) {
-      const b = await composite();
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(b);
-      a.download = `${clash.name}_anotado.png`;
-      a.click();
-      return;
-    }
-    if (realView && realSnap.current) return realSnap.current();
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const link = document.createElement('a');
-    link.download = `${clash.name}_3D_Clash_View.png`;
-    link.href = canvas.toDataURL('image/png');
-    link.click();
-  };
-
   return (
     <div
       id="clash-volume-modal-backdrop"
@@ -359,14 +345,6 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
                 <span>{saved ? `${saved} ✓` : 'Guardar como extraordinario'}</span>
               </button>
             )}
-            <button
-              onClick={downloadSnapshot}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-md border border-slate-700 transition"
-              title="Download Snapshot PNG"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Snapshot</span>
-            </button>
             <button
               onClick={onClose}
               className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"

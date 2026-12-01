@@ -78,10 +78,14 @@ export function DetectiveTab({ arg }: { arg?: string }) {
             canEdit
               ? async (clash, p) => {
                   try {
-                    const { extra, savedTo } = await createExtra({ projectId: project.id, round, clash, clashKey: clashMatchKey(clash), image: p.image, annotations: p.annotations, userName });
+                    const { extra, savedTo } = await createExtra({ projectId: project.id, round, clash, clashKey: clashMatchKey(clash), image: p.image, annotations: p.annotations, userName, fileHandle: p.fileHandle });
                     toast.ok(
                       `${extCode(extra.number)} guardado en «Extraordinarios». ` +
-                        (savedTo === 'onedrive' ? 'Copia en la carpeta de la ronda (EXTRAORDINARIOS).' : 'Se descargó la imagen: guárdala en la carpeta de la ronda › EXTRAORDINARIOS.')
+                        (savedTo === 'carpeta'
+                          ? 'Imagen guardada en la carpeta que elegiste.'
+                          : savedTo === 'onedrive'
+                            ? 'Copia en la carpeta de la ronda (EXTRAORDINARIOS).'
+                            : 'Tu navegador no permitió elegir carpeta (el sitio abre sin candado https), así que la imagen se descargó en Descargas.')
                     );
                     return extCode(extra.number);
                   } catch (e) {
