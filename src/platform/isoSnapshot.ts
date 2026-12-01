@@ -130,23 +130,59 @@ export async function makeIsoView(round: Round, tests: ClashTest[], widthPx: num
     models.forEach((m) => v.addModel(m));
     const box = new THREE.Box3();
     models.forEach((m) => m.root.visible && box.expandByObject(m.root));
-    const size = box.isEmpty() ? 20 : box.getSize(new THREE.Vector3()).length();
-    const r = Math.max(0.2, size / 120);
+    // esferas que caen dentro (o cerca) del modelo amplían el encuadre; las muy alejadas no lo deforman
+    const near = box.clone().expandByVector(box.getSize(new THREE.Vector3()).multiplyScalar(0.15));
+    const fitBoxW = box.clone();
+    pos.forEach((p) => near.containsPoint(p) && fitBoxW.expandByPoint(p));
+    const size = fitBoxW.isEmpty() ? 20 : fitBoxW.getSize(new THREE.Vector3()).length();
+    const r = Math.max(0.18, size / 210);
     v.highlight([], true); // modelo atenuado para que destaquen las esferas
     v.setMarkers(
       clashes
         .filter((c) => pos.has(c.id))
-        .map((c) => ({ id: c.id, p: pos.get(c.id)!, color: new THREE.Color(ISO_STATUS[c.status]?.color ?? '#94a3b8').getHex(), size: r, opacity: 0.9 }))
+        .map((c) => ({ id: c.id, p: pos.get(c.id)!, color: new THREE.Color(ISO_STATUS[c.status]?.color ?? '#94a3b8').getHex(), size: r, opacity: 0.92 }))
     );
-    // cámara isométrica (sureste, 35° de elevación), con lente cerrada para aplanar la perspectiva
-    v.camera.fov = 22;
-    const c = box.getCenter(new THREE.Vector3());
-    v.controls.target.copy(c);
-    v.camera.position.copy(c).add(new THREE.Vector3(1, 0.82, 1).normalize().multiplyScalar(size));
-    // encuadre: modelos + esferas (ninguna queda fuera)
-    const fit = box.clone();
-    pos.forEach((p) => fit.expandByPoint(p));
-    v.fitBox(fit.isEmpty() ? box : fit, 1.04);
+
+    // cámara: perspectiva del visor, de frente al lado largo con el eje largo en diagonal (~28°) y ~30° de altura
+    const ext = fitBoxW.getSize(new THREE.Vector3());
+    const longX = ext.x >= ext.z;
+    const eLong = longX ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
+    const eShort = longX ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
+    const horiz = eShort.clone().add(eLong.clone().multiplyScalar(0.55)).normalize();
+    const dir = horiz.clone().multiplyScalar(Math.cos(THREE.MathUtils.degToRad(30))).setY(Math.sin(THREE.MathUtils.degToRad(30))).normalize();
+    const center = fitBoxW.getCenter(new THREE.Vector3());
+    v.camera.fov = 50;
+    v.camera.aspect = W / H;
+    v.controls.target.copy(center);
+    // encuadre ajustado: acercar/alejar hasta que el modelo llene ~92 % del cuadro
+    const corners: THREE.Vector3[] = [];
+    for (const x of [fitBoxW.min.x, fitBoxW.max.x]) for (const y of [fitBoxW.min.y, fitBoxW.max.y]) for (const z of [fitBoxW.min.z, fitBoxW.max.z]) corners.push(new THREE.Vector3(x, y, z));
+    let dist = size;
+    for (let i = 0; i < 8; i++) {
+      v.camera.position.copy(center).addScaledVector(dir, dist);
+      v.camera.lookAt(center);
+      v.camera.updateMatrixWorld();
+      v.camera.updateProjectionMatrix();
+      let mx = 0;
+      corners.forEach((c) => {
+        const q = c.clone().project(v.camera);
+        mx = Math.max(mx, Math.abs(q.x), Math.abs(q.y));
+      });
+      dist *= mx / 0.92;
+    }
+    // recentrar el modelo en el cuadro
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    corners.forEach((c) => {
+      const q = c.clone().project(v.camera);
+      minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x); minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
+    });
+    const shift = new THREE.Vector3((minX + maxX) / 2, (minY + maxY) / 2, 0.5).unproject(v.camera).sub(new THREE.Vector3(0, 0, 0.5).unproject(v.camera));
+    v.camera.position.add(shift);
+    v.controls.target.add(shift);
+    v.camera.near = Math.max(0.05, dist / 1000);
+    v.camera.far = dist * 50 + 1000;
+    v.camera.lookAt(v.controls.target);
+    v.camera.updateProjectionMatrix();
     const blob = await v.snapshot(W, H, 'image/jpeg');
     const src = await new Promise<string>((res) => {
       const fr = new FileReader();
