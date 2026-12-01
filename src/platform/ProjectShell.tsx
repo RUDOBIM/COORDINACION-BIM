@@ -76,11 +76,12 @@ export function ProjectShell({ projectId, tab: rawTab, arg, session }: { project
         const { data, error: e } = await supabase.from('projects').select('*').eq('id', projectId).maybeSingle();
         if (e) throw e;
         if (!data) throw new Error('Proyecto no encontrado o sin acceso.');
-        setProject(data as Project);
         const r = (await myRole(projectId)) as MemberRole | null;
         setRole(r);
         setRoleForTabs(r);
+        // rondas y equipo antes de mostrar las pestañas (así ninguna arranca sin ronda elegida)
         await Promise.all([reloadRounds(), reloadMembers()]);
+        setProject(data as Project);
       } catch (e: any) {
         setError(e.message);
       }

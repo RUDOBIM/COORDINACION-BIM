@@ -42,6 +42,10 @@ export function AssignmentsBoard() {
     tracking_status: '',
   });
   const round = rounds.find((r) => r.id === roundId);
+  // si la ronda elegida no existe (p. ej. las rondas llegaron después), usar la última
+  useEffect(() => {
+    if (rounds.length && !rounds.some((r) => r.id === roundId)) setRoundId(rounds[rounds.length - 1].id);
+  }, [rounds]);
 
   const load = async () => {
     if (!roundId) return;
