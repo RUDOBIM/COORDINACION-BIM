@@ -758,7 +758,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                   tests={tests}
                   selectedTestName={currentTest ? currentTest.name : ''}
                   onSelectTest={(testName) => handleFilterChange('testName', testName)}
-                  onOpenPdfReport={() => setIsPdfReportModalOpen(true)}
+                  onOpenPdfReport={renderModelsViewer ? undefined : () => setIsPdfReportModalOpen(true)}
                 />
               )}
 
