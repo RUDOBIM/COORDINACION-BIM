@@ -3,6 +3,8 @@ import type { LoadedElement, LoadedModel } from './three/modelLoaders';
 
 /** Modelos cargados por ronda (se comparten entre visores de la sesión). */
 export const sessionCache = new Map<string, LoadedModel[]>();
+/** Cámara (posición, objetivo y ficha enfocada) por ronda: se respeta al cambiar de visualización. */
+export const cameraState = new Map<string, { pos: [number, number, number]; target: [number, number, number]; focus?: string }>();
 /** Rondas en las que ya se mostró la vista general inicial en esta sesión. */
 export const overviewShown = new Set<string>();
 

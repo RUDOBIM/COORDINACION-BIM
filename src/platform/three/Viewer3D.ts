@@ -11,7 +11,7 @@ export class Viewer3D {
   models = new Map<string, LoadedModel>();
   private ro: ResizeObserver;
   private raf = 0;
-  private dirty = true;
+  dirty = true;
   private markers = new THREE.Group();
   private ghostMats = new Map<THREE.Material, THREE.Material>();
   private highlighted: THREE.Mesh[] = [];

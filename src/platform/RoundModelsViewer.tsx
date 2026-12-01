@@ -45,7 +45,7 @@ export interface ModelsViewerProps {
   compact?: boolean;
 }
 
-import { sessionCache, overviewShown, elementKeys, itemKeys } from './roundModelStore';
+import { sessionCache, overviewShown, elementKeys, itemKeys, cameraState } from './roundModelStore';
 
 const UNIT_TO_M: Record<string, number> = { m: 1, cm: 0.01, mm: 0.001, ft: 0.3048, in: 0.0254, feet: 0.3048, inches: 0.0254 };
 const STATUS: Record<string, { label: string; color: string }> = {
@@ -84,12 +84,33 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const initialSel = useRef(selectedClash?.id);
   const listRef = useRef<HTMLDivElement>(null);
 
+  // cámara guardada de esta ronda (al volver de otra visualización se conserva el zoom)
+  const restored = useRef(false);
+  const fittedFor = useRef<string | undefined>(cameraState.get(roundId)?.focus);
   useEffect(() => {
     const v = new Viewer3D(hostRef.current!);
     viewerRef.current = v;
     (sessionCache.get(roundId) ?? []).forEach((m) => v.addModel(m));
-    if (sessionCache.get(roundId)?.length) setTimeout(() => v.fitAll(), 30);
+    const cam = cameraState.get(roundId);
+    if (cam) {
+      restored.current = true;
+      setTimeout(() => {
+        v.camera.position.set(...cam.pos);
+        v.controls.target.set(...cam.target);
+        const d = v.camera.position.distanceTo(v.controls.target);
+        v.camera.near = Math.max(0.01, d / 1000);
+        v.camera.far = d * 50 + 1000;
+        v.camera.updateProjectionMatrix();
+        v.controls.update();
+        v.dirty = true;
+      }, 40);
+    } else if (sessionCache.get(roundId)?.length) setTimeout(() => v.fitAll(), 30);
     return () => {
+      cameraState.set(roundId, {
+        pos: v.camera.position.toArray() as [number, number, number],
+        target: v.controls.target.toArray() as [number, number, number],
+        focus: fittedFor.current,
+      });
       v.setOverlay(null);
       v.dispose();
     };
@@ -256,7 +277,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
       m.id = m.name;
       m.elements.forEach((e) => (e.modelId = m.id));
       viewerRef.current?.addModel(m);
-      if (prev.length === 0) setTimeout(() => viewerRef.current?.fitAll(), 30);
+      if (prev.length === 0 && !restored.current) setTimeout(() => viewerRef.current?.fitAll(), 30);
       return [...prev, m];
     });
   };
@@ -357,20 +378,49 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     // con una ficha seleccionada las esferas se apagan solas; el botón On las vuelve a mostrar
     if (spheres) v.setMarkers(markerList(selectedClash.id));
     else v.setMarkers(!a && !b && posOf.get(selectedClash.id) ? markerList(selectedClash.id).filter((m) => m.id === selectedClash.id) : []);
+    // encuadre: solo cuando cambia la interferencia (o llegan modelos), no al cambiar colores/esferas/atenuado
+    const fitKey = `${selectedClash.id}|${models.length}`;
+    const doFit = fittedFor.current !== fitKey;
     if (a || b) {
-      const box = new THREE.Box3();
-      if (a) box.union(a.box);
-      if (b) box.union(b.box);
-      v.fitBox(box, 1.6);
+      if (doFit) v.fitBox(focusBox(selectedClash, a, b), 1.25);
       setNotFound(!a || !b ? `No se encontró ${!a ? `el elemento 1 (${selectedClash.item1?.itemName ?? ''})` : `el elemento 2 (${selectedClash.item2?.itemName ?? ''})`} en los modelos cargados.` : '');
     } else {
       setNotFound('Los elementos de esta interferencia no están en los modelos cargados (se buscan por Element ID / GUID). Se muestra su punto de choque.');
       const p = posOf.get(selectedClash.id);
-      if (p) v.fitBox(new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(6, 6, 6)));
+      if (p && doFit) v.fitBox(new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(4, 4, 4)), 1.25);
     }
+    fittedFor.current = fitKey;
   }, [selectedClash?.id, overview, models, index, ghost, mode, filtered, colors, posOf, density, spheres]);
 
+  /** Caja de enfoque del clash: la zona donde se cruzan los dos elementos (no los elementos completos). */
+  const focusBox = (c: ClashResult, a?: LoadedElement | null, b?: LoadedElement | null) => {
+    const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+    const size = (bx: THREE.Box3) => {
+      const v = bx.getSize(new THREE.Vector3());
+      return Math.max(v.x, v.y, v.z);
+    };
+    let center: THREE.Vector3;
+    let s: number;
+    const inter = a && b ? a.box.clone().intersect(b.box) : new THREE.Box3();
+    const union = new THREE.Box3();
+    if (a) union.union(a.box);
+    if (b) union.union(b.box);
+    const p = posOf.get(c.id);
+    if (!inter.isEmpty()) {
+      center = inter.getCenter(new THREE.Vector3());
+      s = clamp(size(inter) * 2, 2.5, 10);
+    } else if (p && union.clone().expandByScalar(2).containsPoint(p)) {
+      center = p.clone();
+      s = 4;
+    } else {
+      center = union.getCenter(new THREE.Vector3());
+      s = clamp(Math.min(a ? size(a.box) : Infinity, b ? size(b.box) : Infinity), 2.5, 10);
+    }
+    return new THREE.Box3().setFromCenterAndSize(center, new THREE.Vector3(s, s, s));
+  };
+
   const goOverview = (onlyPoints = !!(level || status || q)) => {
+    fittedFor.current = undefined;
     setOverview(true);
     setSpheres(true);
     const v = viewerRef.current;
@@ -394,7 +444,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
 
   // encuadre inicial en vista general cuando ya hay modelos
   useEffect(() => {
-    if (overview && models.length) setTimeout(() => goOverview(), 60);
+    if (overview && models.length && !restored.current) setTimeout(() => goOverview(), 60);
   }, [models.length]);
 
   const statusCounts = useMemo(() => {
