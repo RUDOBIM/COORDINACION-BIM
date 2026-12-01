@@ -201,6 +201,7 @@ namespace BIMLoading.WebToXml
             public int Visited, Geometries, ExpectedGeo = 0;
             public long FragSeen, FragUsed;
             public Dictionary<string, Prim> Targets = new Dictionary<string, Prim>();
+            public Dictionary<string, Elem> ById = new Dictionary<string, Elem>();
             public List<PathRec> Recs = new List<PathRec>();
             public bool Cancel;
             public string Source;
@@ -208,7 +209,12 @@ namespace BIMLoading.WebToXml
 
         private static Elem MakeElem(ModelItem it, string id, Ctx x)
         {
-            Elem e = new Elem();
+            // un mismo Element ID (en el mismo archivo) = un solo elemento, aunque Navisworks lo reparta en varios nodos
+            Elem e;
+            string k = id != null ? x.Source + "|" + id : null;
+            if (k != null && x.ById.TryGetValue(k, out e)) return e;
+            e = new Elem();
+            if (k != null) x.ById[k] = e;
             e.ElementId = id;
             e.Name = it.DisplayName;
             if (string.IsNullOrEmpty(e.Name))
