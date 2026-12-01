@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { createProject, listProjects, updateProject } from './api';
+import { createProject, listProjects, projectLogoUrl, updateProject, uploadProjectLogo } from './api';
 import type { Project } from './types';
 import { Button, Empty, Field, inputCls, Logo, Modal, useToast } from './ui';
 import { supabase } from './supabase';
@@ -9,17 +9,20 @@ import { Building2, FolderPlus, LogOut, MapPin, Plus, Loader2 } from 'lucide-rea
 
 export const DEFAULT_DISCIPLINES = ['ARQ', 'EST', 'HVAC', 'HID', 'SAN', 'ELE', 'ESP', 'PCI'];
 
-export function TopBar({ session, children }: { session: Session; children?: React.ReactNode }) {
+export function TopBar({ session, children, brand, center }: { session: Session; children?: React.ReactNode; brand?: React.ReactNode; center?: React.ReactNode }) {
   const name = (session.user.user_metadata?.full_name as string) || session.user.email;
   return (
-    <header className="h-14 bg-slate-950 text-white flex items-center justify-between px-4 gap-4 shrink-0 sticky top-0 z-[150]">
-      <div className="flex items-center gap-4 min-w-0">
-        <button onClick={() => navigate({ page: 'home' })} title="Mis proyectos">
-          <Logo dark />
-        </button>
+    <header className="h-14 bg-slate-950 text-white flex items-center justify-between px-4 gap-4 shrink-0 sticky top-0 z-[150] relative">
+      <div className="flex items-center gap-4 min-w-0 z-10">
+        {brand ?? (
+          <button onClick={() => navigate({ page: 'home' })} title="Mis proyectos">
+            <Logo dark />
+          </button>
+        )}
         {children}
       </div>
-      <div className="flex items-center gap-3 text-xs">
+      {center && <div className="absolute inset-x-0 top-0 h-full flex items-center justify-center pointer-events-none px-[260px]">{center}</div>}
+      <div className="flex items-center gap-3 text-xs z-10">
         <span className="hidden sm:inline text-slate-300 truncate max-w-[200px]">{name}</span>
         <button onClick={() => supabase.auth.signOut()} className="flex items-center gap-1 text-slate-300 hover:text-white" title="Cerrar sesión">
           <LogOut className="w-4 h-4" />
@@ -115,6 +118,11 @@ export function ProjectForm({ initial, onClose, onSaved }: { initial?: Project; 
   });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [logo, setLogo] = useState<File | null>(null);
+  const [logoPreview, setLogoPreview] = useState<string | null>(null);
+  useEffect(() => {
+    if (initial?.logo_path) projectLogoUrl(initial.logo_path).then(setLogoPreview);
+  }, []);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });
 
   return (
@@ -136,8 +144,13 @@ export function ProjectForm({ initial, onClose, onSaved }: { initial?: Project; 
             };
             if (initial) {
               await updateProject(initial.id, payload);
-              onSaved({ ...initial, ...payload });
-            } else onSaved(await createProject(payload));
+              const logo_path = logo ? await uploadProjectLogo(initial.id, logo, initial.logo_path) : initial.logo_path;
+              onSaved({ ...initial, ...payload, logo_path });
+            } else {
+              const p = await createProject(payload);
+              const logo_path = logo ? await uploadProjectLogo(p.id, logo).catch(() => null) : null;
+              onSaved({ ...p, logo_path });
+            }
           } catch (e: any) {
             setErr(e.message);
           } finally {
@@ -150,6 +163,24 @@ export function ProjectForm({ initial, onClose, onSaved }: { initial?: Project; 
           <Field label="Clave"><input className={inputCls} value={f.code} onChange={set('code')} placeholder="KOF-SU-0665" /></Field>
           <Field label="Cliente"><input className={inputCls} value={f.client} onChange={set('client')} /></Field>
         </div>
+        <Field label="Logo de la empresa / cliente" hint="Aparece en el encabezado del proyecto (PNG o JPG, fondo transparente de preferencia).">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-lg border bg-slate-50 flex items-center justify-center overflow-hidden">
+              {logoPreview ? <img src={logoPreview} alt="" className="max-w-full max-h-full object-contain" /> : <span className="text-[10px] text-slate-400">Sin logo</span>}
+            </div>
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+              className="text-xs"
+              onChange={(e) => {
+                const fl = e.target.files?.[0];
+                if (!fl) return;
+                setLogo(fl);
+                setLogoPreview(URL.createObjectURL(fl));
+              }}
+            />
+          </div>
+        </Field>
         <Field label="Ubicación"><input className={inputCls} value={f.location} onChange={set('location')} /></Field>
         <Field label="Disciplinas" hint="Separadas por coma. Se usan para clasificar interferencias y responsables.">
           <input className={inputCls} value={f.disciplines} onChange={set('disciplines')} />

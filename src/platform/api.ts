@@ -39,6 +39,24 @@ export async function createProject(p: Partial<Project>): Promise<Project> {
   return data as Project;
 }
 
+/** Sube el logo de la empresa / cliente del proyecto y lo guarda en el proyecto. */
+export async function uploadProjectLogo(projectId: string, file: File, oldPath?: string | null): Promise<string> {
+  const ext = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const path = `${projectId}/logo/logo_${Date.now()}.${ext}`;
+  const { error } = await supabase.storage.from('clash-images').upload(path, file, { contentType: file.type || 'image/png' });
+  fail(error);
+  const { error: e2 } = await supabase.from('projects').update({ logo_path: path }).eq('id', projectId);
+  fail(e2);
+  if (oldPath) await supabase.storage.from('clash-images').remove([oldPath]);
+  return path;
+}
+
+export async function projectLogoUrl(path?: string | null): Promise<string | null> {
+  if (!path) return null;
+  const { data } = await supabase.storage.from('clash-images').createSignedUrl(path, 60 * 60 * 12);
+  return data?.signedUrl ?? null;
+}
+
 export async function updateProject(id: string, patch: Partial<Project>) {
   const { error } = await supabase.from('projects').update(patch).eq('id', id);
   fail(error);

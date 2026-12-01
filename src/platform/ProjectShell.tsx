@@ -1,6 +1,6 @@
 import React, { createContext, Suspense, useCallback, useContext, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { listMembers, listRounds, myRole } from './api';
+import { listMembers, listRounds, myRole, projectLogoUrl, uploadProjectLogo } from './api';
 import type { Member, MemberRole, Project, Round } from './types';
 import { supabase } from './supabase';
 import { TopBar } from './ProjectsHome';
@@ -123,13 +123,24 @@ export function ProjectShell({ projectId, tab: rawTab, arg, session }: { project
   return (
     <Ctx.Provider value={ctx}>
       <div className="min-h-screen bg-slate-100 flex flex-col">
-        <TopBar session={session}>
-          <div className="hidden md:flex items-center gap-2 text-sm text-slate-300 min-w-0">
-            <ChevronRight className="w-4 h-4 text-slate-500" />
-            <span className="font-semibold text-white truncate">{project.name}</span>
-            {project.code && <span className="font-mono text-xs text-slate-400">{project.code}</span>}
-          </div>
-        </TopBar>
+        <TopBar
+          session={session}
+          brand={<ProjectBrand project={project} canEdit={ctx.canCoordinate} onLogo={async (f) => {
+            try {
+              const logo_path = await uploadProjectLogo(project.id, f, project.logo_path);
+              setProject({ ...project, logo_path });
+              toast.ok('Logo actualizado.');
+            } catch (e) {
+              toast.err(e);
+            }
+          }} />}
+          center={
+            <div className="hidden md:flex items-baseline gap-3 min-w-0">
+              {project.code && <span className="font-mono text-lg font-bold text-cyan-300 whitespace-nowrap">{project.code}</span>}
+              <span className="text-xl font-bold text-white truncate">{project.name}</span>
+            </div>
+          }
+        />
         <nav className="bg-white border-b border-slate-200 px-2 sm:px-4 flex gap-1 overflow-x-auto sticky top-14 z-[140]">
           {visibleTabs.map((t) => (
             <button
@@ -157,5 +168,47 @@ export function ProjectShell({ projectId, tab: rawTab, arg, session }: { project
         {toast.node}
       </div>
     </Ctx.Provider>
+  );
+}
+
+/** Encabezado izquierdo: logo y nombre de la empresa / cliente del proyecto (clic = Mis proyectos). */
+function ProjectBrand({ project, canEdit, onLogo }: { project: Project; canEdit: boolean; onLogo: (f: File) => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const inp = React.useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    let alive = true;
+    projectLogoUrl(project.logo_path).then((u) => alive && setUrl(u));
+    return () => {
+      alive = false;
+    };
+  }, [project.logo_path]);
+  return (
+    <div className="flex items-center gap-2.5 min-w-0">
+      <div className="relative group shrink-0">
+        <button
+          onClick={() => navigate({ page: 'home' })}
+          title="Mis proyectos"
+          className={cx('w-10 h-10 rounded-lg flex items-center justify-center overflow-hidden', url ? 'bg-white p-0.5' : 'bg-gradient-to-br from-blue-500 to-cyan-400 text-white font-black text-sm shadow')}
+        >
+          {url ? <img src={url} alt="" className="max-w-full max-h-full object-contain" /> : 'BL'}
+        </button>
+        {canEdit && (
+          <>
+            <input ref={inp} type="file" hidden accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onLogo(f); }} />
+            <button
+              onClick={() => inp.current?.click()}
+              className="absolute -bottom-1 -right-1 hidden group-hover:flex w-4 h-4 rounded-full bg-blue-600 text-[9px] text-white items-center justify-center shadow"
+              title="Cambiar logo de la empresa / cliente"
+            >
+              ✎
+            </button>
+          </>
+        )}
+      </div>
+      <button onClick={() => navigate({ page: 'home' })} className="leading-tight text-left min-w-0" title="Mis proyectos">
+        <div className="font-extrabold text-sm tracking-tight text-white truncate max-w-[220px] uppercase">{project.client || 'BIM LOADING'}</div>
+        <div className="text-[10px] font-medium uppercase tracking-widest text-cyan-300">Coordinación · Interferencias</div>
+      </button>
+    </div>
   );
 }

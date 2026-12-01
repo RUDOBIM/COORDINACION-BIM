@@ -12,6 +12,7 @@ export interface Project {
   description: string | null;
   disciplines: string[];
   archive_folder?: string | null;
+  logo_path?: string | null;
   created_at: string;
 }
 
