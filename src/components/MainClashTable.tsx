@@ -31,6 +31,8 @@ interface MainClashTableProps {
   testName?: string;
   /** plataforma: ocultar el botón LISTA PDF (la lista está en Reportes) */
   hideListPdf?: boolean;
+  /** oculta Show Items / Show Comments / Ver Imagen (modo plataforma) */
+  hideViewTabs?: boolean;
   /** plataforma: integrantes del equipo para Approved By / Assigned To */
   members?: string[];
   /** plataforma: permite editar Approved By, Approved Date y Assigned To */
@@ -57,6 +59,7 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
   testName = 'Clash Detective Test',
   projectName = 'PROYECTO DE COORDINACIÓN BIM',
   hideListPdf,
+  hideViewTabs,
   members,
   canEditFields,
   onEditClash,
@@ -481,6 +484,7 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
       {/* Action View Buttons Row matching Bento Grid / Navisworks */}
       <div className="p-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 flex-wrap shrink-0">
         <div className="flex items-center space-x-2">
+          {!hideViewTabs && (<>
           <button
             id="btn-show-items"
             onClick={() => setActiveViewTab('items')}
@@ -519,6 +523,7 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
             <ImageIcon className="w-3 h-3 text-amber-500" />
             <span>Ver Imagen</span>
           </button>
+          </>)}
 
           <button
             id="btn-show-image"

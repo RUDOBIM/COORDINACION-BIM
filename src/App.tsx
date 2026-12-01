@@ -1042,6 +1042,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
             {/* Main Clash Table */}
             <MainClashTable
               hideListPdf={!!renderModelsViewer}
+              hideViewTabs={!!renderModelsViewer}
               members={teamMembers}
               canEditFields={canEditFields}
               canEditComments={canEditComments}
@@ -1058,7 +1059,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
             />
 
             {/* Bottom Inspection View: Item 1 & Item 2 OR Comments Panel OR Viewpoint Image */}
-            {activeViewTab === 'items' && (
+            {!renderModelsViewer && activeViewTab === 'items' && (
               <ItemInspectionPanel
                 clash={selectedClash}
                 onOpenImageModal={() => setIsImageModalOpen(true)}
@@ -1068,10 +1069,10 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                 }}
               />
             )}
-            {activeViewTab === 'comments' && (
+            {!renderModelsViewer && activeViewTab === 'comments' && (
               <CommentsPanel clash={selectedClash} onAddComment={handleAddComment} />
             )}
-            {activeViewTab === 'image' && (
+            {!renderModelsViewer && activeViewTab === 'image' && (
               <div className="h-[460px]">
                 <ClashViewpointPanel
                   clash={selectedClash}
