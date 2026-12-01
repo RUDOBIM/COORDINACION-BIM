@@ -1,6 +1,6 @@
 import React from 'react';
 import { PieChart, Pie, Cell } from 'recharts';
-import type { ClashTest } from '../types';
+import type { ClashTest, ClashResult } from '../types';
 import { computeGlobalProjectStats } from '../utils/pdfReportStats';
 import { compareNavisworksVersions, type ClashDiffType } from '../utils/versionComparator';
 import type { Round, Tracking, TrackingStatus } from './types';
@@ -332,11 +332,8 @@ function DocTable({ t }: { t: ReportTable }) {
   );
 }
 
-export function ReportDocument({ model, meta, pageWidth }: { model: ReportModel; meta: ReportMeta; pageWidth: number }) {
-  // en hojas angostas (Carta) la gráfica va arriba y la tabla abajo, a todo lo ancho
-  const wide = pageWidth >= 1000;
+export function DocHeader({ model, meta }: { model: Pick<ReportModel, 'kicker' | 'title' | 'subtitle' | 'metaExtra'>; meta: ReportMeta }) {
   return (
-    <div data-report-page style={{ width: pageWidth }} className="bg-white shadow-lg rounded-sm border border-slate-300 p-8 sm:p-10 flex flex-col gap-6 text-slate-800 font-sans">
       <div className="border-b-2 border-slate-900 pb-4 flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
@@ -356,6 +353,15 @@ export function ReportDocument({ model, meta, pageWidth }: { model: ReportModel;
           ))}
         </div>
       </div>
+  );
+}
+
+export function ReportDocument({ model, meta, pageWidth }: { model: ReportModel; meta: ReportMeta; pageWidth: number }) {
+  // en hojas angostas (Carta) la gráfica va arriba y la tabla abajo, a todo lo ancho
+  const wide = pageWidth >= 1000;
+  return (
+    <div data-report-page style={{ width: pageWidth }} className="bg-white shadow-lg rounded-sm border border-slate-300 p-8 sm:p-10 flex flex-col gap-6 text-slate-800 font-sans">
+      <DocHeader model={model} meta={meta} />
 
       <div className="grid gap-3 bg-slate-50 p-3.5 rounded-lg border border-slate-200" style={{ gridTemplateColumns: `repeat(${Math.min(model.kpis.length, 6)}, minmax(0, 1fr))` }}>
         {model.kpis.map((k, i) => (
@@ -406,6 +412,126 @@ export function ReportDocument({ model, meta, pageWidth }: { model: ReportModel;
         <span>Generado con BIM Loading · Coordinación e Interferencias</span>
         <span>Documento oficial de coordinación</span>
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 5. Lista de Reporte (lista de interferencias con capturas; mismo formato que su PDF)
+// ---------------------------------------------------------------------------
+export interface ListConfig {
+  assignee: string; // 'All' | nombre | 'Sin Asignar'
+  status: string; // 'All' | new | active | reviewed | approved | resolved
+  images: boolean;
+  comments: boolean;
+}
+const LIST_STATUS_COLOR: Record<string, string> = { new: '#dc2626', active: '#2563eb', reviewed: '#ea580c', approved: '#10b981', resolved: '#ca8a04' };
+
+export function filterList(clashes: ClashResult[], cfg: ListConfig) {
+  return clashes.filter((c) => {
+    if (cfg.assignee !== 'All' && (c.assignedTo?.trim() || 'Sin Asignar') !== cfg.assignee) return false;
+    if (cfg.status !== 'All' && c.status !== cfg.status) return false;
+    return true;
+  });
+}
+const commentsText = (c: ClashResult) =>
+  c.comments && c.comments.length ? c.comments.map((cm) => `[${cm.author || 'Usuario'}${cm.date ? ` (${cm.date.split('T')[0]})` : ''}]: ${cm.body}`).join('\n') : '—';
+const itemsText = (c: ClashResult) =>
+  `Item 1: ${c.item1?.itemName || 'Elemento 1'} (${c.item1?.guid || (c.item1 as any)?.elementId || 'GUID N/A'})\nItem 2: ${c.item2?.itemName || 'Elemento 2'} (${c.item2?.guid || (c.item2 as any)?.elementId || 'GUID N/A'})`;
+
+export function buildListModel(round: Round, testsLabel: string, list: ClashResult[], cfg: ListConfig): ReportModel {
+  const head = ['#', 'Conflicto', 'Distancia (m)', 'Ubicación', 'Estatus', 'Fecha', 'Asignado a', 'Aprobado por', 'Elementos en conflicto', ...(cfg.comments ? ['Comentarios'] : [])];
+  const rows = list.map((c, i) => [i + 1, c.name, c.distance?.toFixed(3) ?? '', c.gridLocation ?? '', c.status.toUpperCase(), c.foundDate || '—', c.assignedTo || 'Sin Asignar', c.approvedBy || '—', itemsText(c).replace('\n', ' · '), ...(cfg.comments ? [commentsText(c).replace(/\n/g, ' · ')] : [])]);
+  const by = (s: string) => list.filter((c) => c.status === s).length;
+  return {
+    kicker: 'Lista de resultados de interferencias',
+    title: `Lista de Reporte · R${round.number}`,
+    subtitle: `Test: ${testsLabel}`,
+    metaExtra: [
+      { label: 'Responsable', value: cfg.assignee === 'All' ? 'Todos' : cfg.assignee },
+      { label: 'Estatus', value: cfg.status === 'All' ? 'Todos' : cfg.status.toUpperCase() },
+    ],
+    kpis: [
+      { label: 'Conflictos en la lista', value: list.length },
+      { label: 'New', value: by('new'), color: LIST_STATUS_COLOR.new },
+      { label: 'Active', value: by('active'), color: LIST_STATUS_COLOR.active },
+      { label: 'Reviewed', value: by('reviewed'), color: LIST_STATUS_COLOR.reviewed },
+      { label: 'Approved', value: by('approved'), color: LIST_STATUS_COLOR.approved },
+      { label: 'Resolved', value: by('resolved'), color: LIST_STATUS_COLOR.resolved },
+    ],
+    sections: [{ title: 'Lista de conflictos', table: { head, rows } }],
+    csv: { head, rows },
+  };
+}
+
+export function ListReportDocument({
+  model,
+  meta,
+  pageWidth,
+  list,
+  cfg,
+  imgOf,
+}: {
+  model: ReportModel;
+  meta: ReportMeta;
+  pageWidth: number;
+  list: ClashResult[];
+  cfg: ListConfig;
+  imgOf: (c: ClashResult) => string;
+}) {
+  const th = 'py-2 px-1.5 text-center';
+  return (
+    <div data-report-page style={{ width: pageWidth }} className="bg-white shadow-lg rounded-sm border border-slate-300 p-8 sm:p-10 flex flex-col gap-6 text-slate-800 font-sans">
+      <DocHeader model={model} meta={meta} />
+      <div className="grid gap-3 bg-slate-50 p-3.5 rounded-lg border border-slate-200" style={{ gridTemplateColumns: `repeat(${model.kpis.length}, minmax(0, 1fr))` }}>
+        {model.kpis.map((k, i) => (
+          <div key={k.label} className={i ? 'border-l border-slate-200 pl-2' : ''}>
+            <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color: k.color ?? '#94a3b8' }}>{k.label}</span>
+            <p className="text-xl font-black font-mono" style={{ color: k.color ?? '#0f172a' }}>{k.value}</p>
+          </div>
+        ))}
+      </div>
+      <table className="w-full text-[10px] border border-slate-300 border-collapse" style={{ tableLayout: 'fixed' }}>
+        <colgroup>
+          <col style={{ width: cfg.images ? 128 : 30 }} />
+          <col style={{ width: '13%' }} />
+          <col style={{ width: '8%' }} />
+          <col style={{ width: '8%' }} />
+          <col style={{ width: '10%' }} />
+          <col style={{ width: '8%' }} />
+          <col />
+          {cfg.comments && <col style={{ width: '18%' }} />}
+        </colgroup>
+        <thead>
+          <tr className="bg-slate-900 text-white text-[9px] uppercase font-bold leading-tight">
+            <th className={th}>{cfg.images ? 'Foto / Viewpoint' : '#'}</th>
+            <th className={th}>Conflicto</th>
+            <th className={th}>Estatus</th>
+            <th className={th}>Fecha</th>
+            <th className={th}>Asignado a</th>
+            <th className={th}>Aprobado por</th>
+            <th className={th}>Elementos en conflicto (Item 1 &amp; 2)</th>
+            {cfg.comments && <th className={th}>Comentarios</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((c, i) => (
+            <tr key={c.id + i} className="border-t border-slate-300 align-middle">
+              <td className="p-1 text-center border-r border-slate-200">
+                {cfg.images ? <img src={imgOf(c)} alt="" style={{ width: 120, height: 80, objectFit: 'cover' }} className="mx-auto rounded-sm border border-slate-200" /> : i + 1}
+              </td>
+              <td className="p-1.5 font-bold border-r border-slate-200 whitespace-pre-line">{`${c.name}\nDist: ${c.distance?.toFixed(3)}m${c.gridLocation ? `\nGrid: ${c.gridLocation}` : ''}`}</td>
+              <td className="p-1.5 text-center font-bold border-r border-slate-200" style={{ color: LIST_STATUS_COLOR[c.status] ?? '#1e293b' }}>{c.status.toUpperCase()}</td>
+              <td className="p-1.5 text-center border-r border-slate-200">{c.foundDate || '—'}</td>
+              <td className="p-1.5 font-bold border-r border-slate-200">{c.assignedTo || 'Sin Asignar'}</td>
+              <td className="p-1.5 border-r border-slate-200">{c.approvedBy || '—'}</td>
+              <td className="p-1.5 border-r border-slate-200 whitespace-pre-line break-all">{itemsText(c)}</td>
+              {cfg.comments && <td className="p-1.5 whitespace-pre-line">{commentsText(c)}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="border-t border-slate-300 pt-3 text-[10px] text-slate-400">Lista de Reporte</div>
     </div>
   );
 }

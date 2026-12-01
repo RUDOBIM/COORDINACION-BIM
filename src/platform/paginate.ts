@@ -69,49 +69,59 @@ export function paginate(src: HTMLElement, out: HTMLElement, o: PaginateOpts): n
     return true;
   };
 
-  /** clona `el` dejando en su tabla (índice ti) solo las filas [a, b) del cuerpo */
-  const cloneWithRows = (el: HTMLElement, table: HTMLTableElement, a: number, b: number, onlyTable: boolean) => {
-    if (onlyTable) {
-      const t = table.cloneNode(false) as HTMLTableElement;
-      if (table.tHead) t.appendChild(table.tHead.cloneNode(true));
-      const tb = document.createElement('tbody');
-      bodyRows(table).slice(a, b).forEach((r) => tb.appendChild(r.cloneNode(true)));
-      t.appendChild(tb);
-      return t as HTMLElement;
-    }
-    const c = el.cloneNode(true) as HTMLElement;
-    const tables = [...el.querySelectorAll('table')];
-    const ct = c.querySelectorAll('table')[tables.indexOf(table)] as HTMLTableElement;
-    const rows = bodyRows(ct);
-    rows.forEach((r, i) => (i < a || i >= b) && r.remove());
-    return c;
-  };
   const bodyRows = (t: HTMLTableElement) => [...t.tBodies].flatMap((tb) => [...tb.rows]);
+  /** copia de la tabla solo con su encabezado y las filas [a, b) */
+  const tableSlice = (table: HTMLTableElement, a: number, b: number) => {
+    const t = table.cloneNode(false) as HTMLTableElement;
+    if (table.tHead) t.appendChild(table.tHead.cloneNode(true));
+    const tb = document.createElement('tbody');
+    bodyRows(table).slice(a, b).forEach((r) => tb.appendChild(r.cloneNode(true)));
+    t.appendChild(tb);
+    return t;
+  };
+  /** copia de `el` donde su tabla lleva solo las filas [a, b) (sin copiar las demás filas) */
+  const cloneWithRows = (el: HTMLElement, table: HTMLTableElement, a: number, b: number, onlyTable: boolean): HTMLElement => {
+    if (onlyTable || el === table) return tableSlice(table, a, b);
+    const rec = (n: Node): Node => {
+      if (n === table) return tableSlice(table, a, b);
+      const c = n.cloneNode(false);
+      if (n instanceof Element && n.contains(table)) n.childNodes.forEach((ch) => c.appendChild(rec(ch)));
+      else n.childNodes.forEach((ch) => c.appendChild(ch.cloneNode(true)));
+      return c;
+    };
+    return rec(el) as HTMLElement;
+  };
 
   const splitTable = (el: HTMLElement, table: HTMLTableElement) => {
-    const n = bodyRows(table).length;
+    const rows = bodyRows(table);
+    const rh = rows.map((r) => r.getBoundingClientRect().height);
+    const n = rows.length;
     let start = 0;
     let first = true;
     while (start < n) {
-      const fits = (k: number) => measure(cloneWithRows(el, table, start, start + k, !first)) <= room();
-      // máximo de filas que caben en lo que queda de la hoja
-      let lo = 0;
-      let hi = n - start;
-      while (lo < hi) {
-        const mid = Math.ceil((lo + hi) / 2);
-        if (fits(mid)) lo = mid;
-        else hi = mid - 1;
-      }
-      if (lo === 0) {
+      const base = measure(cloneWithRows(el, table, start, start, !first)); // encabezado + lo que no es fila
+      let k = 0;
+      let h = base;
+      while (start + k < n && h + rh[start + k] <= room()) h += rh[start + k++];
+      if (k === 0) {
         if (pages[pages.length - 1].length) {
           newPage();
           continue;
         }
-        lo = 1; // ni una fila cabe en hoja vacía: forzar
+        k = 1; // ni una fila cabe en hoja vacía: forzar
+        h = base + rh[start];
       }
-      const piece = cloneWithRows(el, table, start, start + lo, !first);
-      place(piece, measure(piece.cloneNode(true) as HTMLElement));
-      start += lo;
+      // medir el trozo real (el ancho de columnas puede cambiar con menos filas) y ajustar
+      let piece = cloneWithRows(el, table, start, start + k, !first);
+      h = measure(piece);
+      const limit = pages[pages.length - 1].length ? room() : avail;
+      while (h > limit && k > 1) {
+        k--;
+        piece = cloneWithRows(el, table, start, start + k, !first);
+        h = measure(piece);
+      }
+      place(piece, h);
+      start += k;
       first = false;
     }
   };

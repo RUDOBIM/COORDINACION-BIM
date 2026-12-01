@@ -40,6 +40,11 @@ export async function printReport(el: HTMLElement, paper: PaperId, title: string
       (l) => new Promise((res) => ((l as HTMLLinkElement).sheet ? res(null) : ((l as HTMLLinkElement).onload = (l as HTMLLinkElement).onerror = () => res(null))))
     )
   );
+  // esperar a que carguen las capturas (máx. 20 s)
+  await Promise.race([
+    Promise.all([...doc.images].map((im) => (im.complete ? null : new Promise((res) => (im.onload = im.onerror = () => res(null)))))),
+    new Promise((r) => setTimeout(r, 20000)),
+  ]);
   await new Promise((r) => setTimeout(r, 300));
   frame.contentWindow!.focus();
   frame.contentWindow!.print();

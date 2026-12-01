@@ -6,7 +6,6 @@ import type { ClashTest } from '../types';
 import type { ClashLite, Tracking } from './types';
 import { Empty, inputCls } from './ui';
 import { ExecutiveReportDocument } from '../components/PdfReportModal';
-import { ClashListPdfModal } from '../components/ClashListPdfModal';
 import { generateNavisworksWordReport } from '../utils/generateWordReport';
 import { STATUS_COLORS } from '../App';
 import { buildSeries } from './TrackingPanel';
@@ -22,8 +21,13 @@ import {
   buildComparisonModel,
   buildExecutiveModel,
   buildTrackingModel,
+  buildListModel,
+  filterList,
+  ListReportDocument,
+  type ListConfig,
   ReportDocument,
 } from './reportDocs';
+import { generateClashSnapshotSvg } from '../utils/imageMatcher';
 import { downloadCsv, downloadExcel, downloadWord, printReport } from './reportExport';
 import { paginate } from './paginate';
 import { FileText, ListChecks, Loader2, Printer, Download } from 'lucide-react';
@@ -61,7 +65,7 @@ export function ReportsPanel() {
   const [file, setFile] = useState<FileType>('pdf');
   const [paper, setPaper] = useState<PaperId>('carta');
   const [busy, setBusy] = useState(false);
-  const [lista, setLista] = useState(false);
+  const [listCfg, setListCfg] = useState<ListConfig>({ assignee: 'All', status: 'All', images: true, comments: true });
 
   // las rondas pueden llegar después de abrir la pestaña
   useEffect(() => {
@@ -151,6 +155,7 @@ export function ReportsPanel() {
       if (type === 'ejecutivo') return tests ? buildExecutiveModel(tests, round) : null;
       if (type === 'comparativa') return tests && baseTests && base ? buildComparisonModel({ round: base, tests: baseTests }, { round, tests }) : null;
       if (type === 'asignaciones') return assign ? buildAssignmentsModel(round, assign, memberName) : null;
+      if (type === 'lista') return tests ? buildListModel(round, tests.length === 1 ? tests[0].name : `${tests.length} tests`, filterList(tests.flatMap((t) => t.results), listCfg), listCfg) : null;
       if (type === 'seguimiento') {
         if (!trk) return null;
         const series = buildSeries(rounds, trk.clashes);
@@ -161,7 +166,7 @@ export function ReportsPanel() {
       console.error(e);
     }
     return null;
-  }, [type, round, base, tests, baseTests, assign, trk, members]);
+  }, [type, round, base, tests, baseTests, assign, trk, members, listCfg]);
 
   // ------------------------------------------------ vista previa a escala
   const pageW = paperPx(paper);
@@ -177,14 +182,16 @@ export function ReportsPanel() {
   const zoom = Math.min(1, (areaW - 32) / pageW);
 
   const isLista = type === 'lista';
-  const ready = type === 'ejecutivo' || isLista ? !!tests : !!model;
+  const ready = type === 'ejecutivo' ? !!tests : !!model;
+  const listAll = useMemo(() => (tests ?? []).flatMap((t) => t.results), [tests]);
+  const listAssignees = useMemo(() => [...new Set(listAll.map((c) => c.assignedTo?.trim() || 'Sin Asignar'))].sort(), [listAll]);
   const pageH = Math.round(PAPERS[paper].h * 96);
   const narrow = pageW - 80 < 768;
   const pagesRef = useRef<HTMLDivElement>(null);
   const [pages, setPages] = useState(0);
   // repartir el documento en hojas cada vez que cambia algo (espera a que las gráficas se dibujen)
   useEffect(() => {
-    if (!ready || isLista) return;
+    if (!ready) return;
     setPages(0);
     let cancel = false;
     const t = setTimeout(async () => {
@@ -204,16 +211,12 @@ export function ReportsPanel() {
       cancel = true;
       clearTimeout(t);
     };
-  }, [ready, type, model, tests, meta, paper]);
+  }, [ready, type, model, tests, meta, paper, listCfg]);
   const needsBase = type === 'comparativa' && !base;
   const fileBase = `${REPORT_LABEL[type].replace(/\s+/g, '_')}_${(project.code || project.name).replace(/[^\w.-]+/g, '_')}_R${round?.number ?? ''}${type === 'comparativa' && base ? `_vs_R${base.number}` : ''}`;
 
   const run = async () => {
     if (!ready || !round) return;
-    if (isLista) {
-      setLista(true); // Lista de Reporte: su ventana con su configuración actual
-      return;
-    }
     setBusy(true);
     try {
       if (file === 'pdf') {
@@ -294,30 +297,60 @@ export function ReportsPanel() {
         </div>
         <div className={`${box} flex-1 min-w-[160px]`}>
           <label className={labelCls}>Tipo de archivo</label>
-          <select className={inputCls} value={isLista ? 'pdf' : file} onChange={(e) => setFile(e.target.value as FileType)} disabled={isLista}>
+          <select className={inputCls} value={file} onChange={(e) => setFile(e.target.value as FileType)}>
             {(Object.keys(FILE_LABEL) as FileType[]).map((k) => <option key={k} value={k}>{FILE_LABEL[k]}</option>)}
           </select>
         </div>
         <div className={`${box} flex-1 min-w-[200px]`}>
           <label className={labelCls}>Formato</label>
-          <select className={inputCls} value={paper} onChange={(e) => setPaper(e.target.value as PaperId)} disabled={isLista || file === 'excel' || file === 'csv'}>
+          <select className={inputCls} value={paper} onChange={(e) => setPaper(e.target.value as PaperId)} disabled={file === 'excel' || file === 'csv'}>
             {(Object.keys(PAPERS) as PaperId[]).map((k) => <option key={k} value={k}>{PAPERS[k].label}</option>)}
           </select>
         </div>
         <button
           onClick={run}
-          disabled={!ready || busy || needsBase || (!isLista && file === 'pdf' && !pages)}
+          disabled={!ready || busy || needsBase || (file === 'pdf' && !pages)}
           className="min-w-[200px] rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-2xl font-semibold px-6 flex items-center justify-center gap-3 shadow-md transition"
           title={file === 'pdf' ? 'Abre el diálogo de impresión: elige tu impresora o «Guardar como PDF»' : `Descarga el reporte en ${FILE_LABEL[file]}`}
         >
-          {busy ? <Loader2 className="w-6 h-6 animate-spin" /> : file === 'pdf' || isLista ? <Printer className="w-6 h-6" /> : <Download className="w-6 h-6" />}
-          {file === 'pdf' || isLista ? 'Imprimir' : `Generar ${FILE_LABEL[file]}`}
+          {busy ? <Loader2 className="w-6 h-6 animate-spin" /> : file === 'pdf' ? <Printer className="w-6 h-6" /> : <Download className="w-6 h-6" />}
+          {file === 'pdf' ? 'Imprimir' : `Generar ${FILE_LABEL[file]}`}
         </button>
       </div>
 
+      {isLista && (
+        <div className={`${box} flex flex-wrap items-end gap-4 text-xs`}>
+          <div className="min-w-[220px]">
+            <label className={labelCls}>Filtrar por «Assigned to» (responsable)</label>
+            <select className={inputCls} value={listCfg.assignee} onChange={(e) => setListCfg({ ...listCfg, assignee: e.target.value })}>
+              <option value="All">Todos los responsables ({listAll.length} conflictos)</option>
+              {listAssignees.map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+          </div>
+          <div className="min-w-[200px]">
+            <label className={labelCls}>Filtrar por estatus de conflicto</label>
+            <select className={inputCls} value={listCfg.status} onChange={(e) => setListCfg({ ...listCfg, status: e.target.value })}>
+              <option value="All">Todos los estatus</option>
+              <option value="new">Nuevo (New)</option>
+              <option value="active">Activo (Active)</option>
+              <option value="reviewed">Revisado (Reviewed)</option>
+              <option value="approved">Aprobado (Approved)</option>
+              <option value="resolved">Resuelto (Resolved)</option>
+            </select>
+          </div>
+          <label className="flex items-center gap-2 font-semibold text-slate-700 pb-2">
+            <input type="checkbox" checked={listCfg.images} onChange={(e) => setListCfg({ ...listCfg, images: e.target.checked })} /> Incluir imagen vinculada al clash
+          </label>
+          <label className="flex items-center gap-2 font-semibold text-slate-700 pb-2">
+            <input type="checkbox" checked={listCfg.comments} onChange={(e) => setListCfg({ ...listCfg, comments: e.target.checked })} /> Incluir columna de comentarios
+          </label>
+          <span className="ml-auto pb-2 font-semibold text-blue-700">{filterList(listAll, listCfg).length} conflicto(s) en la lista</span>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 -mt-1">
         <span>
-          Vista previa: {REPORT_LABEL[type]}{isLista ? '' : ` · ${PAPERS[paper].label}`} · {isLista ? 'configuración propia' : pages ? `${pages} hoja${pages > 1 ? 's' : ''}` : '…'} · escala {Math.round(zoom * 100)}%{file === 'excel' || file === 'csv' ? ` · ${FILE_LABEL[file]} no usa tamaño de papel` : ''}
+          Vista previa: {REPORT_LABEL[type]} · {PAPERS[paper].label} · {pages ? `${pages} hoja${pages > 1 ? 's' : ''}` : '…'} · escala {Math.round(zoom * 100)}%{file === 'excel' || file === 'csv' ? ` · ${FILE_LABEL[file]} no usa tamaño de papel` : ''}
         </span>
       </div>
 
@@ -325,18 +358,6 @@ export function ReportsPanel() {
       <div ref={areaRef} className="rounded-xl border border-slate-300 bg-slate-200/70 p-4 overflow-auto max-h-[calc(100vh-330px)] min-h-[420px]">
         {loadErr ? (
           <div className="p-10 text-center text-red-600 text-sm">{loadErr}</div>
-        ) : isLista ? (
-          <div className="p-10 text-center text-slate-500 text-sm flex flex-col items-center gap-2">
-            <ListChecks className="w-10 h-10 text-blue-500" />
-            {tests ? (
-              <span>
-                <b>Lista de Reporte</b> de R{round?.number}: {tests.reduce((n, t) => n + t.results.length, 0)} interferencias con capturas.
-                <br />Pulsa <b>Imprimir</b> para abrirla con su configuración (filtros, vista previa y PDF).
-              </span>
-            ) : (
-              <span className="flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Cargando la ronda…</span>
-            )}
-          </div>
         ) : needsBase ? (
           <div className="p-10 text-center text-slate-500 text-sm">Elige la ronda con la que quieres comparar (versión anterior).</div>
         ) : !ready ? (
@@ -358,6 +379,8 @@ export function ReportsPanel() {
               <div ref={docRef}>
                 {type === 'ejecutivo' && tests ? (
                   <ExecutiveReportDocument {...meta} tests={tests} statusColors={PDF_STATUS} pageWidth={pageW} />
+                ) : isLista && model ? (
+                  <ListReportDocument model={model} meta={meta} pageWidth={pageW} list={filterList(listAll, listCfg)} cfg={listCfg} imgOf={(c) => c.imageUrl || generateClashSnapshotSvg(c)} />
                 ) : model ? (
                   <ReportDocument model={model} meta={meta} pageWidth={pageW} />
                 ) : null}
@@ -367,16 +390,6 @@ export function ReportsPanel() {
         )}
       </div>
 
-      {tests && tests[0] && (
-        <ClashListPdfModal
-          isOpen={lista}
-          onClose={() => setLista(false)}
-          clashes={tests.flatMap((t) => t.results)}
-          testName={tests.length === 1 ? tests[0].name : `${tests.length} tests`}
-          projectName={meta.projectName}
-          statusColors={STATUS_COLORS}
-        />
-      )}
     </div>
   );
 }
