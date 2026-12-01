@@ -814,6 +814,8 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
 
           {/* VISOR DE CONFLICTO a todo el ancho */}
           <section id="visor-conflicto" className="flex flex-col gap-2.5 scroll-mt-28">
+            {/* Encabezado del visor: en la plataforma solo aparece fuera de Modelos / Dividido (para poder regresar) */}
+            {(!renderModelsViewer || (visualMode !== 'models' && visualMode !== 'split')) && (
             {/* Bento Header for Visual View Switcher */}
             <div className="bg-white px-3.5 py-2.5 rounded-lg border border-slate-200 shadow-xs flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2">
@@ -892,6 +894,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
               </div>
               )}
             </div>
+            )}
 
             {/* View Containers based on visualMode */}
             {visualMode === 'models' && renderModelsViewer && (
