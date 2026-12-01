@@ -90,6 +90,7 @@ export const ExecutiveKpiBar: React.FC<ExecutiveKpiBarProps> = ({
 
         {/* Action Controls & Project Info */}
         <div className="flex items-center space-x-4 sm:space-x-6 flex-wrap gap-y-2">
+          {!platformMode && <>
           <div className="text-right hidden md:block">
             <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Current Test</p>
             <p className="text-xs font-mono font-medium text-slate-200 truncate max-w-[220px]">
@@ -115,6 +116,7 @@ export const ExecutiveKpiBar: React.FC<ExecutiveKpiBarProps> = ({
               ARC (106)
             </button>
           </div>
+          </>}
 
           {/* Hidden File Inputs for Individual Files and Whole Folder */}
           <input
@@ -192,14 +194,14 @@ export const ExecutiveKpiBar: React.FC<ExecutiveKpiBarProps> = ({
             <span>EXPORT CSV</span>
           </button>}
 
-          <button
+          {!platformMode && <button
             onClick={onResetFilters}
             className="flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded text-xs font-medium transition"
             title="Reset all filter dropdowns to default"
           >
             <Eraser className="w-3.5 h-3.5 text-slate-400" />
             <span className="hidden sm:inline">Reset</span>
-          </button>
+          </button>}
 
           <button
             onClick={onShowHelp}
