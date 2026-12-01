@@ -223,6 +223,10 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     setOverview(false);
     onSelectClash(c);
   };
+  // al seleccionar una interferencia las esferas se apagan solas (se pueden volver a prender con On)
+  useEffect(() => {
+    if (selectedClash && !overview) setSpheres(false);
+  }, [selectedClash?.id]);
 
   useEffect(() => {
     const v = viewerRef.current;
@@ -350,8 +354,9 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     const a = find(selectedClash.item1);
     const b = find(selectedClash.item2);
     v.highlight([a && { el: a, color: 0xef4444 }, b && { el: b, color: 0x22c55e }].filter(Boolean) as any, ghost && !!(a || b));
-    // con una ficha seleccionada las esferas se ocultan; solo se ve el punto si no hay elementos
-    v.setMarkers(!a && !b && posOf.get(selectedClash.id) ? markerList(selectedClash.id).filter((m) => m.id === selectedClash.id) : []);
+    // con una ficha seleccionada las esferas se apagan solas; el botón On las vuelve a mostrar
+    if (spheres) v.setMarkers(markerList(selectedClash.id));
+    else v.setMarkers(!a && !b && posOf.get(selectedClash.id) ? markerList(selectedClash.id).filter((m) => m.id === selectedClash.id) : []);
     if (a || b) {
       const box = new THREE.Box3();
       if (a) box.union(a.box);
@@ -367,6 +372,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
 
   const goOverview = (onlyPoints = !!(level || status || q)) => {
     setOverview(true);
+    setSpheres(true);
     const v = viewerRef.current;
     if (!v) return;
     const box = new THREE.Box3();
