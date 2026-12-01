@@ -120,12 +120,8 @@ namespace BIMLoading.WebToXml
             catch { return null; }
         }
 
-        private static readonly Dictionary<ModelItem, string> idCache = new Dictionary<ModelItem, string>();
         private static string ElementIdOf(ModelItem it)
         {
-            string r;
-            if (idCache.TryGetValue(it, out r)) return r;
-            r = null;
             try
             {
                 PropertyCategory pc = it.PropertyCategories.FindCategoryByDisplayName("Element ID") ?? it.PropertyCategories.FindCategoryByDisplayName("Id. de elemento");
@@ -135,40 +131,31 @@ namespace BIMLoading.WebToXml
                         if (p.Value == null) continue;
                         string s = p.Value.IsDisplayString ? p.Value.ToDisplayString() : p.Value.ToString();
                         if (s != null && s.StartsWith("DisplayString:")) s = s.Substring(14);
-                        if (!string.IsNullOrEmpty(s)) { r = s.Trim(); break; }
+                        if (!string.IsNullOrEmpty(s)) return s.Trim();
                     }
             }
             catch { }
-            idCache[it] = r;
-            return r;
+            return null;
         }
 
-        /// <summary>Objeto «elemento» al que pertenece una geometría (el primer antecesor con Element ID).</summary>
-        private static ModelItem OwnerOf(ModelItem it, Dictionary<ModelItem, ModelItem> cache)
+        /// <summary>Geometría a exportar con el «elemento» al que pertenece (el antecesor más cercano con Element ID).</summary>
+        private class GeoItem { public ModelItem Item; public ModelItem Owner; }
+
+        /// <summary>Recorre el árbol de arriba abajo (sin búsquedas repetidas): omite lo oculto y hereda el elemento.</summary>
+        private static void Walk(ModelItem it, ModelItem owner, List<GeoItem> outList, ref int visited)
         {
-            ModelItem r;
-            if (cache.TryGetValue(it, out r)) return r;
-            r = it;
-            int depth = 0;
-            for (ModelItem a = it; a != null && depth < 6; a = a.Parent, depth++)
-            {
-                ModelItem c;
-                if (a != it && cache.TryGetValue(a, out c) && c != a) { r = c; break; }
-                if (ElementIdOf(a) != null) { r = a; break; }
-            }
-            cache[it] = r;
-            return r;
+            if (it.IsHidden) return;
+            visited++;
+            if (Trace != null && visited % 5000 == 0) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " nodos " + visited + "\r\n");
+            if (ElementIdOf(it) != null) owner = it;
+            if (it.HasGeometry) { GeoItem g = new GeoItem(); g.Item = it; g.Owner = owner ?? it; outList.Add(g); }
+            foreach (ModelItem c in it.Children) Walk(c, owner, outList, ref visited);
         }
 
-        private static readonly Dictionary<ModelItem, bool> hidCache = new Dictionary<ModelItem, bool>();
-        private static bool Hidden(ModelItem it)
+        private sealed class RefEq : IEqualityComparer<ModelItem>
         {
-            if (it == null) return false;
-            bool h;
-            if (hidCache.TryGetValue(it, out h)) return h;
-            h = it.IsHidden || Hidden(it.Parent);
-            hidCache[it] = h;
-            return h;
+            public bool Equals(ModelItem a, ModelItem b) { return ReferenceEquals(a, b); }
+            public int GetHashCode(ModelItem o) { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o); }
         }
 
         // ------------------------------------------------------------------ ejecución
@@ -232,16 +219,21 @@ namespace BIMLoading.WebToXml
         {
             if (Trace != null) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " inicio\r\n");
             double scale = UnitConversion.ScaleFactor(doc.Units, Units.Meters);
-            idCache.Clear(); hidCache.Clear();
 
-            // elementos con geometría
-            List<ModelItem> geo = new List<ModelItem>();
-            IEnumerable<ModelItem> roots = onlySel ? (IEnumerable<ModelItem>)doc.CurrentSelection.SelectedItems : doc.Models.RootItems;
-            HashSet<ModelItem> seen = new HashSet<ModelItem>();
-            foreach (ModelItem r in roots)
-                foreach (ModelItem it in r.DescendantsAndSelf)
-                    if (it.HasGeometry && seen.Add(it) && !Hidden(it)) geo.Add(it);
-            if (Trace != null) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " geometrias " + geo.Count + "\r\n");
+            // elementos con geometría (recorrido de arriba abajo)
+            List<GeoItem> geo = new List<GeoItem>();
+            int visited = 0;
+            if (onlySel)
+            {
+                foreach (ModelItem r in doc.CurrentSelection.SelectedItems)
+                {
+                    bool hid = false; ModelItem own = null;
+                    for (ModelItem a2 = r.Parent; a2 != null; a2 = a2.Parent) { if (a2.IsHidden) hid = true; if (own == null && ElementIdOf(a2) != null) own = a2; }
+                    if (!hid) Walk(r, own, geo, ref visited);
+                }
+            }
+            else foreach (ModelItem r in doc.Models.RootItems) Walk(r, null, geo, ref visited);
+            if (Trace != null) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " geometrias " + geo.Count + " / nodos " + visited + "\r\n");
             if (geo.Count == 0) throw new Exception("No hay elementos visibles con geometría para exportar.");
 
             // origen: centro de la caja del modelo (redondeado al metro) → precisión float32 en los vértices
@@ -252,17 +244,16 @@ namespace BIMLoading.WebToXml
             col.Scale = scale; col.Ox = ox; col.Oy = oy; col.Oz = oz;
             List<Mat> mats = new List<Mat>();
             Dictionary<string, int> matIdx = new Dictionary<string, int>();
-            Dictionary<ModelItem, Elem> elems = new Dictionary<ModelItem, Elem>();
+            Dictionary<ModelItem, Elem> elems = new Dictionary<ModelItem, Elem>(new RefEq());
             List<Elem> order = new List<Elem>();
-            Dictionary<ModelItem, ModelItem> ownerCache = new Dictionary<ModelItem, ModelItem>();
             ComApi.InwOpState10 state = ComBridge.State;
 
             for (int gi = 0; gi < geo.Count; gi++)
             {
                 if (gi % 50 == 0 && !prog.Update((double)gi / geo.Count * 0.9)) return null;
                 if (Trace != null && gi % 1000 == 0) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " " + gi + "/" + geo.Count + "\r\n");
-                ModelItem it = geo[gi];
-                ModelItem owner = OwnerOf(it, ownerCache);
+                ModelItem it = geo[gi].Item;
+                ModelItem owner = geo[gi].Owner;
                 Elem e;
                 if (!elems.TryGetValue(owner, out e))
                 {
