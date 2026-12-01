@@ -169,6 +169,8 @@ namespace BIMLoading.WebToXml
             public Progress Prog;
             public int Visited, Geometries, ExpectedGeo = 0;
             public long FragSeen, FragUsed;
+            public Dictionary<string, Prim> Targets = new Dictionary<string, Prim>();
+            public List<PathRec> Recs = new List<PathRec>();
             public bool Cancel;
             public string Source;
         }
@@ -198,7 +200,7 @@ namespace BIMLoading.WebToXml
             x.Visited++;
             if (x.Visited % 500 == 0)
             {
-                double f = x.ExpectedGeo > 0 ? Math.Min(0.9, 0.9 * x.Geometries / x.ExpectedGeo) : Math.Min(0.9, x.Visited / (x.Visited + 20000.0));
+                double f = Math.Min(0.3, 0.3 * x.Visited / (x.Visited + 20000.0));
                 if (!x.Prog.Update(f)) { x.Cancel = true; return; }
                 if (x.Visited % 20000 == 0) { GC.Collect(); GC.WaitForPendingFinalizers(); }
                 if (Trace != null && x.Visited % 10000 == 0) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " nodos " + x.Visited + " geo " + x.Geometries + " frag " + x.FragSeen + "/" + x.FragUsed + " tri " + x.Col.Triangles + "\r\n");
@@ -239,30 +241,71 @@ namespace BIMLoading.WebToXml
             }
             Prim p;
             if (!e.Prims.TryGetValue(mi, out p)) { p = new Prim(); p.Material = mi; e.Prims[mi] = p; }
-            x.Col.Target = p;
-
+            // 1.ª pasada: solo se registra (la geometría se genera después, una vez por geometría compartida)
             ComApi.InwOaPath path = ComBridge.ToInwOaPath(it);
-            Array pathData = (Array)(object)path.ArrayData;
-            object frags = path.Fragments();
-            foreach (ComApi.InwOaFragment3 frag in (System.Collections.IEnumerable)frags)
+            string key = PathKey(path);
+            if (x.Targets.ContainsKey(key)) { FreeCom(path); return; }
+            x.Targets[key] = p;
+            PathRec r = new PathRec(); r.Key = key; r.Path = path;
+            x.Recs.Add(r);
+        }
+
+        private class PathRec { public string Key; public ComApi.InwOaPath Path; }
+
+        private static string PathKey(ComApi.InwOaPath path)
+        {
+            Array a = (Array)(object)path.ArrayData;
+            StringBuilder b = new StringBuilder();
+            int lb = a.GetLowerBound(0);
+            for (int i = 0; i < a.Length; i++) { if (i > 0) b.Append(','); b.Append(Convert.ToString(a.GetValue(lb + i), CultureInfo.InvariantCulture)); }
+            return b.ToString();
+        }
+
+        /// <summary>
+        /// 2.ª pasada: genera los triángulos. En Navisworks, los fragmentos de una geometría compartida (instancias)
+        /// se devuelven todos juntos; se procesan de una vez y se asigna cada uno a su elemento (evita N²).
+        /// </summary>
+        private static bool GenerateAll(Ctx x)
+        {
+            HashSet<string> covered = new HashSet<string>();
+            List<string> now = new List<string>();
+            for (int i = 0; i < x.Recs.Count; i++)
             {
-                x.FragSeen++;
-                ComApi.InwOaPath fp = frag.path;
-                Array fd = (Array)(object)fp.ArrayData;
-                FreeCom(fp);
-                if (SamePath(fd, pathData)) // el fragmento pertenece a esta instancia
+                PathRec r = x.Recs[i];
+                if (i % 200 == 0)
                 {
-                    ComApi.InwLTransform3f3 lt = (ComApi.InwLTransform3f3)(object)frag.GetLocalToWorldMatrix();
-                    Array mx = (Array)(object)lt.Matrix;
-                    for (int k = 0; k < 16; k++) x.Col.M[k] = Convert.ToDouble(mx.GetValue(mx.GetLowerBound(0) + k));
-                    FreeCom(lt);
-                    x.FragUsed++;
-                    frag.GenerateSimplePrimitives(ComApi.nwEVertexProperty.eNORMAL, x.Col);
+                    if (!x.Prog.Update(0.3 + 0.6 * i / x.Recs.Count)) { x.Cancel = true; return false; }
+                    if (Trace != null && i % 5000 == 0) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " geometria " + i + "/" + x.Recs.Count + " frag " + x.FragSeen + "/" + x.FragUsed + " tri " + x.Col.Triangles + "\r\n");
                 }
-                FreeCom(frag);
+                if (covered.Contains(r.Key)) { FreeCom(r.Path); r.Path = null; continue; }
+                now.Clear();
+                object frags = r.Path.Fragments();
+                foreach (ComApi.InwOaFragment3 frag in (System.Collections.IEnumerable)frags)
+                {
+                    x.FragSeen++;
+                    ComApi.InwOaPath fp = frag.path;
+                    string fk = PathKey(fp);
+                    FreeCom(fp);
+                    Prim t;
+                    if (!covered.Contains(fk) && x.Targets.TryGetValue(fk, out t)) // instancia visible aún sin generar
+                    {
+                        ComApi.InwLTransform3f3 lt = (ComApi.InwLTransform3f3)(object)frag.GetLocalToWorldMatrix();
+                        Array mx = (Array)(object)lt.Matrix;
+                        for (int k = 0; k < 16; k++) x.Col.M[k] = Convert.ToDouble(mx.GetValue(mx.GetLowerBound(0) + k));
+                        FreeCom(lt);
+                        x.Col.Target = t;
+                        x.FragUsed++;
+                        frag.GenerateSimplePrimitives(ComApi.nwEVertexProperty.eNORMAL, x.Col);
+                        now.Add(fk);
+                    }
+                    FreeCom(frag);
+                }
+                FreeCom(frags);
+                FreeCom(r.Path); r.Path = null;
+                covered.Add(r.Key);
+                foreach (string k in now) covered.Add(k);
             }
-            FreeCom(frags);
-            FreeCom(path);
+            return true;
         }
 
         // ------------------------------------------------------------------ ejecución
@@ -358,6 +401,8 @@ namespace BIMLoading.WebToXml
                     Walk(r, null, x);
                     if (x.Cancel) return null;
                 }
+            if (Trace != null) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " fin recorrido: nodos " + x.Visited + " geo " + x.Geometries + "\r\n");
+            if (!GenerateAll(x)) return null;
             if (Trace != null) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " fin geometria: nodos " + x.Visited + " geo " + x.Geometries + "\r\n");
             if (x.Geometries == 0) throw new Exception("No hay elementos visibles con geometría para exportar.");
             List<Elem> order = x.Order;
