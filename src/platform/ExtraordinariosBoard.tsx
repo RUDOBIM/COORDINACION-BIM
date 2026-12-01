@@ -320,8 +320,8 @@ function ExtraDrawer({
         </div>
         <button onClick={onClose} className="p-1 rounded hover:bg-slate-800" title="Plegar"><PanelRightClose className="w-5 h-5" /></button>
       </div>
-      <div className="flex-1 overflow-auto p-4 flex flex-col gap-3">
-        <div className="relative rounded-lg border bg-slate-100 overflow-hidden aspect-[16/10]">
+      <div className="flex-1 overflow-auto p-4 flex flex-col gap-3 [&>*]:shrink-0">
+        <div className="relative shrink-0 rounded-lg border bg-slate-100 overflow-hidden aspect-[16/10]">
           {img ? <img src={img} alt="" className="w-full h-full object-contain" /> : <div className="w-full h-full flex items-center justify-center text-slate-400"><Loader2 className="w-5 h-5 animate-spin" /></div>}
           {img && (
             <button onClick={() => onBig(img)} className="absolute bottom-2 right-2 bg-slate-900/85 text-white text-xs rounded px-2 py-1 flex items-center gap-1"><Maximize2 className="w-3.5 h-3.5" /> Ver grande</button>
