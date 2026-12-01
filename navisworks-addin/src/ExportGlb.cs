@@ -75,6 +75,8 @@ namespace BIMLoading.WebToXml
                 World(v1, out ax, out ay, out az);
                 World(v2, out bx, out by, out bz);
                 World(v3, out cx, out cy, out cz);
+                // libera los vértices COM de inmediato (si no, Navisworks se vuelve cada vez más lento)
+                FreeCom(v1); FreeCom(v2); FreeCom(v3);
                 // normal de la cara
                 double ux = bx - ax, uy = by - ay, uz = bz - az, wx = cx - ax, wy = cy - ay, wz = cz - az;
                 double nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
@@ -101,9 +103,9 @@ namespace BIMLoading.WebToXml
                 return i;
             }
 
-            public void Line(ComApi.InwSimpleVertex v1, ComApi.InwSimpleVertex v2) { }
-            public void Point(ComApi.InwSimpleVertex v1) { }
-            public void SnapPoint(ComApi.InwSimpleVertex v1) { }
+            public void Line(ComApi.InwSimpleVertex v1, ComApi.InwSimpleVertex v2) { FreeCom(v1); FreeCom(v2); }
+            public void Point(ComApi.InwSimpleVertex v1) { FreeCom(v1); }
+            public void SnapPoint(ComApi.InwSimpleVertex v1) { FreeCom(v1); }
         }
 
         // ------------------------------------------------------------------ propiedades
@@ -197,6 +199,7 @@ namespace BIMLoading.WebToXml
             {
                 double f = x.ExpectedGeo > 0 ? Math.Min(0.9, 0.9 * x.Geometries / x.ExpectedGeo) : Math.Min(0.9, x.Visited / (x.Visited + 20000.0));
                 if (!x.Prog.Update(f)) { x.Cancel = true; return; }
+                if (x.Visited % 20000 == 0) { GC.Collect(); GC.WaitForPendingFinalizers(); }
                 if (Trace != null && x.Visited % 10000 == 0) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " nodos " + x.Visited + " geo " + x.Geometries + "\r\n");
             }
             if (owner == null)
