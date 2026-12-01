@@ -147,7 +147,7 @@ export function TransmittalPanel() {
 
   return (
     <div className="max-w-[1500px] mx-auto p-4 sm:p-6 flex flex-col gap-4" onClick={() => setMenu(null)}>
-      <div className="bg-white rounded-xl border p-5">
+      <div className="bg-white rounded-xl border p-5 min-h-[calc(100vh-150px)] flex flex-col">
         <h1 className="text-2xl font-semibold text-slate-800">Transmittal</h1>
         <p className="text-xs text-slate-500 mt-1">Envío formal de archivos de cada ronda (desde la carpeta de OneDrive del proyecto) con registro de quién lo vio y descargó.</p>
 
@@ -168,7 +168,7 @@ export function TransmittalPanel() {
           </div>
         </div>
 
-        <div className="mt-4 border rounded-lg overflow-auto">
+        <div className="mt-4 border rounded-lg overflow-auto flex-1 min-h-[420px]">
           {data === null ? (
             <div className="p-10 flex justify-center text-slate-400"><Loader2 className="w-5 h-5 animate-spin" /></div>
           ) : !rows.length ? (
