@@ -1,132 +1,271 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
-import 'leaflet.markercluster/dist/MarkerCluster.css';
-import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
 import type { Project } from './types';
 import { weatherAt, weatherText, type Weather } from './geo';
-import { Cloud, CloudDrizzle, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun, Droplets, Loader2, Maximize2, Minimize2, Sun, Wind, LocateFixed } from 'lucide-react';
+import { Cloud, CloudDrizzle, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun, Droplets, Loader2, Maximize2, Minimize2, Sun, Wind, LocateFixed, Map as MapIcon, Satellite, Box } from 'lucide-react';
 
-// leaflet.markercluster (UMD) necesita «L» global
-let clusterReady: Promise<void> | null = null;
-function loadCluster() {
-  if (!clusterReady) {
-    (window as any).L = L;
-    clusterReady = import('leaflet.markercluster').then(() => undefined);
+// ---------------------------------------------------------------- mapa 3D (CesiumJS, sin Cesium ion)
+type CesiumNS = typeof import('cesium');
+let cesiumP: Promise<CesiumNS> | null = null;
+function loadCesium(): Promise<CesiumNS> {
+  if (!cesiumP) {
+    (window as any).CESIUM_BASE_URL = new URL('cesium/', document.baseURI).href;
+    cesiumP = Promise.all([import('cesium'), import('cesium/Build/Cesium/Widgets/widgets.css')]).then(([C]) => {
+      C.Ion.defaultAccessToken = ''; // sin Cesium ion (uso comercial libre)
+      return C;
+    });
   }
-  return clusterReady;
+  return cesiumP;
 }
 
-const pin = (active: boolean) =>
-  L.divIcon({
-    className: '',
-    iconSize: [26, 34],
-    iconAnchor: [13, 32],
-    html: `<svg width="26" height="34" viewBox="0 0 26 34"><path d="M13 1C6.4 1 1 6.2 1 12.7 1 21.6 13 33 13 33s12-11.4 12-20.3C25 6.2 19.6 1 13 1z" fill="${active ? '#f97316' : '#0f6cbd'}" stroke="#fff" stroke-width="2"/><circle cx="13" cy="12.5" r="4.6" fill="#fff"/></svg>`,
-  });
+// imágenes de los pines dibujadas en canvas (Cesium no decodifica SVG como imagen de billboard)
+const imgCache = new Map<string, HTMLCanvasElement>();
+function pinImg(active: boolean): HTMLCanvasElement {
+  const k = 'pin' + active;
+  let c = imgCache.get(k);
+  if (c) return c;
+  c = document.createElement('canvas');
+  c.width = 30; c.height = 40;
+  const g = c.getContext('2d')!;
+  g.scale(30 / 26, 40 / 34);
+  const p = new Path2D('M13 1C6.4 1 1 6.2 1 12.7 1 21.6 13 33 13 33s12-11.4 12-20.3C25 6.2 19.6 1 13 1z');
+  g.fillStyle = active ? '#f97316' : '#0f6cbd';
+  g.fill(p);
+  g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke(p);
+  g.beginPath(); g.arc(13, 12.5, 4.6, 0, Math.PI * 2); g.fillStyle = '#fff'; g.fill();
+  imgCache.set(k, c);
+  return c;
+}
+function clusterImg(n: number): HTMLCanvasElement {
+  const k = 'cl' + n;
+  let c = imgCache.get(k);
+  if (c) return c;
+  c = document.createElement('canvas');
+  c.width = 40; c.height = 40;
+  const g = c.getContext('2d')!;
+  g.beginPath(); g.arc(20, 20, 18, 0, Math.PI * 2); g.fillStyle = 'rgba(15,108,189,0.35)'; g.fill();
+  g.beginPath(); g.arc(20, 20, 13, 0, Math.PI * 2); g.fillStyle = '#0f6cbd'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke();
+  g.fillStyle = '#fff'; g.font = 'bold 13px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), 20, 21);
+  imgCache.set(k, c);
+  return c;
+}
 
-/** Mapa con la ubicación de los proyectos (agrupados cuando están cerca). */
+type Base = 'calles' | 'satelite';
+const BASE_KEY = 'bl-hub-mapa';
+
+/** Globo 3D con la ubicación de los proyectos (agrupados cuando están cerca). */
 export function ProjectsMap({ projects, selected, onSelect }: { projects: Project[]; selected: string | null; onSelect: (id: string) => void }) {
   const host = useRef<HTMLDivElement>(null);
-  const map = useRef<L.Map | null>(null);
-  const layer = useRef<L.LayerGroup | null>(null);
-  const markers = useRef(new Map<string, L.Marker>());
+  const C = useRef<CesiumNS | null>(null);
+  const viewer = useRef<any>(null);
+  const ds = useRef<any>(null);
+  const [ready, setReady] = useState(false);
+  const [err, setErr] = useState('');
   const [full, setFull] = useState(false);
+  const [base, setBase] = useState<Base>(() => {
+    try {
+      return (localStorage.getItem(BASE_KEY) as Base) || 'calles';
+    } catch {
+      return 'calles';
+    }
+  });
   const located = projects.filter((p) => p.lat != null && p.lng != null);
+  const selRef = useRef(onSelect);
+  selRef.current = onSelect;
 
+  // visor
   useEffect(() => {
-    const m = L.map(host.current!, { zoomControl: true, attributionControl: true, worldCopyJump: true }).setView([23.6, -102.5], 4);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      subdomains: 'abcd',
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>',
-    }).addTo(m);
-    map.current = m;
+    let alive = true;
+    loadCesium()
+      .then((Cs) => {
+        if (!alive || !host.current) return;
+        C.current = Cs;
+        const v = new Cs.Viewer(host.current, {
+          baseLayer: false,
+          baseLayerPicker: false,
+          geocoder: false,
+          homeButton: false,
+          sceneModePicker: true,
+          navigationHelpButton: false,
+          animation: false,
+          timeline: false,
+          fullscreenButton: false,
+          infoBox: false,
+          selectionIndicator: false,
+          requestRenderMode: true,
+        });
+        v.scene.globe.baseColor = Cs.Color.fromCssColorString('#cfe3f3');
+        v.scene.skyAtmosphere.show = true;
+        (v.cesiumWidget.creditContainer as HTMLElement).style.fontSize = '9px';
+        viewer.current = v;
+        setBaseLayer(base);
+        v.camera.setView({ destination: Cs.Cartesian3.fromDegrees(-100, 22, 6500000) });
+        // clic en un pin → seleccionar proyecto; clic en un grupo → acercar
+        const h = new Cs.ScreenSpaceEventHandler(v.scene.canvas);
+        h.setInputAction((e: any) => {
+          const pk = v.scene.pick(e.position);
+          const ent = pk?.id;
+          if (Array.isArray(ent) && ent.length) {
+            v.flyTo(ent, { duration: 1.2, offset: new Cs.HeadingPitchRange(0, -Math.PI / 2.4, 0) });
+          } else if (ent?.properties?.pid) selRef.current(ent.properties.pid.getValue());
+        }, Cs.ScreenSpaceEventType.LEFT_CLICK);
+        h.setInputAction((e: any) => {
+          const pk = v.scene.pick(e.endPosition);
+          v.scene.canvas.style.cursor = pk?.id ? 'pointer' : '';
+        }, Cs.ScreenSpaceEventType.MOUSE_MOVE);
+        setReady(true);
+      })
+      .catch((e) => setErr('No se pudo cargar el mapa 3D: ' + e.message));
     return () => {
-      m.remove();
-      map.current = null;
+      alive = false;
+      viewer.current?.destroy();
+      viewer.current = null;
     };
   }, []);
 
-  // marcadores
+  const setBaseLayer = (b: Base) => {
+    const Cs = C.current;
+    const v = viewer.current;
+    if (!Cs || !v) return;
+    v.imageryLayers.removeAll();
+    const prov =
+      b === 'satelite'
+        ? new Cs.UrlTemplateImageryProvider({
+            url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+            maximumLevel: 19,
+            credit: new Cs.Credit('Imágenes © Esri, Maxar, Earthstar Geographics'),
+          })
+        : new Cs.UrlTemplateImageryProvider({
+            url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+            subdomains: ['a', 'b', 'c', 'd'],
+            maximumLevel: 19,
+            credit: new Cs.Credit('© OpenStreetMap © CARTO'),
+          });
+    v.imageryLayers.addImageryProvider(prov);
+    v.scene.requestRender();
+  };
   useEffect(() => {
-    let alive = true;
-    loadCluster().then(() => {
-      const m = map.current;
-      if (!alive || !m) return;
-      layer.current?.remove();
-      markers.current.clear();
-      const g = (L as any).markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 45 }) as L.LayerGroup;
-      for (const p of located) {
-        const mk = L.marker([p.lat!, p.lng!], { icon: pin(p.id === selected), title: p.name });
-        mk.bindTooltip(`<b>${esc(p.name)}</b>${p.address ? '<br/>' + esc(p.address) : ''}`, { direction: 'top', offset: [0, -30] });
-        mk.on('click', () => onSelect(p.id));
-        g.addLayer(mk);
-        markers.current.set(p.id, mk);
-      }
-      g.addTo(m);
-      layer.current = g;
-      fitAll();
-    });
-    return () => {
-      alive = false;
-    };
-  }, [projects.map((p) => p.id + p.lat + p.lng).join('|')]);
+    setBaseLayer(base);
+    try {
+      localStorage.setItem(BASE_KEY, base);
+    } catch {
+      /* sin almacenamiento */
+    }
+  }, [base, ready]);
 
-  // proyecto activo
+  // pines
   useEffect(() => {
-    markers.current.forEach((mk, id) => mk.setIcon(pin(id === selected)));
-  }, [selected, projects]);
+    const Cs = C.current;
+    const v = viewer.current;
+    if (!ready || !Cs || !v) return;
+    if (ds.current) v.dataSources.remove(ds.current, true);
+    const d = new Cs.CustomDataSource('proyectos');
+    for (const p of located) {
+      d.entities.add({
+        id: 'p-' + p.id,
+        name: p.name,
+        position: Cs.Cartesian3.fromDegrees(p.lng!, p.lat!),
+        properties: { pid: p.id },
+        billboard: {
+          image: pinImg(p.id === selected),
+          verticalOrigin: Cs.VerticalOrigin.BOTTOM,
+          heightReference: Cs.HeightReference.CLAMP_TO_GROUND,
+          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        },
+        label: {
+          text: p.name,
+          font: '600 12px sans-serif',
+          fillColor: Cs.Color.fromCssColorString('#0f172a'),
+          outlineColor: Cs.Color.WHITE,
+          outlineWidth: 3,
+          style: Cs.LabelStyle.FILL_AND_OUTLINE,
+          verticalOrigin: Cs.VerticalOrigin.TOP,
+          pixelOffset: new Cs.Cartesian2(0, 4),
+          distanceDisplayCondition: new Cs.DistanceDisplayCondition(0, 400000),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        },
+      });
+    }
+    d.clustering.enabled = true;
+    d.clustering.pixelRange = 45;
+    d.clustering.minimumClusterSize = 2;
+    d.clustering.clusterEvent.addEventListener((entities: any[], cl: any) => {
+      cl.label.show = false;
+      cl.billboard.show = true;
+      cl.billboard.id = cl.label.id;
+      cl.billboard.image = clusterImg(entities.length);
+      cl.billboard.verticalOrigin = Cs.VerticalOrigin.CENTER;
+      cl.billboard.disableDepthTestDistance = Number.POSITIVE_INFINITY;
+    });
+    v.dataSources.add(d);
+    ds.current = d;
+    fitAll();
+  }, [ready, projects.map((p) => p.id + p.lat + p.lng).join('|')]);
+
+  // proyecto activo: color del pin y vuelo hacia él
+  useEffect(() => {
+    const Cs = C.current;
+    const v = viewer.current;
+    if (!ready || !Cs || !v || !ds.current) return;
+    for (const p of located) {
+      const e = ds.current.entities.getById('p-' + p.id);
+      if (e) e.billboard.image = pinImg(p.id === selected);
+    }
+    const p = located.find((x) => x.id === selected);
+    if (p) v.camera.flyTo({ destination: Cs.Cartesian3.fromDegrees(p.lng!, p.lat! - 0.012, 1800), orientation: { heading: 0, pitch: Cs.Math.toRadians(-50), roll: 0 }, duration: 1.6 });
+    v.scene.requestRender();
+  }, [selected, ready]);
 
   useEffect(() => {
     setTimeout(() => {
-      map.current?.invalidateSize();
-      fitAll();
-    }, 80);
+      viewer.current?.resize();
+      viewer.current?.scene.requestRender();
+    }, 60);
   }, [full]);
 
   const fitAll = () => {
-    const m = map.current;
-    if (!m || !located.length) return;
-    if (located.length === 1) m.setView([located[0].lat!, located[0].lng!], 12);
-    else m.fitBounds(L.latLngBounds(located.map((p) => [p.lat!, p.lng!] as [number, number])), { padding: [40, 40], maxZoom: 12 });
+    const Cs = C.current;
+    const v = viewer.current;
+    if (!Cs || !v || !located.length) return;
+    const lats = located.map((p) => p.lat!), lngs = located.map((p) => p.lng!);
+    const pad = 0.6;
+    v.camera.flyTo({
+      destination: Cs.Rectangle.fromDegrees(Math.min(...lngs) - pad, Math.min(...lats) - pad, Math.max(...lngs) + pad, Math.max(...lats) + pad),
+      duration: 1.4,
+    });
   };
 
-  const card = (
+  const tab = (on: boolean) => `flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold ${on ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`;
+  return (
     <div className={full ? 'fixed inset-4 z-[300] bg-white rounded-xl shadow-2xl border flex flex-col' : 'bg-white rounded-lg border flex flex-col'}>
-      <div className="flex items-center justify-between px-4 py-2.5 border-b">
-        <h3 className="text-sm font-semibold text-slate-800">Mis proyectos</h3>
+      <div className="flex items-center justify-between px-4 py-2 border-b gap-2">
+        <h3 className="text-sm font-semibold text-slate-800 flex items-center gap-1.5"><Box className="w-4 h-4 text-sky-600" /> Mis proyectos</h3>
         <div className="flex items-center gap-1">
+          <button onClick={() => setBase('calles')} className={tab(base === 'calles')}><MapIcon className="w-3.5 h-3.5" /> Calles</button>
+          <button onClick={() => setBase('satelite')} className={tab(base === 'satelite')}><Satellite className="w-3.5 h-3.5" /> Satélite</button>
+          <span className="w-px h-4 bg-slate-200 mx-1" />
           <button onClick={fitAll} className="p-1.5 rounded hover:bg-slate-100 text-slate-500" title="Ver todos los proyectos"><LocateFixed className="w-4 h-4" /></button>
           <button onClick={() => setFull(!full)} className="p-1.5 rounded hover:bg-slate-100 text-slate-500" title={full ? 'Restaurar' : 'Pantalla completa'}>
             {full ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
         </div>
       </div>
-      <div className="relative flex-1 p-2">
-        <div ref={host} className={full ? 'w-full h-full rounded' : 'w-full h-[300px] rounded'} />
-        {!located.length && (
+      <div className={'relative p-2 ' + (full ? 'flex-1' : '')}>
+        <div ref={host} className={(full ? 'w-full h-full' : 'w-full h-[320px]') + ' rounded overflow-hidden bl-cesium'} />
+        {!ready && !err && (
+          <div className="absolute inset-2 flex items-center justify-center text-slate-400 text-xs gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Cargando mapa 3D…</div>
+        )}
+        {err && <div className="absolute inset-2 flex items-center justify-center text-xs text-red-600 text-center px-4">{err}</div>}
+        {ready && !located.length && (
           <div className="absolute inset-2 flex items-center justify-center pointer-events-none">
             <div className="bg-white/90 rounded px-3 py-2 text-xs text-slate-500 shadow">Agrega la dirección de tus proyectos para verlos en el mapa.</div>
           </div>
         )}
       </div>
+      <div className="px-4 pb-2 text-[10px] text-slate-400">Arrastra para girar · clic derecho o rueda para acercar · Ctrl + arrastre para inclinar</div>
     </div>
-  );
-  return full ? (
-    <>
-      <div className="bg-white rounded-lg border h-[350px]" />
-      {createPortal(card, document.body)}
-    </>
-  ) : (
-    card
   );
 }
 
-function esc(s: string) {
-  return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-}
 
 export function WeatherIcon({ code, className }: { code: number; className?: string }) {
   const I =
