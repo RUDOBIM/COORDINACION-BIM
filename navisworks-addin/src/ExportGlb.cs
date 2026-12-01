@@ -168,6 +168,7 @@ namespace BIMLoading.WebToXml
             public List<Elem> Order = new List<Elem>();
             public Progress Prog;
             public int Visited, Geometries, ExpectedGeo = 0;
+            public long FragSeen, FragUsed;
             public bool Cancel;
             public string Source;
         }
@@ -200,7 +201,7 @@ namespace BIMLoading.WebToXml
                 double f = x.ExpectedGeo > 0 ? Math.Min(0.9, 0.9 * x.Geometries / x.ExpectedGeo) : Math.Min(0.9, x.Visited / (x.Visited + 20000.0));
                 if (!x.Prog.Update(f)) { x.Cancel = true; return; }
                 if (x.Visited % 20000 == 0) { GC.Collect(); GC.WaitForPendingFinalizers(); }
-                if (Trace != null && x.Visited % 10000 == 0) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " nodos " + x.Visited + " geo " + x.Geometries + "\r\n");
+                if (Trace != null && x.Visited % 10000 == 0) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " nodos " + x.Visited + " geo " + x.Geometries + " frag " + x.FragSeen + "/" + x.FragUsed + " tri " + x.Col.Triangles + "\r\n");
             }
             if (owner == null)
             {
@@ -245,6 +246,7 @@ namespace BIMLoading.WebToXml
             object frags = path.Fragments();
             foreach (ComApi.InwOaFragment3 frag in (System.Collections.IEnumerable)frags)
             {
+                x.FragSeen++;
                 ComApi.InwOaPath fp = frag.path;
                 Array fd = (Array)(object)fp.ArrayData;
                 FreeCom(fp);
@@ -254,6 +256,7 @@ namespace BIMLoading.WebToXml
                     Array mx = (Array)(object)lt.Matrix;
                     for (int k = 0; k < 16; k++) x.Col.M[k] = Convert.ToDouble(mx.GetValue(mx.GetLowerBound(0) + k));
                     FreeCom(lt);
+                    x.FragUsed++;
                     frag.GenerateSimplePrimitives(ComApi.nwEVertexProperty.eNORMAL, x.Col);
                 }
                 FreeCom(frag);
