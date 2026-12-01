@@ -13,6 +13,11 @@ export interface Project {
   disciplines: string[];
   archive_folder?: string | null;
   logo_path?: string | null;
+  project_type?: string | null;
+  center?: string | null;
+  address?: string | null;
+  lat?: number | null;
+  lng?: number | null;
   created_at: string;
 }
 
