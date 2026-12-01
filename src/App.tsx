@@ -641,10 +641,9 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
             />
           </div>
         ) : (
-          /* Two Columns Bento Grid Workspace */
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-          {/* LEFT COLUMN: Data Panel (Slicers, Selected Test summary, Clash Table, Item 1 / 2 Inspection / Image Tab) */}
-          <section className="lg:col-span-7 flex flex-col gap-3">
+          /* Single column workspace: filtros + gráficas → visor a todo el ancho → resumen, lista e inspección */
+          <div className="flex flex-col gap-3">
+          <section className="flex flex-col gap-3">
             {tests.length === 0 && (
               <div className="bg-white rounded-lg border-2 border-dashed border-slate-300 p-6 text-center shadow-xs flex flex-col items-center justify-center">
                 <div className="w-12 h-12 rounded-full bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 mb-3 shadow-xs">
@@ -771,55 +770,11 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                 />
               )}
 
-              {/* Selected Test Summary Breakdown Table */}
-              {currentTest && (
-                <SummaryTestTable
-                  summary={currentTest.summary}
-                  activeStatusFilter={filters.clashStatus}
-                  onSelectStatus={(status) => handleFilterChange('clashStatus', status)}
-                />
-              )}
             </div>
-
-            {/* Main Clash Table */}
-            <MainClashTable
-              clashes={filteredClashes}
-              selectedClash={selectedClash}
-              onSelectClash={handleSelectClash}
-              activeViewTab={activeViewTab}
-              setActiveViewTab={setActiveViewTab}
-              onOpenImageModal={() => setIsImageModalOpen(true)}
-              statusColors={STATUS_COLORS}
-            />
-
-            {/* Bottom Inspection View: Item 1 & Item 2 OR Comments Panel OR Viewpoint Image */}
-            {activeViewTab === 'items' && (
-              <ItemInspectionPanel
-                clash={selectedClash}
-                onOpenImageModal={() => setIsImageModalOpen(true)}
-                onShowViewpointTab={() => {
-                  setActiveViewTab('image');
-                  setVisualMode('viewpoint');
-                }}
-              />
-            )}
-            {activeViewTab === 'comments' && (
-              <CommentsPanel clash={selectedClash} onAddComment={handleAddComment} />
-            )}
-            {activeViewTab === 'image' && (
-              <div className="h-[460px]">
-                <ClashViewpointPanel
-                  clash={selectedClash}
-                  statusColors={STATUS_COLORS}
-                  onOpenFolderUpload={() => folderInputRef.current?.click()}
-                  onOpenVolumeModal={() => setIsImageModalOpen(true)}
-                />
-              </div>
-            )}
           </section>
 
-          {/* RIGHT COLUMN: Visual Panel with Toggle between Viewpoint Image and 3D Coordinates */}
-          <section className="lg:col-span-5 flex flex-col gap-2.5 sticky top-3">
+          {/* VISOR DE CONFLICTO a todo el ancho */}
+          <section id="visor-conflicto" className="flex flex-col gap-2.5 scroll-mt-28">
             {/* Bento Header for Visual View Switcher */}
             <div className="bg-white px-3.5 py-2.5 rounded-lg border border-slate-200 shadow-xs flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2">
@@ -828,7 +783,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                   Visor de Conflicto
                 </span>
                 {selectedClash && (
-                  <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 truncate max-w-[130px]">
+                  <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 truncate max-w-[260px]">
                     {selectedClash.name}
                   </span>
                 )}
@@ -896,7 +851,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
 
             {/* View Containers based on visualMode */}
             {visualMode === 'viewpoint' && (
-              <div className="h-[640px] w-full">
+              <div className="h-[78vh] min-h-[560px] w-full">
                 <ClashViewpointPanel
                   clash={selectedClash}
                   statusColors={STATUS_COLORS}
@@ -907,7 +862,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
             )}
 
             {visualMode === 'ifc' && (
-              <div className="h-[640px] w-full">
+              <div className="h-[78vh] min-h-[560px] w-full">
                 <IFCViewerPanel
                   tests={tests}
                   activeTestName={filters.testName || activeTestName}
@@ -926,7 +881,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
             )}
 
             {visualMode === 'pointcloud' && (
-              <div className="h-[640px] w-full">
+              <div className="h-[78vh] min-h-[560px] w-full">
                 <PointMapViewer3D
                   clashes={filteredClashes}
                   selectedClash={selectedClash}
@@ -937,8 +892,8 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
             )}
 
             {visualMode === 'split' && (
-              <div className="flex flex-col gap-3">
-                <div className="h-[340px] w-full">
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                <div className="h-[70vh] min-h-[480px] w-full">
                   <ClashViewpointPanel
                     clash={selectedClash}
                     statusColors={STATUS_COLORS}
@@ -946,7 +901,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                     onOpenVolumeModal={() => setIsImageModalOpen(true)}
                   />
                 </div>
-                <div className="h-[340px] w-full">
+                <div className="h-[70vh] min-h-[480px] w-full">
                   <IFCViewerPanel
                     tests={tests}
                     activeTestName={filters.testName || activeTestName}
@@ -962,6 +917,56 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                     }}
                   />
                 </div>
+              </div>
+            )}
+          </section>
+
+          {/* RESUMEN, LISTA DE INTERFERENCIAS E INSPECCIÓN */}
+          <section className="flex flex-col gap-3">
+            <div className="flex flex-col gap-2.5">
+              {/* Selected Test Summary Breakdown Table */}
+              {currentTest && (
+                <SummaryTestTable
+                  summary={currentTest.summary}
+                  activeStatusFilter={filters.clashStatus}
+                  onSelectStatus={(status) => handleFilterChange('clashStatus', status)}
+                />
+              )}
+            </div>
+
+            {/* Main Clash Table */}
+            <MainClashTable
+              clashes={filteredClashes}
+              selectedClash={selectedClash}
+              onSelectClash={handleSelectClash}
+              activeViewTab={activeViewTab}
+              setActiveViewTab={setActiveViewTab}
+              onOpenImageModal={() => setIsImageModalOpen(true)}
+              statusColors={STATUS_COLORS}
+            />
+
+            {/* Bottom Inspection View: Item 1 & Item 2 OR Comments Panel OR Viewpoint Image */}
+            {activeViewTab === 'items' && (
+              <ItemInspectionPanel
+                clash={selectedClash}
+                onOpenImageModal={() => setIsImageModalOpen(true)}
+                onShowViewpointTab={() => {
+                  setActiveViewTab('image');
+                  setVisualMode('viewpoint');
+                }}
+              />
+            )}
+            {activeViewTab === 'comments' && (
+              <CommentsPanel clash={selectedClash} onAddComment={handleAddComment} />
+            )}
+            {activeViewTab === 'image' && (
+              <div className="h-[460px]">
+                <ClashViewpointPanel
+                  clash={selectedClash}
+                  statusColors={STATUS_COLORS}
+                  onOpenFolderUpload={() => folderInputRef.current?.click()}
+                  onOpenVolumeModal={() => setIsImageModalOpen(true)}
+                />
               </div>
             )}
           </section>
