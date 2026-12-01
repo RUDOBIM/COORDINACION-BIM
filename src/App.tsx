@@ -82,10 +82,12 @@ export interface DetectiveWorkspaceProps {
   /** Persistir comentario en la nube */
   onPersistComment?: (clash: ClashResult, comment: ClashComment) => void | Promise<void>;
   /** Visor de los modelos de la ronda (IFC/GLB/FBX) provisto por la plataforma */
+  /** Geometría real de la interferencia para la ventana «Intersección 3D» */
+  renderClashGeometry?: (clash: ClashResult, snapRef: React.MutableRefObject<(() => void) | undefined>) => React.ReactNode | null;
   renderModelsViewer?: (p: { clashes: ClashResult[]; selectedClash: ClashResult | null; onSelectClash: (c: ClashResult) => void; units?: string; compact?: boolean }) => React.ReactNode;
 }
 
-export default function App({ initialTests, initialSelectedClashId, onPersistComment, renderModelsViewer }: DetectiveWorkspaceProps = {}) {
+export default function App({ initialTests, initialSelectedClashId, onPersistComment, renderModelsViewer, renderClashGeometry }: DetectiveWorkspaceProps = {}) {
   // State: Loaded Tests from XML
   const [tests, setTests] = useState<ClashTest[]>(initialTests ?? []);
   const pendingFocusRef = useRef<string | undefined>(initialSelectedClashId);
@@ -1017,6 +1019,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
       {isImageModalOpen && selectedClash && (
         <ClashVolume3DModal
           clash={selectedClash}
+          renderRealGeometry={renderClashGeometry ? (snap) => renderClashGeometry(selectedClash, snap) : undefined}
           onClose={() => setIsImageModalOpen(false)}
           statusColors={STATUS_COLORS}
         />

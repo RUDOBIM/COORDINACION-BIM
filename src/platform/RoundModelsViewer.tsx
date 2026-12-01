@@ -44,10 +44,7 @@ export interface ModelsViewerProps {
   compact?: boolean;
 }
 
-/** Modelos cargados por ronda: se conservan al cambiar de modo de vista. */
-const sessionCache = new Map<string, LoadedModel[]>();
-/** Rondas en las que ya se mostró la vista general inicial en esta sesión. */
-const overviewShown = new Set<string>();
+import { sessionCache, overviewShown, elementKeys, itemKeys } from './roundModelStore';
 
 const UNIT_TO_M: Record<string, number> = { m: 1, cm: 0.01, mm: 0.001, ft: 0.3048, in: 0.0254, feet: 0.3048, inches: 0.0254 };
 const STATUS: Record<string, { label: string; color: string }> = {
@@ -57,41 +54,6 @@ const STATUS: Record<string, { label: string; color: string }> = {
   approved: { label: 'Approved', color: '#22c55e' },
   resolved: { label: 'Resolved', color: '#eab308' },
 };
-
-/** Claves con que un elemento puede aparecer en un reporte de Navisworks. */
-function elementKeys(e: LoadedElement): string[] {
-  const keys = new Set<string>();
-  const add = (v?: string | null) => {
-    if (!v) return;
-    const s = String(v).trim();
-    if (!s) return;
-    keys.add(s.toLowerCase());
-    const tail = s.split(':').pop()!.replace(/#\d+$/, '');
-    keys.add(tail.toLowerCase());
-    const digits = tail.replace(/\D/g, '');
-    if (digits.length >= 4) keys.add(digits);
-  };
-  add(e.guid);
-  e.props.forEach((p) => {
-    if (/^(tag|element ?id|elementid|id|uniqueid|unique id|globalid|ifcguid|guid|ifc guid)$/i.test(p.name.trim())) add(p.value);
-  });
-  const m = e.name.match(/(\d{4,})\s*\]?\s*$/);
-  if (m) keys.add(m[1]);
-  return [...keys];
-}
-
-function itemKeys(it?: ClashItem): string[] {
-  if (!it) return [];
-  const out: string[] = [];
-  [it.guid, it.id, it.elementId].forEach((v) => {
-    if (!v) return;
-    const s = String(v).trim();
-    out.push(s.toLowerCase());
-    const d = s.replace(/\D/g, '');
-    if (d.length >= 4) out.push(d);
-  });
-  return out;
-}
 
 const hex = (c: THREE.Color) => `#${c.getHexString()}`;
 

@@ -8,6 +8,8 @@ import { navigate } from './PlatformApp';
 import { Empty, inputCls } from './ui';
 import { Layers, Loader2 } from 'lucide-react';
 import { RoundModelsViewer } from './RoundModelsViewer';
+import { ClashRealGeometry } from './ClashRealGeometry';
+import { clashGeometry } from './roundModelStore';
 
 /** arg = "<roundId>" o "<roundId>~<clashId>" */
 export function DetectiveTab({ arg }: { arg?: string }) {
@@ -61,6 +63,9 @@ export function DetectiveTab({ arg }: { arg?: string }) {
           key={round.id}
           initialTests={tests}
           initialSelectedClashId={clashId}
+          renderClashGeometry={(clash, snapRef) =>
+            clashGeometry(round.id, clash.item1, clash.item2) ? <ClashRealGeometry roundId={round.id} clash={clash} snapRef={snapRef} /> : null
+          }
           renderModelsViewer={(p) => (
             <RoundModelsViewer projectId={project.id} roundId={round.id} roundModels={round.models ?? []} {...p} />
           )}

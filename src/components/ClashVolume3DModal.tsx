@@ -6,13 +6,18 @@ interface ClashVolume3DModalProps {
   clash: ClashResult;
   onClose: () => void;
   statusColors: Record<ClashStatus, { bg: string; text: string; hex: string; dot: string }>;
+  /** Vista con la geometría real de los modelos cargados (si existe); recibe una referencia para la captura */
+  renderRealGeometry?: (snapRef: React.MutableRefObject<(() => void) | undefined>) => React.ReactNode | null;
 }
 
 export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
   clash,
   onClose,
   statusColors,
+  renderRealGeometry,
 }) => {
+  const realSnap = useRef<(() => void) | undefined>(undefined);
+  const realView = renderRealGeometry ? renderRealGeometry(realSnap) : null;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [rotation, setRotation] = useState<{ pitch: number; yaw: number }>({ pitch: 30, yaw: 35 });
   const [zoom, setZoom] = useState<number>(1.2);
@@ -238,6 +243,7 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
   const handleMouseUp = () => setIsDragging(false);
 
   const downloadSnapshot = () => {
+    if (realView && realSnap.current) return realSnap.current();
     const canvas = canvasRef.current;
     if (!canvas) return;
     const link = document.createElement('a');
@@ -254,7 +260,7 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
     >
       <div
         id="clash-volume-modal-content"
-        className="bg-slate-900 border border-slate-700 w-full max-w-4xl rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className={`bg-slate-900 border border-slate-700 w-full ${realView ? "max-w-6xl" : "max-w-4xl"} rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -300,10 +306,12 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
         </div>
 
         {/* Modal Body */}
-        <div className="flex-1 grid grid-cols-1 md:grid-cols-3 min-h-[420px] bg-slate-950">
+        <div className={`flex-1 grid grid-cols-1 md:grid-cols-3 ${realView ? "min-h-[560px]" : "min-h-[420px]"} bg-slate-950`}>
           {/* Left / Center 3D Isometric Viewport */}
           <div className="md:col-span-2 relative bg-slate-900 flex items-center justify-center border-r border-slate-800">
+            {realView}
             <canvas
+              style={realView ? { display: 'none' } : undefined}
               ref={canvasRef}
               className="w-full h-full min-h-[380px] cursor-grab active:cursor-grabbing"
               onMouseDown={handleMouseDown}
@@ -313,7 +321,7 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
             />
 
             {/* Viewport Floating Controls */}
-            <div className="absolute bottom-3 left-3 flex items-center gap-2 bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-300">
+            {!realView && <div className="absolute bottom-3 left-3 flex items-center gap-2 bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-300">
               <button
                 onClick={() => setZoom((z) => Math.min(3.0, z * 1.2))}
                 className="p-1 hover:bg-slate-800 rounded"
@@ -347,7 +355,7 @@ export const ClashVolume3DModal: React.FC<ClashVolume3DModalProps> = ({
                 <Rotate3d className="w-4 h-4" />
               </button>
               <span className="text-[10px] text-slate-500 ml-1">Drag to rotate 3D</span>
-            </div>
+            </div>}
           </div>
 
           {/* Right Info Column: Clash Elements Breakdown */}
