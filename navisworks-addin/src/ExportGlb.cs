@@ -35,6 +35,32 @@ namespace BIMLoading.WebToXml
         {
             public string Name, ElementId, Guid, Category, Level, Source;
             public Dictionary<int, Prim> Prims = new Dictionary<int, Prim>();
+            public long Simplified; // triángulos originales si se exportó como caja
+        }
+
+        /// <summary>Caja (12 triángulos) con normales por cara.</summary>
+        private static Prim BoxPrim(float[] mn, float[] mx, int mat)
+        {
+            Prim p = new Prim(); p.Material = mat;
+            float[][] f = {
+                new float[] { 1, 0, 0 }, new float[] { -1, 0, 0 }, new float[] { 0, 1, 0 },
+                new float[] { 0, -1, 0 }, new float[] { 0, 0, 1 }, new float[] { 0, 0, -1 } };
+            foreach (float[] n in f)
+            {
+                int ax = n[0] != 0 ? 0 : n[1] != 0 ? 1 : 2, u = (ax + 1) % 3, v = (ax + 2) % 3;
+                float c = (n[ax] > 0 ? mx : mn)[ax];
+                int start = p.Pos.Count / 3;
+                float[][] uv = { new float[] { mn[u], mn[v] }, new float[] { mx[u], mn[v] }, new float[] { mx[u], mx[v] }, new float[] { mn[u], mx[v] } };
+                foreach (float[] q in uv)
+                {
+                    float[] pt = new float[3]; pt[ax] = c; pt[u] = q[0]; pt[v] = q[1];
+                    p.Pos.Add(pt[0]); p.Pos.Add(pt[1]); p.Pos.Add(pt[2]);
+                    p.Nrm.Add(n[0]); p.Nrm.Add(n[1]); p.Nrm.Add(n[2]);
+                }
+                p.Idx.Add(start); p.Idx.Add(start + 1); p.Idx.Add(start + 2);
+                p.Idx.Add(start); p.Idx.Add(start + 2); p.Idx.Add(start + 3);
+            }
+            return p;
         }
 
         private struct VKey : IEquatable<VKey>
@@ -464,6 +490,25 @@ namespace BIMLoading.WebToXml
             order = full;
             if (order.Count == 0) throw new Exception("No se generó geometría.");
 
+            // elementos gigantes (p. ej. un armado completo como un solo objeto): se exportan como su caja
+            // para que el GLB sea manejable en el navegador; se listan en el resumen
+            const long MaxTriPerElement = 1500000;
+            StringBuilder boxed = new StringBuilder();
+            foreach (Elem e in order)
+            {
+                long t = 0; int bigMat = 0; long bigT = -1;
+                foreach (Prim p in e.Prims.Values) { long pt = p.Idx.Count / 3; t += pt; if (pt > bigT) { bigT = pt; bigMat = p.Material; } }
+                if (t <= MaxTriPerElement) continue;
+                float[] mn = { float.MaxValue, float.MaxValue, float.MaxValue }, mx = { float.MinValue, float.MinValue, float.MinValue };
+                foreach (Prim p in e.Prims.Values)
+                    for (int i = 0; i < p.Pos.Count; i++) { int k = i % 3; if (p.Pos[i] < mn[k]) mn[k] = p.Pos[i]; if (p.Pos[i] > mx[k]) mx[k] = p.Pos[i]; }
+                Prim b = BoxPrim(mn, mx, bigMat);
+                e.Prims = new Dictionary<int, Prim>();
+                e.Prims[bigMat] = b;
+                e.Simplified = t;
+                boxed.Append("\n  · ").Append(e.Name).Append(e.ElementId != null ? " [" + e.ElementId + "]" : "").Append(": ").Append(t.ToString("N0")).Append(" triángulos → caja");
+            }
+
             // partes de máximo ~48 MB (límite de 50 MB por modelo en la plataforma)
             const long MaxPart = 42L * 1048576;
             List<List<Elem>> parts = new List<List<Elem>>();
@@ -484,13 +529,15 @@ namespace BIMLoading.WebToXml
                 if (e.ElementId != null) withId++;
                 long t = 0;
                 foreach (Prim p in e.Prims.Values) t += p.Idx.Count / 3;
+                if (e.Simplified > 0) t = e.Simplified;
                 string c = e.Category ?? "(sin categoría)";
                 long v; byCat.TryGetValue(c, out v); byCat[c] = v + t;
             }
             List<KeyValuePair<string, long>> cats = new List<KeyValuePair<string, long>>(byCat);
             cats.Sort(delegate (KeyValuePair<string, long> a, KeyValuePair<string, long> b) { return b.Value.CompareTo(a.Value); });
             List<KeyValuePair<Elem, long>> heavy = new List<KeyValuePair<Elem, long>>();
-            foreach (Elem e in order) { long t = 0; foreach (Prim p in e.Prims.Values) t += p.Idx.Count / 3; heavy.Add(new KeyValuePair<Elem, long>(e, t)); }
+            long exported = 0;
+            foreach (Elem e in order) { long t = 0; foreach (Prim p in e.Prims.Values) t += p.Idx.Count / 3; exported += t; if (e.Simplified > 0) t = e.Simplified; heavy.Add(new KeyValuePair<Elem, long>(e, t)); }
             heavy.Sort(delegate (KeyValuePair<Elem, long> a, KeyValuePair<Elem, long> b) { return b.Value.CompareTo(a.Value); });
             StringBuilder topEl = new StringBuilder();
             for (int i = 0; i < heavy.Count && i < 5; i++)
@@ -511,9 +558,11 @@ namespace BIMLoading.WebToXml
             }
 
             string s = (parts.Count == 1 ? "GLB exportado:" : "GLB exportado en " + parts.Count + " partes (máx. 50 MB c/u para la plataforma):") + files +
-                "\n\nElementos: " + order.Count.ToString("N0") + " (" + withId.ToString("N0") + " con Element ID)\nTriángulos: " + col.Triangles.ToString("N0") +
+                "\n\nElementos: " + order.Count.ToString("N0") + " (" + withId.ToString("N0") + " con Element ID)\nTriángulos: " + col.Triangles.ToString("N0") + (exported < col.Triangles ? " (exportados: " + exported.ToString("N0") + ")" : "") +
                 "\n\nCategorías más pesadas (triángulos):" + top + "\n\nElementos más pesados:" + topEl;
-            if (col.Triangles > 3000000)
+            if (boxed.Length > 0)
+                s += "\n\nElementos demasiado pesados exportados solo como su caja (ocúltalos en Navisworks si no los necesitas):" + boxed;
+            if (exported > 3000000)
                 s += "\n\nSugerencia: el modelo es muy pesado para el navegador. Oculta en Navisworks lo que no participa en la coordinación (p. ej. armado/varillas o detalles) y vuelve a exportar: lo oculto no se exporta.";
             return s;
         }

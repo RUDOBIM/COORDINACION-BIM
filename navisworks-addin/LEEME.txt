@@ -26,6 +26,16 @@ Botón «Plataforma» (pestaña BIM Loading → Coordinación)
   · Botón «Vincular proyecto»: cambia el proyecto vinculado a ese modelo.
   Los vínculos se guardan en %APPDATA%\BIMLoading\proyectos.txt.
 
+Botón «Exportar GLB»
+  Exporta el modelo abierto (o solo la selección) a GLB ligero para cargarlo en la plataforma
+  (Rondas → Modelos):
+  · Mismas coordenadas que el Clash Detective: las esferas de los clashes caen en su lugar.
+  · Cada elemento lleva su Element ID / GUID / categoría / nivel (la plataforma enlaza los clashes).
+  · Lo OCULTO en Navisworks no se exporta: oculta lo que no necesites (armado, detalles…) antes.
+  · Geometría comprimida (16 bits); si pasa de ~45 MB se divide en «_parte1.glb», «_parte2.glb»…
+    (la plataforma acepta hasta 50 MB por archivo): sube todas las partes a la misma ronda.
+  · Al terminar muestra el tamaño, los triángulos y las categorías / elementos más pesados.
+
 Usar «Web to XML»
   1. Abre en Navisworks el NWF/NWD donde están tus Clash Tests (guarda una copia antes).
   2. Pestaña «BIM Loading» → panel «Coordinación» → «Web to XML».
