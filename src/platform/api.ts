@@ -301,6 +301,13 @@ async function writeRoundContent(o: {
     for (let i = 0; i < reopened.length; i += 200) {
       await supabase.from('clash_tracking').update({ tracking_status: 'abierta' }).eq('project_id', projectId).in('clash_key', reopened.slice(i, i + 200));
     }
+    await syncRoundTracking(roundId);
+}
+
+/** Deja Asignaciones y Clash Detective con la misma información (estatus, responsable, fecha). */
+export async function syncRoundTracking(roundId: string) {
+  const { error } = await supabase.rpc('sync_round_tracking', { rid: roundId });
+  if (error) console.warn('sync_round_tracking', error.message);
 }
 
 /** Reemplaza el reporte XML de una ronda existente (tests + interferencias). Conserva las capturas previas
@@ -336,6 +343,7 @@ export async function replaceRoundReport(o: {
     keepImages,
   });
   const { error: e3 } = await supabase.from('rounds').update({ stats: computeRoundStats(o.tests) }).eq('id', round.id);
+  await syncRoundTracking(round.id);
   fail(e3);
   p('Reporte actualizado', 100);
 }

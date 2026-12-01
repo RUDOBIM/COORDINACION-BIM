@@ -1,0 +1,6 @@
+-- Sincronización bidireccional Asignaciones (clash_tracking) <-> Clash Detective (clashes)
+-- Seguimiento <-> Status · Responsable <-> Assigned To · Compromiso <-> Approved Date
+-- Aplicada vía MCP: funciones private.trk_to_nav, private.nav_to_trk, private.member_label, private.member_key,
+-- private.safe_date, private.refresh_round_stats, triggers trg_tracking_to_clashes y trg_clashes_to_tracking,
+-- y public.sync_round_tracking(rid) (llamada tras cargar o reemplazar el XML de una ronda).
+-- Ver el historial de migraciones del proyecto Supabase (sync_tracking_detective, sync_round_tracking_xml_status).

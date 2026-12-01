@@ -78,7 +78,11 @@ export function DetectiveTab({ arg }: { arg?: string }) {
             if (!canCoordinate) return toast.err('Solo un coordinador puede editar estos campos.');
             try {
               await updateClashData(round.id, clashMatchKey(clash), clash.id, patch);
-              if (patch.status) {
+              if (patch.status && patch.status !== clash.status) {
+                const TR: Record<string, string> = { new: 'Abierta', active: 'Abierta', reviewed: 'En proceso', resolved: 'Resuelta', approved: 'Validada' };
+                const TK: Record<string, string> = { new: 'abierta', active: 'abierta', reviewed: 'en_proceso', resolved: 'resuelta', approved: 'validada' };
+                if (TR[clash.status] !== TR[patch.status])
+                  await addComment(project.id, clashMatchKey(clash), `Estado de seguimiento: ${TR[clash.status] ?? clash.status} → ${TR[patch.status] ?? patch.status}`, userName, round.number, TK[patch.status]);
                 await refreshRoundStatusStats(round);
                 reloadRounds();
               }

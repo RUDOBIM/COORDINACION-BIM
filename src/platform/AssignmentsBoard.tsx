@@ -31,7 +31,7 @@ interface Row {
 }
 
 export function AssignmentsBoard() {
-  const { project, rounds, members, canEdit, canCoordinate, session, userName, toast } = useProject();
+  const { project, rounds, members, canEdit, canCoordinate, session, userName, toast, reloadRounds } = useProject();
   const [roundId, setRoundId] = useState(rounds[rounds.length - 1]?.id ?? '');
   const [rows, setRows] = useState<Row[] | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -181,6 +181,7 @@ export function AssignmentsBoard() {
         const changed = keys.filter((k) => prev.get(k) !== ns);
         for (const k of changed) await addComment(project.id, k, `Estado de seguimiento: ${TRACKING_LABEL[prev.get(k) as TrackingStatus]} → ${TRACKING_LABEL[ns]}`, userName, round?.number, ns);
         if (changed.length) setCommentsVer((v) => v + 1);
+        reloadRounds(); // conteos por estatus de la ronda (Clash Detective / Resumen)
       }
     } catch (e) {
       toast.err(e);
