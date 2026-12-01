@@ -46,6 +46,8 @@ export interface ReportTable {
 export interface ReportSection {
   title: string;
   pie?: { title: string; data: { name: string; value: number; color: string }[] };
+  /** gráficos de dona (los mismos de Asignaciones); en Word y Excel se exporta su tabla */
+  donuts?: { title: string; data: { name: string; value: number; color: string }[] }[];
   table?: ReportTable;
   note?: string;
 }
@@ -197,6 +199,41 @@ export function buildAssignmentsModel(round: Round, rows: AssignRow[], memberNam
   const multiTest = new Set(rows.map((r) => r.test_name)).size > 1;
   const detailHead = ['Interferencia', 'Seguimiento', 'Prioridad', 'Responsable', 'Disciplina resp.', 'Fecha compromiso', 'Elemento 1', 'Elemento 2', 'Ubicación', ...(multiTest ? ['Test'] : [])];
   const detailRows = rows.map((r) => [r.name, TRACKING_LABEL[st(r)], PRIORITY_LABEL[r.t?.priority ?? 'media'], memberName(r.t?.responsible_email) || '—', r.t?.responsible_discipline ?? '—', (r.t?.due_date ?? '—') + (late(r) ? ' (vencida)' : ''), r.item1 ?? '', r.item2 ?? '', r.grid_location ?? '', ...(multiTest ? [r.test_name] : [])]);
+  // gráficos de dona (mismas categorías y colores que la pestaña Asignaciones)
+  const in7 = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+  const comp = (r: AssignRow) => (!pending(r) ? 'cerrada' : !r.t?.due_date ? 'sin_fecha' : r.t.due_date < today ? 'vencida' : r.t.due_date <= in7 ? 'semana' : 'posterior');
+  const byResp = new Map<string, number>();
+  rows.forEach((r) => {
+    const k = memberName(r.t?.responsible_email) || 'Sin responsable';
+    byResp.set(k, (byResp.get(k) ?? 0) + 1);
+  });
+  const respSorted = [...byResp.entries()].filter(([k]) => k !== 'Sin responsable').sort((a, b) => b[1] - a[1]);
+  const RESP_COLORS = ['#2563eb', '#7c3aed', '#0891b2', '#db2777', '#ea580c', '#65a30d', '#0d9488', '#9333ea'];
+  const charts = [
+    { title: 'Seguimiento', data: (Object.keys(TRACKING_LABEL) as TrackingStatus[]).map((k) => ({ name: TRACKING_LABEL[k], value: count(rows, k), color: TRACKING_COLOR[k] })) },
+    {
+      title: 'Prioridad',
+      data: [
+        { name: 'Alta', value: rows.filter((r) => r.t?.priority === 'alta').length, color: '#dc2626' },
+        { name: 'Media', value: rows.filter((r) => (r.t?.priority ?? 'media') === 'media').length, color: '#f59e0b' },
+        { name: 'Baja', value: rows.filter((r) => r.t?.priority === 'baja').length, color: '#22c55e' },
+      ],
+    },
+    {
+      title: 'Responsable',
+      data: [...respSorted.map(([n, v], i) => ({ name: n, value: v, color: RESP_COLORS[i % RESP_COLORS.length] })), { name: 'Sin responsable', value: byResp.get('Sin responsable') ?? 0, color: '#cbd5e1' }],
+    },
+    {
+      title: 'Compromiso',
+      data: [
+        { name: 'Vencida', value: rows.filter((r) => comp(r) === 'vencida').length, color: '#dc2626' },
+        { name: 'Próximos 7 días', value: rows.filter((r) => comp(r) === 'semana').length, color: '#f59e0b' },
+        { name: 'En plazo', value: rows.filter((r) => comp(r) === 'posterior').length, color: '#16a34a' },
+        { name: 'Sin fecha', value: rows.filter((r) => comp(r) === 'sin_fecha').length, color: '#94a3b8' },
+        { name: 'Cerrada', value: rows.filter((r) => comp(r) === 'cerrada').length, color: '#0ea5e9' },
+      ],
+    },
+  ];
   const csvHead = ['Test', 'Interferencia', 'Seguimiento', 'Prioridad', 'Responsable', 'Disciplina resp.', 'Fecha compromiso', 'Elemento 1', 'Elemento 2', 'Ubicación'];
   const csvRows = rows.map((r) => [r.test_name, r.name, TRACKING_LABEL[st(r)], PRIORITY_LABEL[r.t?.priority ?? 'media'], memberName(r.t?.responsible_email) || '', r.t?.responsible_discipline ?? '', r.t?.due_date ?? '', r.item1 ?? '', r.item2 ?? '', r.grid_location ?? '']);
   return {
@@ -213,6 +250,14 @@ export function buildAssignmentsModel(round: Round, rows: AssignRow[], memberNam
       { label: 'Prioridad alta', value: rows.filter((r) => r.t?.priority === 'alta').length, color: '#d97706' },
     ],
     sections: [
+      {
+        title: 'Resumen gráfico',
+        donuts: charts,
+        table: {
+          head: ['Gráfico', 'Categoría', 'Cantidad', '%'],
+          rows: charts.flatMap((c) => c.data.map((d) => [c.title, d.name, d.value, pct(d.value, rows.length)])),
+        },
+      },
       {
         title: 'Interferencias por responsable',
         pie: { title: 'Distribución por responsable', data: resp.map(([n, l], i) => ({ name: n, value: l.length, color: n === 'Sin responsable' ? '#94a3b8' : PIE_COLORS[i % PIE_COLORS.length] })) },
@@ -376,6 +421,41 @@ export function ReportDocument({ model, meta, pageWidth }: { model: ReportModel;
       {model.sections.map((s, i) => (
         <section key={s.title} className="flex flex-col gap-3">
           <SectionHead n={i + 1} title={s.title} />
+          {s.donuts ? (
+            <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${wide ? 4 : 2}, minmax(0, 1fr))` }}>
+              {s.donuts.map((c) => {
+                const total = c.data.reduce((a, d) => a + d.value, 0);
+                const shown = c.data.filter((d) => d.value > 0);
+                return (
+                  <div key={c.title} className="bg-white p-3 rounded-lg border border-slate-300 flex flex-col" style={{ breakInside: 'avoid' }}>
+                    <span className="text-[11px] uppercase font-bold text-slate-700 tracking-wide">{c.title}</span>
+                    <div className="flex items-center gap-2 mt-1">
+                      <div className="relative shrink-0" style={{ width: 104, height: 104 }}>
+                        <PieChart width={104} height={104}>
+                          <Pie data={shown.length ? shown : [{ name: '-', value: 1, color: '#e2e8f0' }]} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={32} outerRadius={50} paddingAngle={shown.length > 1 ? 2 : 0} stroke="none" isAnimationActive={false}>
+                            {(shown.length ? shown : [{ color: '#e2e8f0' }]).map((d, j) => <Cell key={j} fill={d.color} />)}
+                          </Pie>
+                        </PieChart>
+                        <div className="absolute inset-0 flex flex-col items-center justify-center">
+                          <span className="text-base font-black text-slate-800 leading-none">{total}</span>
+                          <span className="text-[8px] text-slate-500">total</span>
+                        </div>
+                      </div>
+                      <div className="flex-1 min-w-0 flex flex-col gap-0.5">
+                        {c.data.map((d) => (
+                          <div key={d.name} className={`flex items-center gap-1.5 text-[10px] ${d.value ? 'text-slate-700' : 'text-slate-300'}`}>
+                            <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: d.color, opacity: d.value ? 1 : 0.4 }} />
+                            <span className="truncate flex-1">{d.name}</span>
+                            <b className="tabular-nums">{d.value}</b>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
           <div className={s.pie ? (wide ? 'grid grid-cols-12 gap-4 items-start' : 'flex flex-col gap-3') : ''}>
             {s.pie && (
               <div className={`${wide ? 'col-span-4' : 'self-center w-[320px]'} bg-slate-50 p-3 rounded-lg border border-slate-200 flex flex-col items-center`} style={{ breakInside: 'avoid' }}>
@@ -404,6 +484,7 @@ export function ReportDocument({ model, meta, pageWidth }: { model: ReportModel;
               </div>
             )}
           </div>
+          )}
           {s.note && <p className="text-xs text-slate-500">{s.note}</p>}
         </section>
       ))}
