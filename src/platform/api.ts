@@ -342,7 +342,8 @@ export async function listModels(projectId: string): Promise<ModelRecord[]> {
 
 export async function addModelFromFile(projectId: string, file: File, discipline: string, version: string, onProgress?: (m: string) => void) {
   const ext = file.name.split('.').pop()!.toLowerCase();
-  const format = ext === 'ifc' ? 'ifc' : ext === 'gltf' ? 'gltf' : 'glb';
+  if (['nwc', 'nwd', 'nwf'].includes(ext)) throw new Error('Los NWC/NWD no se pueden visualizar en el navegador. Expórtalo desde Navisworks a FBX (Output → Export Scene → FBX) y sube el .fbx.');
+  const format = ext === 'ifc' ? 'ifc' : ext === 'gltf' ? 'gltf' : ext === 'fbx' ? 'fbx' : 'glb';
   const path = `${projectId}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
   onProgress?.('Subiendo archivo…');
   const { error: upErr } = await supabase.storage.from('models').upload(path, file, { upsert: false, contentType: 'application/octet-stream' });
@@ -361,7 +362,8 @@ export async function addModelFromFile(projectId: string, file: File, discipline
 
 export async function addModelFromUrl(projectId: string, name: string, url: string, discipline: string, version: string) {
   const lower = url.toLowerCase().split('?')[0];
-  const format = lower.endsWith('.ifc') ? 'ifc' : lower.endsWith('.gltf') ? 'gltf' : 'glb';
+  if (/\.(nwc|nwd|nwf)$/.test(lower)) throw new Error('Los NWC/NWD no se pueden visualizar en el navegador. Expórtalo a FBX desde Navisworks y registra el enlace al .fbx.');
+  const format = lower.endsWith('.ifc') ? 'ifc' : lower.endsWith('.gltf') ? 'gltf' : lower.endsWith('.fbx') ? 'fbx' : 'glb';
   const { error } = await supabase.from('models').insert({
     project_id: projectId,
     name,

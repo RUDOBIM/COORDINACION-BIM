@@ -10,6 +10,7 @@ export interface Project {
   location: string | null;
   description: string | null;
   disciplines: string[];
+  archive_folder?: string | null;
   created_at: string;
 }
 
@@ -89,7 +90,7 @@ export interface ModelRecord {
   project_id: string;
   name: string;
   discipline: string | null;
-  format: 'glb' | 'gltf' | 'ifc';
+  format: 'glb' | 'gltf' | 'ifc' | 'fbx';
   storage_path: string | null;
   external_url: string | null;
   size_bytes: number | null;

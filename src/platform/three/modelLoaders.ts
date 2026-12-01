@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as WEBIFC from 'web-ifc';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -26,12 +27,17 @@ export interface LoadedModel {
   id: string;
   name: string;
   discipline: string;
-  format: 'glb' | 'ifc';
+  format: 'glb' | 'ifc' | 'fbx';
+  /** escala a metros y orientación aplicadas al modelo */
+  transform?: { scale: number; zUp: boolean };
   root: THREE.Group;
   elements: LoadedElement[];
   byUid: Map<string, LoadedElement>;
   categories: string[];
   sizeBytes: number;
+  /** archivo original (para archivarlo en la carpeta de la ronda) */
+  source?: Blob;
+  fileName?: string;
 }
 
 export type ProgressFn = (msg: string, pct?: number) => void;
@@ -87,16 +93,103 @@ function elementNodeOf(m: THREE.Mesh, scene: THREE.Object3D): THREE.Object3D {
   const p = m.parent;
   if (!p || p === scene) return m;
   if (!p.children.every((c) => (c as THREE.Mesh).isMesh)) return m;
-  if (p.children.length === 1) return p;
   const base = p.name.replace(/[_\s]+$/, '');
-  const ok = p.children.every((c) => !c.name || (base && c.name.startsWith(base)) || c.name === p.children[0].name);
+  const derived = (c: THREE.Object3D) => !c.name || (!!base && c.name.startsWith(base));
+  // varias primitivas con el mismo nombre = un solo objeto; un hijo único solo se agrupa si su nombre deriva del padre
+  const ok = p.children.length === 1 ? derived(p.children[0]) : p.children.every((c) => derived(c) || c.name === p.children[0].name);
   return ok ? p : m;
 }
 
 export async function loadGlb(buffer: ArrayBuffer, id: string, name: string, discipline: string, onProgress?: ProgressFn): Promise<LoadedModel> {
   onProgress?.('Procesando GLB…', 55);
   const gltf = await new Promise<any>((res, rej) => getGltfLoader().parse(buffer, new URL('./', document.baseURI).href, res, rej));
-  const scene: THREE.Group = gltf.scene;
+  return sceneToModel(gltf.scene, id, name, discipline, 'glb', buffer.byteLength);
+}
+
+/** FBX exportado desde Navisworks (Output → Export Scene → FBX). */
+export async function loadFbx(buffer: ArrayBuffer, id: string, name: string, discipline: string, onProgress?: ProgressFn): Promise<LoadedModel> {
+  onProgress?.('Procesando FBX…', 55);
+  const scene = new FBXLoader().parse(buffer, new URL('./', document.baseURI).href) as THREE.Group;
+  // materiales FBX (Phong) → estándar, doble cara para modelos BIM
+  scene.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    const noNormals = !m.geometry.getAttribute('normal');
+    if (noNormals) m.geometry.computeVertexNormals();
+    const conv = (mat: any) => new THREE.MeshStandardMaterial({ color: mat?.color ?? 0xcccccc, transparent: (mat?.opacity ?? 1) < 1, opacity: mat?.opacity ?? 1, side: THREE.DoubleSide, roughness: 0.8, flatShading: noNormals });
+    m.material = Array.isArray(m.material) ? m.material.map(conv) : conv(m.material);
+  });
+  const model = sceneToModel(scene, id, name, discipline, 'fbx', buffer.byteLength);
+  // orientación y unidades estimadas: Navisworks suele exportar Z arriba y en unidades del modelo
+  const meta = readFbxGlobals(buffer);
+  const size = new THREE.Box3().setFromObject(model.root).getSize(new THREE.Vector3());
+  const zUp = meta.upAxis != null ? meta.upAxis === 2 : size.z < size.y * 0.8;
+  const diag = size.length();
+  const scale = meta.unitCm != null ? meta.unitCm / 100 : diag > 10000 ? 0.001 : diag > 1500 ? 0.01 : 1;
+  applyModelTransform(model, { scale, zUp });
+  return model;
+}
+
+/** Lee UnitScaleFactor (cm por unidad) y UpAxis de GlobalSettings, en FBX binario o ASCII. */
+export function readFbxGlobals(buffer: ArrayBuffer): { unitCm?: number; upAxis?: number } {
+  const bytes = new Uint8Array(buffer);
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 20));
+  const out: { unitCm?: number; upAxis?: number } = {};
+  if (!head.startsWith('Kaydara FBX Binary')) {
+    const txt = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 4_000_000)));
+    const u = txt.match(/"UnitScaleFactor"\s*,[^,]*,[^,]*,[^,]*,\s*([-\d.eE+]+)/);
+    const a = txt.match(/"UpAxis"\s*,[^,]*,[^,]*,[^,]*,\s*(-?\d+)/);
+    if (u) out.unitCm = parseFloat(u[1]);
+    if (a) out.upAxis = parseInt(a[1], 10);
+    return out;
+  }
+  const dv = new DataView(buffer);
+  const find = (needle: string) => {
+    const n = new TextEncoder().encode(needle);
+    const lim = Math.min(bytes.length - n.length, 8_000_000);
+    outer: for (let i = 0; i < lim; i++) {
+      for (let j = 0; j < n.length; j++) if (bytes[i + j] !== n[j]) continue outer;
+      return i + n.length;
+    }
+    return -1;
+  };
+  // tras el nombre vienen 3 cadenas ('S' + uint32 + texto) y luego el valor tipado
+  const readAfter = (name: string): number | undefined => {
+    let o = find(name);
+    if (o < 0) return undefined;
+    for (let k = 0; k < 3; k++) {
+      if (String.fromCharCode(bytes[o]) !== 'S') return undefined;
+      o += 5 + dv.getUint32(o + 1, true);
+    }
+    const t = String.fromCharCode(bytes[o]);
+    if (t === 'D') return dv.getFloat64(o + 1, true);
+    if (t === 'I') return dv.getInt32(o + 1, true);
+    if (t === 'F') return dv.getFloat32(o + 1, true);
+    return undefined;
+  };
+  out.unitCm = readAfter('UnitScaleFactor');
+  out.upAxis = readAfter('UpAxis');
+  return out;
+}
+
+/** Aplica escala a metros y giro Z→Y; recalcula las cajas de los elementos. */
+export function applyModelTransform(m: LoadedModel, t: { scale: number; zUp: boolean }) {
+  m.transform = t;
+  m.root.scale.setScalar(t.scale);
+  m.root.rotation.set(t.zUp ? -Math.PI / 2 : 0, 0, 0);
+  m.root.updateMatrixWorld(true);
+  m.elements.forEach((e) => {
+    e.box.makeEmpty();
+    e.meshes.forEach((mesh) => e.box.expandByObject(mesh));
+  });
+}
+
+/** FBXLoader "desenvuelve" el nodo raíz único (el archivo NWC/NWD); lo reponemos para leer archivo > nivel > categoría. */
+function navisChain(scene: THREE.Object3D, chain: string[]): string[] {
+  return scene.name && /\.(nwc|nwd|nwf|rvt|ifc|dwg)$/i.test(scene.name.replace(/_/g, '.')) || (scene.name && chain.length < 4) ? [scene.name, ...chain] : chain;
+}
+
+function sceneToModel(scene: THREE.Group, id: string, name: string, discipline: string, format: 'glb' | 'fbx', sizeBytes: number): LoadedModel {
   const root = new THREE.Group();
   root.name = name;
   root.add(scene);
@@ -130,11 +223,21 @@ export async function loadGlb(buffer: ArrayBuffer, id: string, name: string, dis
         chain.unshift(a.name);
         a = a.parent;
       }
-      cat = chain.length > 1 ? chain[0] : undefined;
+      if (format === 'fbx') {
+        const full = navisChain(scene, chain);
+        if (full.length >= 4) cat = full[2].replace(/_/g, ' '); // Navisworks: archivo > nivel > categoría > …
+      } else cat = chain.length > 1 ? chain[0] : undefined;
     }
     // sin agrupación: la categoría suele ser el nombre sin el Id ("Vigas estructurales [123456]")
     if (!cat) cat = rawName.replace(/[_\s]*\[?\d{4,}\]?\s*$/, '').replace(/_/g, ' ').trim() || undefined;
-    const level = (pick(ud, ['level', 'nivel', 'storey', 'basislevel']) as string) ?? '';
+    let level = (pick(ud, ['level', 'nivel', 'storey', 'basislevel']) as string) ?? '';
+    if (!level && format === 'fbx') {
+      let a: THREE.Object3D | null = node;
+      const chain: string[] = [];
+      while (a && a !== scene) { chain.unshift(a.name); a = a.parent; }
+      const full = navisChain(scene, chain);
+      if (full.length >= 4) level = full[1].replace(/_/g, ' ');
+    }
     let guid =
       (pick(ud, ['uniqueid', 'ifcguid', 'globalid', 'guid', 'elementid', 'id']) as string | undefined)?.toString() ??
       (idMatch ? `${name}:${idMatch[1]}` : `${name}:${rawName}`);
@@ -163,7 +266,7 @@ export async function loadGlb(buffer: ArrayBuffer, id: string, name: string, dis
     elements.push(el);
     byUid.set(uid, el);
   }
-  return finish({ id, name, discipline, format: 'glb', root, elements, byUid, categories: [], sizeBytes: buffer.byteLength });
+  return finish({ id, name, discipline, format, root, elements, byUid, categories: [], sizeBytes });
 }
 
 // ---------------------------------------------------------------- IFC
@@ -306,9 +409,18 @@ function finish(m: LoadedModel): LoadedModel {
   return m;
 }
 
+export const NAVIS_HELP =
+  'Los archivos NWC/NWD son un formato cerrado de Autodesk que ningún navegador puede leer. Ábrelo en Navisworks y expórtalo a FBX: pestaña Output → Export Scene → FBX. Después carga ese .fbx aquí.';
+
+export const MODEL_ACCEPT = '.ifc,.glb,.gltf,.fbx,.nwc,.nwd';
+
 export async function loadModelBuffer(buffer: ArrayBuffer, fileName: string, id: string, discipline: string, onProgress?: ProgressFn) {
   const name = fileName.replace(/\.[^.]+$/, '');
-  return fileName.toLowerCase().endsWith('.ifc') ? loadIfc(buffer, id, name, discipline, onProgress) : loadGlb(buffer, id, name, discipline, onProgress);
+  const ext = fileName.toLowerCase().split('.').pop();
+  if (ext === 'nwc' || ext === 'nwd' || ext === 'nwf') throw new Error(NAVIS_HELP);
+  if (ext === 'ifc') return loadIfc(buffer, id, name, discipline, onProgress);
+  if (ext === 'fbx') return loadFbx(buffer, id, name, discipline, onProgress);
+  return loadGlb(buffer, id, name, discipline, onProgress);
 }
 
 /** Libera la memoria GPU/CPU de un modelo. */

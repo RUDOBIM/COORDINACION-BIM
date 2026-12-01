@@ -5,6 +5,7 @@ import type { ModelRecord } from './types';
 import { Button, Card, Empty, Field, inputCls, Modal, Progress } from './ui';
 import { navigate } from './PlatformApp';
 import { Box, Cpu, Eye, Link2, Trash2, Upload, X, Maximize } from 'lucide-react';
+import { ModelTransformControl } from './ModelTransformControl';
 
 const MAX_UPLOAD = 50 * 1024 * 1024;
 
@@ -21,7 +22,7 @@ export function ModelsPanel() {
   return (
     <div className="max-w-6xl mx-auto p-4 sm:p-6 flex flex-col gap-4">
       <Card
-        title="Biblioteca de modelos (IFC / GLB)"
+        title="Biblioteca de modelos (IFC / GLB / FBX)"
         icon={<Box className="w-4 h-4 text-blue-600" />}
         actions={
           <>
@@ -128,13 +129,13 @@ function AddModelModal({ onClose, onAdded }: { onClose: () => void; onAdded: () 
         }}
       >
         {mode === 'file' ? (
-          <Field label="Archivo IFC / GLB">
-            <input type="file" accept=".ifc,.glb,.gltf" className={inputCls} onChange={(e) => setFile(e.target.files?.[0] ?? null)} required />
+          <Field label="Archivo IFC / GLB / FBX" hint="NWC/NWD: expórtalo antes a FBX desde Navisworks (Output → Export Scene → FBX).">
+            <input type="file" accept=".ifc,.glb,.gltf,.fbx,.nwc,.nwd" className={inputCls} onChange={(e) => setFile(e.target.files?.[0] ?? null)} required />
           </Field>
         ) : (
           <>
             <Field label="URL directa del archivo" hint="Debe ser un enlace directo al .glb/.ifc con CORS habilitado (GitHub Pages funciona; los enlaces «insertar» de OneDrive no).">
-              <input type="url" className={inputCls} placeholder="https://modelos.bimloading.com/proyecto/HVAC.glb" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} required />
+              <input type="url" className={inputCls} placeholder="https://modelos.bimloading.com/proyecto/HVAC.glb (o .ifc / .fbx)" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} required />
             </Field>
             <Field label="Nombre"><input className={inputCls} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
           </>
@@ -164,6 +165,8 @@ function ModelViewerModal({ model, onClose }: { model: ModelRecord; onClose: () 
   const [state, setState] = useState<{ msg: string; pct: number } | null>({ msg: 'Preparando visor…', pct: 2 });
   const [err, setErr] = useState('');
   const [info, setInfo] = useState('');
+  const [loaded, setLoaded] = useState<any>(null);
+  const [, force] = useState(0);
 
   useEffect(() => {
     let disposed = false;
@@ -180,6 +183,7 @@ function ModelViewerModal({ model, onClose }: { model: ModelRecord; onClose: () 
         if (disposed) return;
         v.addModel(m);
         v.fitAll();
+        setLoaded(m);
         setInfo(`${m.elements.length.toLocaleString()} elementos · ${m.categories.length} categorías`);
         setState(null);
       } catch (e: any) {
@@ -198,6 +202,9 @@ function ModelViewerModal({ model, onClose }: { model: ModelRecord; onClose: () 
       <div className="bg-slate-900 text-white rounded-t-xl px-4 py-2 flex items-center justify-between">
         <div className="font-semibold">{model.name} <span className="text-xs text-slate-400">{model.discipline} · {model.format.toUpperCase()}</span></div>
         <div className="flex items-center gap-2">
+          {loaded && (
+            <ModelTransformControl dark model={loaded} onChange={() => { viewerRef.current?.fitAll(); force((x) => x + 1); }} />
+          )}
           <button className="p-1 hover:bg-slate-700 rounded" title="Ajustar" onClick={() => viewerRef.current?.fitAll()}><Maximize className="w-4 h-4" /></button>
           <button className="p-1 hover:bg-slate-700 rounded" onClick={onClose}><X className="w-5 h-5" /></button>
         </div>

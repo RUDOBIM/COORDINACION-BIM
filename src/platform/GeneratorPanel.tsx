@@ -5,12 +5,15 @@ import { fetchAll, listModels, modelUrl, saveRound } from './api';
 import { supabase } from './supabase';
 import type { ModelRecord } from './types';
 import { Viewer3D } from './three/Viewer3D';
-import { disposeModel, fetchWithProgress, loadModelBuffer, type LoadedElement, type LoadedModel } from './three/modelLoaders';
+import { disposeModel, fetchWithProgress, loadModelBuffer, MODEL_ACCEPT, type LoadedElement, type LoadedModel } from './three/modelLoaders';
+import { ModelTransformControl } from './ModelTransformControl';
 import { GeometryCache, nwToScene, resummarize, runRule, type ClashRule } from './three/clashEngine';
 import { clashMatchKey, guessDiscipline } from './clashKey';
 import type { ClashResult, ClashTest } from '../types';
 import type { ImageMap } from '../utils/imageMatcher';
 import { Button, Field, inputCls, Modal, Progress, cx } from './ui';
+import { ArchiveCard, useArchive } from './ArchiveCard';
+import { ensurePermission, listModelFiles, writeRoundArchive } from './archive';
 import { nextRoundNumber } from './RoundsPanel';
 import { navigate } from './PlatformApp';
 import {
@@ -30,6 +33,7 @@ import {
   Wand2,
   X,
   Info,
+  Cloud,
 } from 'lucide-react';
 
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -86,6 +90,9 @@ export default function GeneratorPanel() {
   const [selected, setSelected] = useState<ClashResult | null>(null);
   const [picked, setPicked] = useState<LoadedElement | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
+  const archive = useArchive();
+  const [odFiles, setOdFiles] = useState<{ path: string; handle: any; size: number; modified: number }[] | null>(null);
+  const [odSel, setOdSel] = useState<Set<string>>(new Set());
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -121,7 +128,7 @@ export default function GeneratorPanel() {
     });
   };
 
-  const loadFiles = async (files: FileList | null) => {
+  const loadFiles = async (files: FileList | File[] | null) => {
     if (!files) return;
     for (const f of Array.from(files)) {
       try {
@@ -129,6 +136,8 @@ export default function GeneratorPanel() {
         const buf = await f.arrayBuffer();
         const disc = guessDiscipline({ path: [f.name], properties: [], id: '' } as any, project.disciplines) ?? '';
         const m = await loadModelBuffer(buf, f.name, uid(), disc, (msg, pct) => setLoading({ msg: `${f.name}: ${msg}`, pct: pct ?? 50 }));
+        m.source = f;
+        m.fileName = f.name;
         addLoaded(m);
       } catch (e: any) {
         toast.err(`${f.name}: ${e.message}`);
@@ -144,6 +153,8 @@ export default function GeneratorPanel() {
       const url = await modelUrl(rec);
       const buf = await fetchWithProgress(url, (msg, pct) => setLoading({ msg: `${rec.name}: ${msg}`, pct: pct ?? 30 }));
       const m = await loadModelBuffer(buf, `${rec.name}.${rec.format}`, uid(), rec.discipline ?? '', (msg, pct) => setLoading({ msg: `${rec.name}: ${msg}`, pct: pct ?? 60 }));
+      m.source = new Blob([buf]);
+      m.fileName = `${rec.name}.${rec.format}`;
       addLoaded(m);
     } catch (e: any) {
       toast.err(`${rec.name}: ${e.message}. Si es un enlace externo, el servidor debe permitir CORS (GitHub Pages sí lo permite).`);
@@ -259,15 +270,30 @@ export default function GeneratorPanel() {
             <h3 className="text-xs font-bold uppercase text-slate-500">1 · Modelos ({models.length})</h3>
             <div className="flex gap-1">
               <Button size="sm" variant="outline" onClick={() => setShowLib(true)} title="Biblioteca del proyecto"><Library className="w-3.5 h-3.5" /></Button>
-              <Button size="sm" onClick={() => fileRef.current?.click()}><FolderOpen className="w-3.5 h-3.5" /> IFC / GLB</Button>
+              {archive.handle && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  title="Modelos de la carpeta OneDrive del proyecto"
+                  onClick={async () => {
+                    if (!(await ensurePermission(archive.handle, false))) return toast.err('No se concedió permiso para leer la carpeta.');
+                    setOdSel(new Set());
+                    setOdFiles(await listModelFiles(archive.handle));
+                  }}
+                >
+                  <Cloud className="w-3.5 h-3.5" />
+                </Button>
+              )}
+              <Button size="sm" onClick={() => fileRef.current?.click()}><FolderOpen className="w-3.5 h-3.5" /> Abrir modelo</Button>
             </div>
-            <input ref={fileRef} type="file" accept=".ifc,.glb,.gltf" multiple className="hidden" onChange={(e) => { loadFiles(e.target.files); e.target.value = ''; }} />
+            <input ref={fileRef} type="file" accept={MODEL_ACCEPT} multiple className="hidden" onChange={(e) => { loadFiles(e.target.files); e.target.value = ''; }} />
           </div>
+          {archive.ready && <div className="mb-2"><ArchiveCard archive={archive} compact /></div>}
           {loading && <Progress pct={loading.pct} label={loading.msg} />}
           {models.length === 0 && !loading && (
             <p className="text-xs text-slate-500">
-              Carga los modelos federados de cada disciplina (IFC o GLB exportados con el mismo origen de coordenadas). Se procesan en tu navegador; no se suben a
-              la nube.
+              Carga los modelos federados de cada disciplina: IFC, GLB o FBX (los NWC/NWD se exportan a FBX desde Navisworks), con el mismo origen de
+              coordenadas. Se procesan en tu navegador; no se suben a la nube.
             </p>
           )}
           <ul className="flex flex-col gap-1.5">
@@ -299,6 +325,18 @@ export default function GeneratorPanel() {
                   <span>{(m.sizeBytes / 1e6).toFixed(0)} MB</span>
                   <span className="uppercase">{m.format}</span>
                 </div>
+                {m.format === 'fbx' && (
+                  <div className="mt-1 text-slate-600">
+                    <ModelTransformControl
+                      model={m}
+                      onChange={() => {
+                        cacheRef.current.clear();
+                        setModels((p) => [...p]);
+                        viewerRef.current?.fitAll();
+                      }}
+                    />
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -471,6 +509,48 @@ export default function GeneratorPanel() {
         </aside>
       )}
 
+      {odFiles && (
+        <Modal title={`Modelos en OneDrive · ${archive.handle?.name ?? ''}`} onClose={() => setOdFiles(null)}>
+          {odFiles.length === 0 ? (
+            <div className="text-sm text-slate-500">No se encontraron archivos IFC, GLB o FBX en la carpeta (se revisan 4 niveles de subcarpetas).</div>
+          ) : (
+            <>
+              <ul className="divide-y max-h-[55vh] overflow-auto text-sm">
+                {odFiles.map((f) => (
+                  <li key={f.path} className="py-1.5 flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={odSel.has(f.path)}
+                      onChange={(e) => {
+                        const n = new Set(odSel);
+                        e.target.checked ? n.add(f.path) : n.delete(f.path);
+                        setOdSel(n);
+                      }}
+                    />
+                    <span className="flex-1 min-w-0 truncate" title={f.path}>{f.path}</span>
+                    <span className="text-xs text-slate-500 whitespace-nowrap">{(f.size / 1e6).toFixed(0)} MB · {new Date(f.modified).toLocaleDateString('es-MX')}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="flex justify-end mt-3">
+                <Button
+                  disabled={!odSel.size}
+                  onClick={async () => {
+                    const chosen = odFiles.filter((f) => odSel.has(f.path));
+                    setOdFiles(null);
+                    const fl: File[] = [];
+                    for (const c of chosen) fl.push(await c.handle.getFile());
+                    loadFiles(fl);
+                  }}
+                >
+                  Cargar {odSel.size || ''} modelo(s)
+                </Button>
+              </div>
+            </>
+          )}
+        </Modal>
+      )}
+
       {showLib && (
         <Modal title="Biblioteca de modelos del proyecto" onClose={() => setShowLib(false)}>
           {library.length === 0 ? (
@@ -510,6 +590,7 @@ export default function GeneratorPanel() {
             navigate({ page: 'project', id: project.id, tab: 'detective', arg: roundId });
           }}
           models={models}
+          archive={archive}
         />
       )}
     </div>
@@ -522,12 +603,14 @@ function SaveRoundModal({
   snapshot,
   onSaved,
   models,
+  archive,
 }: {
   tests: ClashTest[];
   onClose: () => void;
   snapshot: (r: ClashResult) => Promise<Blob>;
   onSaved: (roundId: string) => void;
   models: LoadedModel[];
+  archive: ReturnType<typeof useArchive>;
 }) {
   const { project, rounds, toast } = useProject();
   const num = nextRoundNumber(rounds);
@@ -537,6 +620,8 @@ function SaveRoundModal({
     issuedAt: new Date().toISOString().slice(0, 10),
     notes: `Modelos: ${models.map((m) => `${m.discipline ? m.discipline + ' ' : ''}${m.name}`).join(', ')}`,
     shots: true,
+    toArchive: !!archive.handle,
+    copyModels: true,
   });
   const total = tests.reduce((s, t) => s + t.results.length, 0);
   const [progress, setProgress] = useState<{ msg: string; pct: number } | null>(null);
@@ -544,6 +629,7 @@ function SaveRoundModal({
 
   const save = async () => {
     if (rounds.some((r) => r.number === meta.number)) return toast.err(`Ya existe la ronda R${meta.number}.`);
+    const archiveOk = meta.toArchive && archive.handle ? await ensurePermission(archive.handle, true) : false;
     try {
       // Estados: lo que ya existía en la ronda previa pasa a "activa"
       const prev = rounds[rounds.length - 1];
@@ -581,8 +667,23 @@ function SaveRoundModal({
         disciplines: project.disciplines,
         onProgress: (msg, pct) => setProgress({ msg, pct: 30 + pct * 0.7 }),
       });
+      let where = '';
+      if (archiveOk) {
+        try {
+          where = await writeRoundArchive(archive.handle, {
+            round,
+            projectName: project.name,
+            images: Object.values(imageMap).map((e) => ({ name: e.name, blob: e.file! })),
+            models: meta.copyModels ? models.filter((m) => m.source).map((m) => ({ name: m.fileName || `${m.name}.${m.format}`, blob: m.source! })) : [],
+            tests: work,
+            onProgress: (msg, pct) => setProgress({ msg, pct }),
+          });
+        } catch (e: any) {
+          toast.err(`La ronda se guardó en la nube, pero falló la copia en OneDrive: ${e.message}`);
+        }
+      }
       Object.values(imageMap).forEach((e) => URL.revokeObjectURL(e.url));
-      toast.ok(`Ronda R${meta.number} guardada con ${total} interferencias.`);
+      toast.ok(`Ronda R${meta.number} guardada con ${total} interferencias.` + (where ? ` Copia en ${archive.handle.name}\\${where}` : ''));
       onSaved(round.id);
     } catch (e) {
       setProgress(null);
@@ -603,6 +704,22 @@ function SaveRoundModal({
           <input type="checkbox" checked={meta.shots} onChange={(e) => setMeta({ ...meta, shots: e.target.checked })} />
           Generar captura 3D de cada interferencia {total > MAX_SHOTS ? `(primeras ${MAX_SHOTS})` : ''}
         </label>
+        {archive.handle ? (
+          <div className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm flex flex-col gap-1.5">
+            <label className="flex items-center gap-2 font-semibold text-sky-900">
+              <input type="checkbox" checked={meta.toArchive} onChange={(e) => setMeta({ ...meta, toArchive: e.target.checked })} />
+              Guardar copia en OneDrive ({archive.handle.name}\RONDAS)
+            </label>
+            {meta.toArchive && (
+              <label className="flex items-center gap-2 text-xs text-sky-900 pl-6">
+                <input type="checkbox" checked={meta.copyModels} onChange={(e) => setMeta({ ...meta, copyModels: e.target.checked })} />
+                Copiar los modelos usados ({(models.reduce((s, m) => s + (m.source?.size ?? 0), 0) / 1e6).toFixed(0)} MB)
+              </label>
+            )}
+          </div>
+        ) : (
+          <div className="text-xs text-slate-400">Sin carpeta de OneDrive vinculada: la ronda se guardará solo en la nube.</div>
+        )}
         <div className="text-xs text-slate-500">
           {tests.length} test(s) · {total} interferencias. Las que ya existían en la ronda anterior se marcan como «Activas»; las demás como «Nuevas».
         </div>
