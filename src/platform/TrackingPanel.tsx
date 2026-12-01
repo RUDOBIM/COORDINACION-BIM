@@ -311,19 +311,19 @@ export function ComparePanel() {
     }
   };
 
-  // al abrir: carga automáticamente las dos últimas rondas (con sus imágenes) en V1 y V2;
-  // la última ronda queda además como «Usar actual». El ejemplo sigue en su botón.
-  const autoLoaded = React.useRef(false);
+  // al abrir y cada vez que se elige una ronda en V1 o V2: se carga sola con sus imágenes.
+  // Con una sola ronda, queda disponible como «Usar actual». El ejemplo sigue en su botón.
   useEffect(() => {
-    const last = rounds[rounds.length - 1];
-    if (!last) return;
-    if (!autoLoaded.current && rounds.length > 1) {
-      autoLoaded.current = true;
+    if (a && b && rounds.length > 1) {
       loadRounds();
     } else {
-      loadRoundTests(last).then(setCurrent).catch(() => undefined);
+      const last = rounds[rounds.length - 1];
+      if (last)
+        loadRoundTests(last)
+          .then(setCurrent)
+          .catch(() => undefined);
     }
-  }, [rounds.length]);
+  }, [a, b, rounds.length]);
 
   return (
     <div className="max-w-[1500px] mx-auto p-4 sm:p-6 flex flex-col gap-4">
