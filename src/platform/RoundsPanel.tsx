@@ -531,6 +531,11 @@ function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => voi
   const [files, setFiles] = useState<File[]>([]);
   // archivo nuevo -> nombre del modelo actual que sustituye ('' = agregar como nuevo)
   const [replaces, setReplaces] = useState<Record<string, string>>({});
+  // acciones directas sobre cada modelo cargado
+  const [swap, setSwap] = useState<Record<string, File>>({}); // modelo actual -> archivo nuevo (cualquier formato)
+  const [removeSet, setRemoveSet] = useState<Set<string>>(new Set());
+  const swapRef = useRef<HTMLInputElement>(null);
+  const [swapTarget, setSwapTarget] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ msg: string; pct: number } | null>(null);
   const current = MODEL_FORMATS.find((f) => f.id === fmt);
   const exts = current ? current.accept.split(',') : [];
@@ -538,7 +543,7 @@ function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => voi
   const discOf = (name: string) => guessDiscipline({ path: [name], properties: [], id: '' } as any, project.disciplines);
 
   const guessTarget = (f: File, taken: Set<string>) => {
-    const free = prev.filter((m) => !taken.has(m.name));
+    const free = prev.filter((m) => !taken.has(m.name) && !swap[m.name] && !removeSet.has(m.name));
     const same = free.find((m) => m.name === f.name);
     if (same) return same.name;
     const base = modelBase(f.name);
@@ -564,22 +569,38 @@ function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => voi
     setReplaces(r);
   };
 
-  const big = files.filter((f) => f.size > CLOUD_LIMIT);
-  const replacedNames = new Set(Object.values(replaces).filter(Boolean));
+  const swapFiles = Object.values(swap);
+  const big = [...files, ...swapFiles].filter((f) => f.size > CLOUD_LIMIT);
+  const replacedNames = new Set([...Object.values(replaces).filter(Boolean), ...Object.keys(swap), ...removeSet]);
+  const pending = files.length + swapFiles.length + removeSet.size;
 
   const apply = async () => {
     try {
-      const list = await uploadRoundModels(
-        project.id,
-        round.id,
-        files.map((f) => ({ name: f.name, blob: f, discipline: discOf(f.name) })),
-        true,
-        (msg, pct) => setProgress({ msg, pct: pct * 0.9 })
-      );
+      const upFiles = [...swapFiles, ...files];
+      const list = upFiles.length
+        ? await uploadRoundModels(
+            project.id,
+            round.id,
+            upFiles.map((f) => ({ name: f.name, blob: f, discipline: discOf(f.name) })),
+            true,
+            (msg, pct) => setProgress({ msg, pct: pct * 0.9 })
+          )
+        : [];
       const newNames = new Set(list.map((n) => n.name));
       const removed = prev.filter((m) => replacedNames.has(m.name) || newNames.has(m.name));
-      const kept = prev.filter((m) => !removed.includes(m));
-      await setRoundModels(round.id, [...kept, ...list]);
+      // el modelo sustituido conserva su lugar en la lista
+      const byName = new Map(list.map((n) => [n.name, n]));
+      const placed = new Set<string>();
+      const ordered: RoundModel[] = [];
+      prev.forEach((m) => {
+        const sw = swap[m.name];
+        if (sw && byName.get(sw.name)) {
+          ordered.push(byName.get(sw.name)!);
+          placed.add(sw.name);
+        } else if (!removed.includes(m)) ordered.push(m);
+      });
+      list.forEach((n) => !placed.has(n.name) && ordered.push(n));
+      await setRoundModels(round.id, ordered);
       // borrar de la nube los archivos sustituidos (sin tocar los recién subidos)
       const newPaths = new Set(list.map((n) => n.storage_path).filter(Boolean));
       const toDelete = removed.map((m) => m.storage_path).filter((p): p is string => !!p && !newPaths.has(p));
@@ -588,8 +609,7 @@ function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => voi
         await supabase.storage.from('models').remove(toDelete);
       }
       await reloadRounds();
-      const nRep = removed.length;
-      toast.ok(`R${round.number}: ${list.length} modelo(s) ${current?.label} cargado(s)${nRep ? `, ${nRep} sustituido(s)` : ''}.`);
+      toast.ok(`R${round.number}: ${list.length} modelo(s) cargado(s)${removed.length ? `, ${removed.length} quitado(s) o sustituido(s)` : ''}.`);
       onClose();
     } catch (e) {
       setProgress(null);
@@ -606,17 +626,67 @@ function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => voi
             <div className="text-slate-500">Ninguno todavía.</div>
           ) : (
             prev.map((m) => (
-              <div key={m.name} className={`flex justify-between gap-2 py-0.5 ${replacedNames.has(m.name) ? 'line-through text-red-500' : 'text-slate-700'}`}>
-                <span className="truncate">{m.name}</span>
-                <span className="whitespace-nowrap text-slate-500">
-                  {m.format.toUpperCase()} · {(m.size / 1e6).toFixed(1)} MB{!m.storage_path && ' · no está en la nube'}
-                </span>
+              <div key={m.name} className="py-1 border-b last:border-b-0 border-slate-200">
+                <div className="flex items-center justify-between gap-2">
+                  <div className={`min-w-0 flex-1 ${replacedNames.has(m.name) ? 'line-through text-red-500' : 'text-slate-700'}`}>
+                    <div className="truncate font-semibold">{m.name}</div>
+                    <div className="text-slate-500 no-underline">
+                      {m.format.toUpperCase()} · {(m.size / 1e6).toFixed(1)} MB{!m.storage_path && ' · no está en la nube'}
+                    </div>
+                  </div>
+                  {swap[m.name] || removeSet.has(m.name) ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        const n = { ...swap };
+                        delete n[m.name];
+                        setSwap(n);
+                        const r = new Set(removeSet);
+                        r.delete(m.name);
+                        setRemoveSet(r);
+                      }}
+                    >
+                      Deshacer
+                    </Button>
+                  ) : (
+                    <>
+                      <Button size="sm" variant="outline" onClick={() => { setSwapTarget(m.name); swapRef.current?.click(); }}>
+                        <Upload className="w-3.5 h-3.5" /> Sustituir
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => setRemoveSet(new Set([...removeSet, m.name]))}>
+                        <Trash2 className="w-3.5 h-3.5 text-red-600" /> Quitar
+                      </Button>
+                    </>
+                  )}
+                </div>
+                {swap[m.name] && (
+                  <div className="mt-1 text-emerald-700 font-semibold">
+                    → se sustituye por {swap[m.name].name} ({swap[m.name].name.split('.').pop()!.toUpperCase()} · {(swap[m.name].size / 1e6).toFixed(1)} MB)
+                  </div>
+                )}
+                {removeSet.has(m.name) && <div className="mt-1 text-red-600 font-semibold">→ se quitará de la ronda</div>}
               </div>
             ))
           )}
         </div>
 
-        <div className="text-xs font-bold text-slate-600 uppercase tracking-wide">1 · Elige el formato de los archivos nuevos</div>
+        <input
+          ref={swapRef}
+          type="file"
+          accept=".ifc,.glb,.gltf,.fbx"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (!f || !swapTarget) return;
+            if (!VIEWABLE_RE.test(f.name)) return toast.err('Formato no válido: usa IFC, GLB, GLTF o FBX.');
+            setSwap({ ...swap, [swapTarget]: f });
+            setSwapTarget(null);
+          }}
+        />
+
+        <div className="text-xs font-bold text-slate-600 uppercase tracking-wide">Agregar modelos nuevos · elige el formato</div>
         <div className="grid grid-cols-3 gap-2">
           {MODEL_FORMATS.map((f) => (
             <button
@@ -632,7 +702,7 @@ function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => voi
 
         {current && (
           <>
-            <div className="text-xs font-bold text-slate-600 uppercase tracking-wide mt-1">2 · Selecciona los archivos {current.label}</div>
+            <div className="text-xs font-bold text-slate-600 uppercase tracking-wide mt-1">Selecciona los archivos {current.label}</div>
             <Button variant="outline" onClick={() => inputRef.current?.click()}><Upload className="w-4 h-4" /> Seleccionar archivos {current.label}</Button>
             <input ref={inputRef} type="file" accept={current.accept} multiple className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; pick(fl); }} />
           </>
@@ -640,7 +710,7 @@ function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => voi
 
         {files.length > 0 && (
           <>
-            <div className="text-xs font-bold text-slate-600 uppercase tracking-wide mt-1">3 · Confirma qué modelo sustituye cada archivo</div>
+            <div className="text-xs font-bold text-slate-600 uppercase tracking-wide mt-1">Confirma si cada archivo nuevo sustituye a un modelo cargado</div>
             <div className="rounded-lg border divide-y text-xs">
               {files.map((f) => (
                 <div key={f.name} className="p-2 flex flex-col md:flex-row md:items-center gap-2">
@@ -656,7 +726,7 @@ function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => voi
                   >
                     <option value="">— Ninguno (agregar como nuevo) —</option>
                     {prev.map((m) => (
-                      <option key={m.name} value={m.name} disabled={Object.entries(replaces).some(([k, v]) => v === m.name && k !== f.name)}>
+                      <option key={m.name} value={m.name} disabled={!!swap[m.name] || removeSet.has(m.name) || Object.entries(replaces).some(([k, v]) => v === m.name && k !== f.name)}>
                         {m.name}
                       </option>
                     ))}
@@ -664,24 +734,24 @@ function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => voi
                 </div>
               ))}
             </div>
-            {replacedNames.size > 0 && (
-              <div className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
-                Los modelos tachados se quitarán de la ronda y su archivo se borrará de la nube.
-              </div>
-            )}
-            {big.length > 0 && (
-              <div className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
-                {big.length} archivo(s) pasan de 50 MB: se registran en la ronda pero no se suben a la nube. Para verlos en el visor, reduce su tamaño (por ejemplo, exporta GLB con compresión Draco).
-              </div>
-            )}
           </>
+        )}
+        {replacedNames.size > 0 && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
+            Los modelos tachados se quitarán de la ronda y su archivo se borrará de la nube.
+          </div>
+        )}
+        {big.length > 0 && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
+            {big.length} archivo(s) pasan de 50 MB: se registran en la ronda pero no se suben a la nube. Para verlos en el visor, reduce su tamaño (por ejemplo, exporta GLB con compresión Draco).
+          </div>
         )}
 
         {progress && <Progress pct={progress.pct} label={progress.msg} />}
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={onClose} disabled={!!progress}>Cancelar</Button>
-          <Button onClick={apply} loading={!!progress} disabled={!files.length}>
-            {replacedNames.size ? 'Sustituir modelos' : 'Agregar a la ronda'}
+          <Button onClick={apply} loading={!!progress} disabled={!pending}>
+            Aplicar cambios{pending ? ` (${pending})` : ''}
           </Button>
         </div>
       </div>
