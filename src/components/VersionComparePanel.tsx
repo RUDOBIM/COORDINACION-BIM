@@ -75,13 +75,6 @@ interface VersionComparePanelProps {
   /** Precarga de la Versión 1 / Versión 2 desde rondas de la plataforma */
   presetV1?: VersionPreset | null;
   presetV2?: VersionPreset | null;
-  /** Visor de modelos de la ronda de cada lado (plataforma). Devuelve null si ese lado no viene de una ronda. */
-  renderModelViewer?: (p: {
-    side: 'v1' | 'v2';
-    tests: ClashTest[];
-    clash: ClashResult | null;
-    onSelectClash: (c: ClashResult) => void;
-  }) => React.ReactNode | null;
 }
 
 export function VersionComparePanel({
@@ -90,7 +83,6 @@ export function VersionComparePanel({
   onClose,
   presetV1,
   presetV2,
-  renderModelViewer,
 }: VersionComparePanelProps) {
   // Version 1 (Base / Milestone A) State
   const [v1ImageMap, setV1ImageMap] = useState<ImageMap>({});
@@ -266,14 +258,6 @@ export function VersionComparePanel({
     if (!currentVisualClash) return -1;
     return filteredClashes.findIndex((c) => c.key === currentVisualClash.key);
   }, [filteredClashes, currentVisualClash]);
-
-  // selección desde el visor de modelos (clic en esfera / ficha)
-  const handleSelectFromModel = (c: ClashResult) => {
-    const rec =
-      filteredClashes.find((r) => r.v1Clash?.id === c.id || r.v2Clash?.id === c.id) ||
-      filteredClashes.find((r) => r.name === c.name && r.testName === c.testName);
-    if (rec) setActiveClashKey(rec.key);
-  };
 
   const handlePrevClash = () => {
     if (currentVisualIndex > 0) {
@@ -1495,19 +1479,6 @@ export function VersionComparePanel({
                     )}
                   </div>
 
-                  {/* Visor de modelos de la ronda (V1) */}
-                  {renderModelViewer && (() => {
-                    const node = renderModelViewer({
-                      side: 'v1',
-                      tests: v1Tests,
-                      clash: currentVisualClash.v1Clash || currentVisualClash.v2Clash || null,
-                      onSelectClash: handleSelectFromModel,
-                    });
-                    return node ? (
-                      <div className="h-[460px] border-b border-slate-800 bg-slate-950">{node}</div>
-                    ) : null;
-                  })()}
-
                   {/* V1 Image Viewport */}
                   <div className="relative bg-slate-950 flex items-center justify-center min-h-[280px] max-h-[360px] overflow-hidden border-b border-slate-800 group">
                     {currentVisualClash.v1Clash ? (
@@ -1651,19 +1622,6 @@ export function VersionComparePanel({
                       </span>
                     )}
                   </div>
-
-                  {/* Visor de modelos de la ronda (V2) */}
-                  {renderModelViewer && (() => {
-                    const node = renderModelViewer({
-                      side: 'v2',
-                      tests: v2Tests,
-                      clash: currentVisualClash.v2Clash || currentVisualClash.v1Clash || null,
-                      onSelectClash: handleSelectFromModel,
-                    });
-                    return node ? (
-                      <div className="h-[460px] border-b border-slate-800 bg-slate-950">{node}</div>
-                    ) : null;
-                  })()}
 
                   {/* V2 Image Viewport */}
                   <div className="relative bg-slate-950 flex items-center justify-center min-h-[280px] max-h-[360px] overflow-hidden border-b border-slate-800 group">
