@@ -165,7 +165,7 @@ namespace BIMLoading.WebToXml
             public Dictionary<string, int> MatIdx = new Dictionary<string, int>();
             public List<Elem> Order = new List<Elem>();
             public Progress Prog;
-            public int Visited, Geometries, ExpectedGeo;
+            public int Visited, Geometries, ExpectedGeo = 0;
             public bool Cancel;
             public string Source;
         }
@@ -210,11 +210,12 @@ namespace BIMLoading.WebToXml
                 Elem e = owner ?? MakeElem(it, null, x);
                 AddGeometry(it, e, x);
             }
-            foreach (ModelItem c in it.Children)
+            // los hijos se leen primero (el enumerador usa el hermano anterior) y se liberan al terminar
+            List<ModelItem> kids = new List<ModelItem>(it.Children);
+            for (int i = 0; i < kids.Count; i++)
             {
-                Walk(c, owner, x);
-                Free(c);
-                if (x.Cancel) return;
+                if (!x.Cancel) Walk(kids[i], owner, x);
+                Free(kids[i]);
             }
         }
 
