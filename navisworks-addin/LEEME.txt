@@ -16,7 +16,10 @@ Instalar (una sola vez)
   3. Doble clic en INSTALAR.bat.
      Se compila e instala solo para las versiones de Navisworks Manage que tengas (2025, 2026, 2027).
 
-Botón «Plataforma» (pestaña BIM Loading → Coordinación)
+Pestaña «BIM Loading»: panel Plataforma (Plataforma, Vincular proyecto), panel M3D (Exportar GLB)
+y panel Importar (Web to XML).
+
+Botón «Plataforma»
   Abre la plataforma de coordinación (https://coordinacion.bimloading.com/) directo en el
   proyecto vinculado al modelo abierto.
   · La primera vez, con cada NWF/NWD, te pide el enlace del proyecto: abre el proyecto en el
@@ -42,7 +45,7 @@ Botón «Exportar GLB»
 
 Usar «Web to XML»
   1. Abre en Navisworks el NWF/NWD donde están tus Clash Tests (guarda una copia antes).
-  2. Pestaña «BIM Loading» → panel «Coordinación» → «Web to XML».
+  2. Pestaña «BIM Loading» → panel «Importar» → «Web to XML».
 
   3. Elige el XML descargado de la plataforma → Aceptar.
   4. Al terminar verás un resumen: cuántas interferencias se actualizaron y cuáles no se encontraron.

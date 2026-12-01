@@ -3,12 +3,20 @@
     xmlns:local="clr-namespace:Autodesk.Navisworks.Gui.Roamer.AIRLook;assembly=navisworks.gui.roamer"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <RibbonTab Id="ID_BIMLoading_Tab" KeyTip="BL">
-    <RibbonPanel x:Uid="ID_BL_Panel_Coordinacion">
-      <RibbonPanelSource x:Uid="ID_BL_PanelSource_Coordinacion" Title="Coordinación" KeyTip="C">
+    <RibbonPanel x:Uid="ID_BL_Panel_Plataforma">
+      <RibbonPanelSource x:Uid="ID_BL_PanelSource_Plataforma" Title="Plataforma" KeyTip="P">
         <local:NWRibbonButton x:Uid="ID_BL_Plataforma" Id="ID_BL_Plataforma" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="P" />
-        <local:NWRibbonButton x:Uid="ID_BL_WebToXml" Id="ID_BL_WebToXml" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="W" />
-        <local:NWRibbonButton x:Uid="ID_BL_ExportGlb" Id="ID_BL_ExportGlb" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="G" />
         <local:NWRibbonButton x:Uid="ID_BL_Vincular" Id="ID_BL_Vincular" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="V" />
+      </RibbonPanelSource>
+    </RibbonPanel>
+    <RibbonPanel x:Uid="ID_BL_Panel_M3D">
+      <RibbonPanelSource x:Uid="ID_BL_PanelSource_M3D" Title="M3D" KeyTip="M">
+        <local:NWRibbonButton x:Uid="ID_BL_ExportGlb" Id="ID_BL_ExportGlb" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="G" />
+      </RibbonPanelSource>
+    </RibbonPanel>
+    <RibbonPanel x:Uid="ID_BL_Panel_Importar">
+      <RibbonPanelSource x:Uid="ID_BL_PanelSource_Importar" Title="Importar" KeyTip="I">
+        <local:NWRibbonButton x:Uid="ID_BL_WebToXml" Id="ID_BL_WebToXml" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="W" />
       </RibbonPanelSource>
     </RibbonPanel>
   </RibbonTab>
