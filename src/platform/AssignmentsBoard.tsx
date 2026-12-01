@@ -1,14 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useProject } from './ProjectShell';
 import { addComment, fetchAll, listComments, listTracking, loadClashDetail, updateTracking } from './api';
 import { generateClashSnapshotSvg } from '../utils/imageMatcher';
+import { ClashMiniViewer } from './ClashMiniViewer';
+import type { ClashResult } from '../types';
 import { supabase } from './supabase';
-import type { DbComment, Priority, Tracking, TrackingStatus } from './types';
+import type { DbComment, Priority, Round, Tracking, TrackingStatus } from './types';
 import { memberKey, memberLabel } from './types';
 import { PRIORITY_LABEL, TRACKING_COLOR, TRACKING_LABEL } from './types';
 import { Button, Card, Empty, inputCls, cx } from './ui';
 import { navigate } from './PlatformApp';
-import { AlertCircle, ClipboardList, Download, ExternalLink, Loader2, MessageSquare, PanelRightClose, PanelRightOpen, Search, Send, UserCheck } from 'lucide-react';
+import { AlertCircle, Box, ClipboardList, Download, ExternalLink, Image as ImageIcon, Loader2, Maximize2, MessageSquare, Minus, PanelRightClose, PanelRightOpen, Search, Send, UserCheck, X } from 'lucide-react';
 
 interface Row {
   clash_key: string;
@@ -296,6 +299,7 @@ export function AssignmentsBoard() {
           <ClashDrawer
             row={detail}
             roundId={round.id}
+            round={round}
             roundNumber={round.number}
             onClose={() => setPanelOpen(false)}
             onOpenDetective={() => navigate({ page: 'project', id: project.id, tab: 'detective', arg: `${round.id}~${detail.id}` })}
@@ -326,6 +330,7 @@ export function AssignmentsBoard() {
 function ClashDrawer({
   row,
   roundId,
+  round,
   roundNumber,
   onClose,
   onOpenDetective,
@@ -335,6 +340,7 @@ function ClashDrawer({
 }: {
   row: Row;
   roundId: string;
+  round: Round;
   roundNumber: number;
   onClose: () => void;
   onOpenDetective: () => void;
@@ -346,15 +352,20 @@ function ClashDrawer({
   const { project, members, toast } = useProject();
   const [comments, setComments] = useState<DbComment[] | null>(null);
   const [img, setImg] = useState<string | null>(null);
+  const [detail, setDetail] = useState<ClashResult | null>(null);
+  const [media, setMedia] = useState<'modelo' | 'imagen'>('modelo');
+  const [floating, setFloating] = useState<'closed' | 'open' | 'min'>('closed');
   useEffect(() => {
     let alive = true;
     setImg(null);
+    setDetail(null);
     (async () => {
+      const d = await loadClashDetail(roundId, row.clash_key);
+      if (alive) setDetail(d);
       if (row.imagePath) {
         const { data } = await supabase.storage.from('clash-images').createSignedUrl(row.imagePath, 3600);
         if (alive && data?.signedUrl) return setImg(data.signedUrl);
       }
-      const d = await loadClashDetail(roundId, row.clash_key);
       if (alive && d) setImg(generateClashSnapshotSvg(d));
     })().catch(() => undefined);
     return () => {
@@ -419,13 +430,59 @@ function ClashDrawer({
           <div className="col-span-2"><span className="text-slate-500">{row.discipline1 ?? '?'}:</span> {row.item1}</div>
           <div className="col-span-2"><span className="text-slate-500">{row.discipline2 ?? '?'}:</span> {row.item2}</div>
         </div>
-        {/* imagen del clash (clic: abrir en el Clash Detective) */}
-        <button onClick={onOpenDetective} className="relative group rounded-lg overflow-hidden border border-slate-300 bg-slate-900 h-[240px] shrink-0" title="Abrir en el Clash Detective (captura, 3D, propiedades)">
-          {img ? <img src={img} alt={row.name} className="w-full h-full object-cover" /> : <Loader2 className="w-5 h-5 animate-spin text-slate-400 absolute inset-0 m-auto" />}
-          <span className="absolute bottom-1.5 right-1.5 bg-slate-900/80 text-white text-[10px] rounded px-1.5 py-0.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
-            <ExternalLink className="w-3 h-3" /> Ver en Clash Detective
-          </span>
-        </button>
+        {/* modelo (vista mínima con el clash encuadrado) o imagen del clash */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-1 text-[11px]">
+            <button onClick={() => setMedia('modelo')} className={cx('flex items-center gap-1 rounded px-2 py-0.5 font-semibold border', media === 'modelo' ? 'bg-slate-900 text-white border-slate-900' : 'text-slate-600 border-slate-300 hover:bg-slate-100')}><Box className="w-3 h-3" /> Modelo</button>
+            <button onClick={() => setMedia('imagen')} className={cx('flex items-center gap-1 rounded px-2 py-0.5 font-semibold border', media === 'imagen' ? 'bg-slate-900 text-white border-slate-900' : 'text-slate-600 border-slate-300 hover:bg-slate-100')}><ImageIcon className="w-3 h-3" /> Imagen</button>
+            <button onClick={onOpenDetective} className="ml-auto text-blue-600 hover:underline flex items-center gap-1" title="Abrir en el Clash Detective (captura, 3D, propiedades)"><ExternalLink className="w-3 h-3" /> Clash Detective</button>
+          </div>
+          <div className="relative rounded-lg overflow-hidden border border-slate-300 bg-slate-900 h-[240px] shrink-0">
+            {media === 'modelo' ? (
+              floating === 'open' ? (
+                <div className="absolute inset-0 flex items-center justify-center text-xs text-slate-400">El modelo está abierto en la ventana flotante.</div>
+              ) : (
+                <ClashMiniViewer round={round} clash={detail} className="absolute inset-0" />
+              )
+            ) : img ? (
+              <img src={img} alt={row.name} className="w-full h-full object-cover" />
+            ) : (
+              <Loader2 className="w-5 h-5 animate-spin text-slate-400 absolute inset-0 m-auto" />
+            )}
+            <button
+              onClick={() => { setMedia('modelo'); setFloating('open'); }}
+              className="absolute bottom-1.5 right-1.5 bg-slate-900/85 hover:bg-slate-900 text-white text-[11px] rounded px-2 py-1 flex items-center gap-1 shadow"
+              title="Ver el modelo más grande en una ventana flotante"
+            >
+              <Maximize2 className="w-3 h-3" /> Ver en Modelo
+            </button>
+          </div>
+        </div>
+
+        {/* ventana flotante del modelo */}
+        {floating === 'open' && createPortal(
+          <div className="fixed inset-0 z-[220] bg-slate-900/50 flex items-center justify-center p-4" onMouseDown={() => setFloating('min')}>
+            <div className="bg-white rounded-xl shadow-2xl w-[min(1200px,92vw)] h-[min(780px,85vh)] flex flex-col overflow-hidden" onMouseDown={(e) => e.stopPropagation()}>
+              <div className="flex items-center gap-2 px-4 py-2.5 bg-slate-900 text-white">
+                <Box className="w-4 h-4 text-cyan-300" />
+                <b className="truncate">{row.name}</b>
+                <span className="text-xs text-slate-300 truncate">· <span className="inline-block w-2 h-2 rounded-full bg-red-500 mx-1" />{row.item1} <span className="inline-block w-2 h-2 rounded-full bg-green-500 mx-1" />{row.item2}</span>
+                <button onClick={() => setFloating('min')} className="ml-auto p-1 rounded hover:bg-slate-700" title="Minimizar"><Minus className="w-4 h-4" /></button>
+                <button onClick={() => setFloating('closed')} className="p-1 rounded hover:bg-slate-700" title="Cerrar"><X className="w-4 h-4" /></button>
+              </div>
+              <ClashMiniViewer round={round} clash={detail} className="flex-1" />
+            </div>
+          </div>,
+          document.body
+        )}
+        {floating === 'min' && createPortal(
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[220] bg-slate-900 text-white rounded-full shadow-xl flex items-center gap-2 pl-3 pr-1 py-1 text-xs">
+            <Box className="w-3.5 h-3.5 text-cyan-300" />
+            <button onClick={() => setFloating('open')} className="font-semibold hover:underline" title="Restaurar la ventana del modelo">Modelo · {row.name}</button>
+            <button onClick={() => setFloating('closed')} className="p-1 rounded-full hover:bg-slate-700" title="Cerrar"><X className="w-3.5 h-3.5" /></button>
+          </div>,
+          document.body
+        )}
 
         <div className="rounded-lg border p-3 flex flex-col gap-2">
           <div className="font-semibold text-slate-700 text-xs uppercase">Seguimiento</div>

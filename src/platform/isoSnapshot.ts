@@ -31,7 +31,7 @@ export interface IsoView {
 const cache = new Map<string, IsoView>();
 
 /** Descarga (si hace falta) los modelos visibles de la ronda que están en la nube. */
-async function roundModels(round: Round, onMsg: (m: string) => void): Promise<LoadedModel[]> {
+export async function ensureRoundModels(round: Round, onMsg: (m: string) => void): Promise<LoadedModel[]> {
   const have = sessionCache.get(round.id) ?? [];
   const out = [...have];
   const viewable = (round.models ?? []).filter((m) => /^(ifc|glb|gltf|fbx)$/.test(m.format) && m.storage_path);
@@ -113,7 +113,7 @@ export async function makeIsoView(round: Round, tests: ClashTest[], widthPx: num
   const hasCloud = (round.models ?? []).some((m) => /^(ifc|glb|gltf|fbx)$/.test(m.format) && m.storage_path);
   if (!hasCloud && !(sessionCache.get(round.id) ?? []).length) return null;
 
-  const models = await roundModels(round, onMsg);
+  const models = await ensureRoundModels(round, onMsg);
   if (!models.length) return null;
   onMsg('Generando vista isométrica…');
 
