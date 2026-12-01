@@ -25,6 +25,7 @@ import {
   type Transmittal,
 } from './transmittals';
 import { Button, Empty, Modal, Progress, inputCls, cx } from './ui';
+import { downloadTransmittalPdf } from './transmittalPdf';
 import {
   Ban,
   ChevronDown,
@@ -32,6 +33,7 @@ import {
   Copy,
   Download,
   Eye,
+  FileDown,
   FileText,
   Folder,
   FolderOpen,
@@ -140,6 +142,15 @@ export function TransmittalPanel() {
     a.click();
   };
 
+  const pdf = (t: Transmittal) => {
+    const r = rounds.find((x) => x.id === t.round_id);
+    try {
+      downloadTransmittalPdf(t, { projectName: project.name, projectCode: project.code, roundLabel: r ? `R${r.number} · ${r.name}` : '', events: data?.events.filter((e) => e.transmittal_id === t.id) ?? [] });
+    } catch (e) {
+      toast.err(e);
+    }
+  };
+
   const copyLink = async (t: Transmittal) => {
     await navigator.clipboard.writeText(publicLink(t));
     toast.ok('Enlace copiado.');
@@ -236,6 +247,7 @@ export function TransmittalPanel() {
                             <button className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2" onClick={() => { setMenu(null); setOpen(t); }}><Eye className="w-4 h-4" /> Ver detalle</button>
                             <button className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2" onClick={() => { setMenu(null); copyLink(t); }}><Copy className="w-4 h-4" /> Copiar enlace</button>
                             <button className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2" onClick={() => { setMenu(null); openMail(t, project.name); }}><Mail className="w-4 h-4" /> Enviar por correo</button>
+                            <button className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2" onClick={() => { setMenu(null); pdf(t); }}><FileDown className="w-4 h-4" /> Descargar PDF</button>
                             {canCoordinate && t.status !== 'anulado' && (
                               <button
                                 className="w-full text-left px-3 py-1.5 hover:bg-red-50 text-red-600 flex items-center gap-2"
@@ -726,6 +738,7 @@ function TransmittalDetail({ t, events, myEmail, onClose }: { t: Transmittal; ev
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" onClick={async () => { await navigator.clipboard.writeText(publicLink(t)); toast.ok('Enlace copiado.'); }}><Copy className="w-4 h-4" /> Copiar enlace</Button>
           <Button size="sm" variant="outline" onClick={() => openMail(t, project.name)}><Mail className="w-4 h-4" /> Enviar por correo</Button>
+          <Button size="sm" variant="outline" onClick={() => downloadTransmittalPdf(t, { projectName: project.name, projectCode: project.code, roundLabel: round ? `R${round.number} · ${round.name}` : '', events })}><FileDown className="w-4 h-4" /> Descargar PDF</Button>
           <span className="text-[11px] text-slate-500 self-center">El enlace sirve a cualquier destinatario aunque no tenga cuenta: se le pide confirmar su correo.</span>
         </div>
 
