@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useProject } from './ProjectShell';
-import { addComment, listComments } from './api';
+import { addComment, listComments, loadClashDetail } from './api';
+import { ClashMiniViewer } from './ClashMiniViewer';
+import type { ClashResult } from '../types';
 import { AssignmentDonuts, type DonutDef } from './AssignmentDonuts';
 import { extCode, extKey, listExtras, signedImages, updateExtra, type Extra } from './extraordinaries';
 import { ANN_STATUS } from '../components/AnnotationLayer';
@@ -10,7 +12,7 @@ import { memberKey, memberLabel, PRIORITY_LABEL, TRACKING_COLOR, TRACKING_LABEL 
 import { Button, Card, Empty, inputCls, cx } from './ui';
 import { navigate } from './PlatformApp';
 import { saveBlobAs } from '../lib/saveFile';
-import { AlertCircle, Download, ExternalLink, Loader2, Maximize2, MessageSquare, PanelRightClose, PanelRightOpen, Search, Send, Star, X } from 'lucide-react';
+import { AlertCircle, Box, Image as ImageIcon, Minus, Download, ExternalLink, Loader2, Maximize2, MessageSquare, PanelRightClose, PanelRightOpen, Search, Send, Star, X } from 'lucide-react';
 
 /** Tablero de «Extraordinarios»: snapshots anotados desde «Intersección 3D», con seguimiento como Asignaciones. */
 export function ExtraordinariosBoard() {
@@ -303,9 +305,23 @@ function ExtraDrawer({
   onComment: (body: string) => Promise<void>;
   onOpenDetective: () => void;
 }) {
-  const { project, members, canEdit, toast } = useProject();
+  const { project, rounds, members, canEdit, toast } = useProject();
   const [comments, setComments] = useState<DbComment[] | null>(null);
   const [body, setBody] = useState('');
+  // modelo (vista con el clash encuadrado, como en «Asignaciones») o imagen anotada
+  const round = rounds.find((x) => x.id === r.round_id) ?? null;
+  const [media, setMedia] = useState<'modelo' | 'imagen'>('imagen');
+  const [floating, setFloating] = useState<'closed' | 'open' | 'min'>('closed');
+  const [clash, setClash] = useState<ClashResult | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setClash(null);
+    if (r.round_id) loadClashDetail(r.round_id, r.clash_key).then((d) => alive && setClash(d)).catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [r.id]);
+  const tabCls = (on: boolean) => cx('flex items-center gap-1 rounded px-2 py-0.5 font-semibold border', on ? 'bg-slate-900 text-white border-slate-900' : 'text-slate-600 border-slate-300 hover:bg-slate-100');
   useEffect(() => {
     setComments(null);
     listComments(project.id, extKey(r.id)).then(setComments).catch(() => setComments([]));
@@ -321,12 +337,55 @@ function ExtraDrawer({
         <button onClick={onClose} className="p-1 rounded hover:bg-slate-800" title="Plegar"><PanelRightClose className="w-5 h-5" /></button>
       </div>
       <div className="flex-1 overflow-auto p-4 flex flex-col gap-3 [&>*]:shrink-0">
-        <div className="relative shrink-0 rounded-lg border bg-slate-100 overflow-hidden aspect-[16/10]">
-          {img ? <img src={img} alt="" className="w-full h-full object-contain" /> : <div className="w-full h-full flex items-center justify-center text-slate-400"><Loader2 className="w-5 h-5 animate-spin" /></div>}
-          {img && (
-            <button onClick={() => onBig(img)} className="absolute bottom-2 right-2 bg-slate-900/85 text-white text-xs rounded px-2 py-1 flex items-center gap-1"><Maximize2 className="w-3.5 h-3.5" /> Ver grande</button>
-          )}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-1 text-[11px]">
+            <button onClick={() => setMedia('modelo')} className={tabCls(media === 'modelo')}><Box className="w-3 h-3" /> Modelo</button>
+            <button onClick={() => setMedia('imagen')} className={tabCls(media === 'imagen')}><ImageIcon className="w-3 h-3" /> Imagen</button>
+          </div>
+          <div className="relative shrink-0 rounded-lg border bg-slate-100 overflow-hidden aspect-[16/10]">
+            {media === 'modelo' ? (
+              !round ? (
+                <div className="absolute inset-0 flex items-center justify-center text-xs text-slate-400">Ronda no disponible.</div>
+              ) : floating === 'open' ? (
+                <div className="absolute inset-0 flex items-center justify-center text-xs text-slate-400">El modelo está abierto en la ventana flotante.</div>
+              ) : (
+                <ClashMiniViewer round={round} clash={clash} className="absolute inset-0" />
+              )
+            ) : img ? (
+              <img src={img} alt="" className="w-full h-full object-contain" />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center text-slate-400"><Loader2 className="w-5 h-5 animate-spin" /></div>
+            )}
+            {media === 'imagen' && img && (
+              <button onClick={() => onBig(img)} className="absolute bottom-2 right-2 bg-slate-900/85 text-white text-xs rounded px-2 py-1 flex items-center gap-1"><Maximize2 className="w-3.5 h-3.5" /> Ver grande</button>
+            )}
+            {media === 'modelo' && round && (
+              <button onClick={() => setFloating('open')} className="absolute bottom-2 right-2 bg-slate-900/85 hover:bg-slate-900 text-white text-xs rounded px-2 py-1 flex items-center gap-1 shadow" title="Ver el modelo más grande en una ventana flotante"><Maximize2 className="w-3.5 h-3.5" /> Ver en Modelo</button>
+            )}
+          </div>
         </div>
+        {floating === 'open' && round && createPortal(
+          <div className="fixed inset-0 z-[220] bg-slate-900/50 flex items-center justify-center p-4" onMouseDown={() => setFloating('min')}>
+            <div className="bg-white rounded-xl shadow-2xl w-[min(1200px,92vw)] h-[min(780px,85vh)] flex flex-col overflow-hidden" onMouseDown={(e) => e.stopPropagation()}>
+              <div className="flex items-center gap-2 px-4 py-2.5 bg-slate-900 text-white">
+                <Box className="w-4 h-4 text-cyan-300" />
+                <b className="truncate">{extCode(r.number)} · {r.clash_name}</b>
+                <button onClick={() => setFloating('min')} className="ml-auto p-1 rounded hover:bg-slate-700" title="Minimizar"><Minus className="w-4 h-4" /></button>
+                <button onClick={() => setFloating('closed')} className="p-1 rounded hover:bg-slate-700" title="Cerrar"><X className="w-4 h-4" /></button>
+              </div>
+              <ClashMiniViewer round={round} clash={clash} className="flex-1" />
+            </div>
+          </div>,
+          document.body
+        )}
+        {floating === 'min' && createPortal(
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[220] bg-slate-900 text-white rounded-full shadow-xl flex items-center gap-2 pl-3 pr-1 py-1 text-xs">
+            <Box className="w-3.5 h-3.5 text-cyan-300" />
+            <button onClick={() => setFloating('open')} className="font-semibold hover:underline">Modelo · {extCode(r.number)}</button>
+            <button onClick={() => setFloating('closed')} className="p-1 rounded-full hover:bg-slate-700" title="Cerrar"><X className="w-3.5 h-3.5" /></button>
+          </div>,
+          document.body
+        )}
         <div className="flex flex-wrap gap-2 text-xs">
           <button onClick={onOpenDetective} className="text-blue-600 hover:underline flex items-center gap-1"><ExternalLink className="w-3.5 h-3.5" /> Ver en Clash Detective</button>
           {img && (
