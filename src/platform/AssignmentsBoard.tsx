@@ -130,7 +130,8 @@ export function AssignmentsBoard() {
     );
 
   return (
-    <div className="max-w-[1500px] mx-auto p-4 sm:p-6 flex flex-col gap-4">
+    <div className={`${detail ? 'max-w-none' : 'max-w-[1500px]'} mx-auto p-4 sm:p-6 flex gap-4 items-start`}>
+      <div className="flex-1 min-w-0 flex flex-col gap-4">
       <Card
         title="Asignación y seguimiento por responsable"
         icon={<ClipboardList className="w-4 h-4 text-blue-600" />}
@@ -146,7 +147,7 @@ export function AssignmentsBoard() {
         <div className="flex flex-wrap gap-2 items-center">
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute left-2 top-2.5 text-slate-400" />
-            <input className={inputCls + ' !pl-7 !w-56'} placeholder="Buscar nombre, elemento, eje…" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
+            <input className={inputCls + ' !pl-7 !w-48'} placeholder="Buscar nombre, elemento, eje…" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
           </div>
           <select className={inputCls + ' !w-auto'} value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>
             <option value="pendientes">Pendientes (abiertas + en proceso)</option>
@@ -203,7 +204,7 @@ export function AssignmentsBoard() {
           </div>
         )}
 
-        <div className="mt-3 overflow-auto max-h-[65vh] border rounded-lg">
+        <div className="mt-3 overflow-auto max-h-[calc(100vh-290px)] min-h-[320px] border rounded-lg">
           {rows === null ? (
             <div className="p-8 flex justify-center text-slate-400"><Loader2 className="w-5 h-5 animate-spin" /></div>
           ) : (
@@ -242,9 +243,9 @@ export function AssignmentsBoard() {
                         )}
                       </td>
                       <td className="font-semibold text-slate-800 whitespace-nowrap">{r.name}</td>
-                      <td className="max-w-[160px] truncate" title={r.test_name}>{r.test_name}</td>
-                      <td className="whitespace-nowrap">{r.discipline1 ?? '?'} × {r.discipline2 ?? '?'}</td>
-                      <td className="max-w-[260px]">
+                      <td className="max-w-[140px] truncate" title={r.test_name}>{r.test_name}</td>
+                      <td className="min-w-[150px] leading-tight">{r.discipline1 ?? '?'} × {r.discipline2 ?? '?'}</td>
+                      <td className="max-w-[220px]">
                         <div className="truncate" title={r.item1 ?? ''}>{r.item1}</div>
                         <div className="truncate text-slate-400" title={r.item2 ?? ''}>{r.item2}</div>
                       </td>
@@ -270,6 +271,7 @@ export function AssignmentsBoard() {
           {filtered.length > 2000 && <div className="p-2 text-xs text-slate-500">Mostrando 2000 de {filtered.length}; usa los filtros o exporta CSV.</div>}
         </div>
       </Card>
+      </div>
 
       {detail && round && (
         <ClashDrawer
@@ -349,7 +351,7 @@ function ClashDrawer({
   };
 
   return (
-    <div className="fixed inset-y-0 right-0 w-full max-w-md bg-white shadow-2xl border-l z-[160] flex flex-col">
+    <div className="w-[400px] shrink-0 sticky top-4 h-[calc(100vh-150px)] min-h-[480px] bg-white shadow-sm rounded-xl border overflow-hidden flex flex-col">
       <div className="flex items-center justify-between px-4 py-3 border-b bg-slate-900 text-white">
         <div className="min-w-0">
           <div className="font-bold truncate">{row.name}</div>
