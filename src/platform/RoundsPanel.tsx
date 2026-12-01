@@ -21,7 +21,6 @@ export function RoundsPanel() {
   const [open, setOpen] = useState(false);
   const archive = useArchive();
   const [exporting, setExporting] = useState<{ id: string; msg: string } | null>(null);
-  const [attachTo, setAttachTo] = useState<Round | null>(null);
   const [xmlFor, setXmlFor] = useState<Round | null>(null);
   const [modelsFor, setModelsFor] = useState<Round | null>(null);
 
@@ -132,18 +131,7 @@ export function RoundsPanel() {
                           {(r.models?.length ?? 0) > 0 && <span className="ml-0.5 text-[10px] bg-violet-100 text-violet-700 rounded px-1">{r.models!.length}</span>}
                         </Button>
                       )}
-                      {canCoordinate && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="mr-1"
-                          title="Agregar a esta ronda los modelos e imágenes de una carpeta"
-                          onClick={() => setAttachTo(r)}
-                        >
-                          <FolderOpen className="w-3.5 h-3.5" /> Carpeta
-                          {(r.models?.length ?? 0) > 0 && <span className="ml-0.5 text-[10px] bg-violet-100 text-violet-700 rounded px-1">{r.models!.length}</span>}
-                        </Button>
-                      )}
+                      
                       <Button size="sm" variant="outline" onClick={() => navigate({ page: 'project', id: project.id, tab: 'detective', arg: r.id })}>
                         <Search className="w-3.5 h-3.5" /> Abrir
                       </Button>
@@ -186,7 +174,6 @@ export function RoundsPanel() {
         )}
       </Card>
       {open && <NewRoundModal archive={archive} onClose={() => setOpen(false)} />}
-      {attachTo && <AttachFolderModal round={attachTo} onClose={() => setAttachTo(null)} />}
       {xmlFor && <RoundXmlModal round={xmlFor} onClose={() => setXmlFor(null)} />}
       {modelsFor && <RoundModelsModal round={modelsFor} onClose={() => setModelsFor(null)} />}
       {exporting && <div className="text-xs text-sky-700">{exporting.msg}</div>}
@@ -437,105 +424,6 @@ function NewRoundModal({ onClose, archive }: { onClose: () => void; archive: Ret
 
 
 /** Agrega a una ronda existente los modelos e imágenes de una carpeta (sin volver a cargar el XML). */
-function AttachFolderModal({ round, onClose }: { round: Round; onClose: () => void }) {
-  const { project, reloadRounds, toast } = useProject();
-  const dirRef = useRef<HTMLInputElement>(null);
-  const [models, setModels] = useState<File[]>([]);
-  const [images, setImages] = useState<File[]>([]);
-  const [matches, setMatches] = useState<{ rowId: string; data: any; file: File }[] | null>(null);
-  const [toCloud, setToCloud] = useState(true);
-  const [progress, setProgress] = useState<{ msg: string; pct: number } | null>(null);
-  const [scanning, setScanning] = useState(false);
-
-  const scan = async (fl: File[]) => {
-    setScanning(true);
-    try {
-      const mods = fl.filter((f) => MODEL_FILE_RE.test(f.name));
-      const imgs = fl.filter((f) => /\.(jpe?g|png|webp|bmp|gif)$/i.test(f.name));
-      setModels(mods);
-      setImages(imgs);
-      // empatar imágenes con interferencias que aún no tienen captura
-      const rows = await fetchAll<any>((a, b) => supabase.from('clashes').select('id,data,seq,test_name').eq('round_id', round.id).range(a, b));
-      const map = buildImageMap(imgs);
-      const fileByUrl = new Map(Object.values(map).map((e) => [e.url, e.file!]));
-      const m: { rowId: string; data: any; file: File }[] = [];
-      rows.forEach((r) => {
-        if (r.data?.imagePath) return;
-        const res = resolveClashImage({ ...r.data, imageUrl: undefined }, r.seq ?? 0, map);
-        if (res.hasCustomImage && res.imageUrl && fileByUrl.get(res.imageUrl)) m.push({ rowId: r.id, data: r.data, file: fileByUrl.get(res.imageUrl)! });
-      });
-      setMatches(m);
-    } catch (e) {
-      toast.err(e);
-    } finally {
-      setScanning(false);
-    }
-  };
-
-  const apply = async () => {
-    try {
-      // 1. modelos
-      if (models.length) {
-        const list = await uploadRoundModels(
-          project.id,
-          round.id,
-          models.map((f) => ({ name: f.name, blob: f, discipline: guessDiscipline({ path: [f.name], properties: [], id: '' } as any, project.disciplines) })),
-          toCloud,
-          (msg, pct) => setProgress({ msg, pct: pct * 0.5 })
-        );
-        const prev: RoundModel[] = round.models ?? [];
-        const merged = [...prev.filter((p) => !list.some((n) => n.name === p.name)), ...list];
-        await setRoundModels(round.id, merged);
-      }
-      // 2. capturas
-      const ms = matches ?? [];
-      for (let i = 0; i < ms.length; i++) {
-        const { rowId, data, file } = ms[i];
-        const path = `${project.id}/${round.id}/att_${i}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-        const { error } = await supabase.storage.from('clash-images').upload(path, file, { upsert: true, contentType: file.type || 'image/jpeg' });
-        if (!error) await supabase.from('clashes').update({ data: { ...data, imagePath: path, imageName: file.name } }).eq('id', rowId);
-        if (i % 5 === 0) setProgress({ msg: `Subiendo capturas ${i + 1}/${ms.length}…`, pct: 50 + (i / ms.length) * 50 });
-      }
-      await reloadRounds();
-      toast.ok(`R${round.number}: ${models.length} modelo(s) y ${ms.length} captura(s) agregadas.`);
-      onClose();
-    } catch (e) {
-      setProgress(null);
-      toast.err(e);
-    }
-  };
-
-  const viewable = models.filter((f) => VIEWABLE_RE.test(f.name));
-  return (
-    <Modal title={`Agregar carpeta a R${round.number} · ${round.name}`} onClose={progress ? () => undefined : onClose}>
-      <div className="flex flex-col gap-3 text-sm">
-        <p className="text-slate-600">
-          Elige la carpeta con los <b>modelos</b> (IFC, GLB, FBX; también NWC/NWD/RVT para archivo) y, si las tienes, las <b>imágenes</b> del reporte de Navisworks.
-          Las imágenes se asignan solas a las interferencias que aún no tienen captura.
-        </p>
-        <Button onClick={() => dirRef.current?.click()} loading={scanning}>
-          <FolderOpen className="w-4 h-4" /> Seleccionar carpeta
-        </Button>
-        <input ref={dirRef} type="file" multiple className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; scan(fl); }} />
-        {matches && (
-          <div className="rounded-lg border bg-slate-50 p-3 flex flex-col gap-1.5 text-xs">
-            <div className="flex items-center gap-2"><Box className="w-4 h-4 text-violet-600" /> <b>{models.length}</b> modelo(s) · {viewable.length} visibles en el Clash Detective</div>
-            {models.length > 0 && <div className="pl-6 text-slate-500 max-h-24 overflow-auto">{models.map((f) => <div key={f.name}>{f.name} · {(f.size / 1e6).toFixed(1)} MB</div>)}</div>}
-            <div className="flex items-center gap-2"><ImageIcon className="w-4 h-4 text-blue-600" /> <b>{matches.length}</b> captura(s) coinciden con interferencias sin imagen ({images.length} imágenes en la carpeta)</div>
-            {models.length > 0 && (
-              <label className="flex items-center gap-2 mt-1"><input type="checkbox" checked={toCloud} onChange={(e) => setToCloud(e.target.checked)} /> Subir a la nube los modelos de hasta 50 MB</label>
-            )}
-          </div>
-        )}
-        {progress && <Progress pct={progress.pct} label={progress.msg} />}
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={onClose} disabled={!!progress}>Cancelar</Button>
-          <Button onClick={apply} loading={!!progress} disabled={!matches || (!models.length && !matches.length)}>Agregar a la ronda</Button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
 
 // ---------------- Botón XML: cargar / reemplazar el reporte de una ronda ----------------
 function RoundXmlModal({ round, onClose }: { round: Round; onClose: () => void }) {
