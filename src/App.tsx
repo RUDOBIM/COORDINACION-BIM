@@ -16,7 +16,6 @@ import { GeneralTestPieChart } from './components/GeneralTestPieChart';
 import { MainClashTable } from './components/MainClashTable';
 import { ItemInspectionPanel } from './components/ItemInspectionPanel';
 import { CommentsPanel } from './components/CommentsPanel';
-import { PointMapViewer3D } from './components/PointMapViewer3D';
 import { ClashViewpointPanel } from './components/ClashViewpointPanel';
 import { ClashVolume3DModal } from './components/ClashVolume3DModal';
 import { HelpModal } from './components/HelpModal';
@@ -34,7 +33,6 @@ import {
   Info,
   X,
   Camera,
-  Rotate3d,
   Columns,
   PieChart as PieChartIcon,
   GitCompare,
@@ -84,7 +82,7 @@ export interface DetectiveWorkspaceProps {
   /** Persistir comentario en la nube */
   onPersistComment?: (clash: ClashResult, comment: ClashComment) => void | Promise<void>;
   /** Visor de los modelos de la ronda (IFC/GLB/FBX) provisto por la plataforma */
-  renderModelsViewer?: (p: { clashes: ClashResult[]; selectedClash: ClashResult | null; onSelectClash: (c: ClashResult) => void; units?: string }) => React.ReactNode;
+  renderModelsViewer?: (p: { clashes: ClashResult[]; selectedClash: ClashResult | null; onSelectClash: (c: ClashResult) => void; units?: string; compact?: boolean }) => React.ReactNode;
 }
 
 export default function App({ initialTests, initialSelectedClashId, onPersistComment, renderModelsViewer }: DetectiveWorkspaceProps = {}) {
@@ -102,7 +100,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
 
   // View Controls
   const [activeViewTab, setActiveViewTab] = useState<'items' | 'comments' | 'image'>('items');
-  const [visualMode, setVisualMode] = useState<'viewpoint' | 'ifc' | 'pointcloud' | 'split' | 'models'>(renderModelsViewer ? 'models' : 'viewpoint');
+  const [visualMode, setVisualMode] = useState<'viewpoint' | 'ifc' | 'split' | 'models'>(renderModelsViewer ? 'models' : 'viewpoint');
   const [chartViewMode, setChartViewMode] = useState<'general' | 'status' | 'both'>('general');
   const [workspaceMode, setWorkspaceMode] = useState<'detective' | 'ifc_viewer' | 'version_compare'>('detective');
   const [isImageModalOpen, setIsImageModalOpen] = useState<boolean>(false);
@@ -835,20 +833,6 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                 </button>
 
                 <button
-                  id="btn-mode-pointcloud"
-                  onClick={() => setVisualMode('pointcloud')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold transition flex items-center gap-1.5 ${
-                    visualMode === 'pointcloud'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                  }`}
-                  title="Mostrar mapa espacial 3D de puntos y coordenadas"
-                >
-                  <Rotate3d className="w-3.5 h-3.5" />
-                  <span>3D Espacial</span>
-                </button>
-
-                <button
                   id="btn-mode-split"
                   onClick={() => setVisualMode('split')}
                   className={`px-2.5 py-1 rounded text-[11px] font-semibold transition flex items-center gap-1.5 ${
@@ -905,18 +889,29 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
               </div>
             )}
 
-            {visualMode === 'pointcloud' && (
-              <div className="h-[78vh] min-h-[560px] w-full">
-                <PointMapViewer3D
-                  clashes={filteredClashes}
-                  selectedClash={selectedClash}
-                  onSelectClash={handleSelectClash}
-                  statusColors={STATUS_COLORS}
-                />
+            {visualMode === 'split' && renderModelsViewer && (
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                <div className="h-[72vh] min-h-[520px] w-full">
+                  {renderModelsViewer({
+                    clashes: filteredClashes.length > 0 ? filteredClashes : currentTest?.results || [],
+                    selectedClash,
+                    onSelectClash: handleSelectClash,
+                    units: currentTest?.units,
+                    compact: true,
+                  })}
+                </div>
+                <div className="h-[72vh] min-h-[520px] w-full">
+                  <ClashViewpointPanel
+                    clash={selectedClash}
+                    statusColors={STATUS_COLORS}
+                    onOpenFolderUpload={() => folderInputRef.current?.click()}
+                    onOpenVolumeModal={() => setIsImageModalOpen(true)}
+                  />
+                </div>
               </div>
             )}
 
-            {visualMode === 'split' && (
+            {visualMode === 'split' && !renderModelsViewer && (
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
                 <div className="h-[70vh] min-h-[480px] w-full">
                   <ClashViewpointPanel

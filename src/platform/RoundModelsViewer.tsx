@@ -40,10 +40,14 @@ export interface ModelsViewerProps {
   selectedClash: ClashResult | null;
   onSelectClash: (c: ClashResult) => void;
   units?: string;
+  /** vista dividida: panel de fichas oculto al inicio */
+  compact?: boolean;
 }
 
 /** Modelos cargados por ronda: se conservan al cambiar de modo de vista. */
 const sessionCache = new Map<string, LoadedModel[]>();
+/** Rondas en las que ya se mostró la vista general inicial en esta sesión. */
+const overviewShown = new Set<string>();
 
 const UNIT_TO_M: Record<string, number> = { m: 1, cm: 0.01, mm: 0.001, ft: 0.3048, in: 0.0254, feet: 0.3048, inches: 0.0254 };
 const STATUS: Record<string, { label: string; color: string }> = {
@@ -91,7 +95,7 @@ function itemKeys(it?: ClashItem): string[] {
 
 const hex = (c: THREE.Color) => `#${c.getHexString()}`;
 
-export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, selectedClash, onSelectClash, units }: ModelsViewerProps) {
+export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, selectedClash, onSelectClash, units, compact }: ModelsViewerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Viewer3D | null>(null);
   const [models, setModels] = useState<LoadedModel[]>(() => sessionCache.get(roundId) ?? []);
@@ -100,10 +104,13 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [errors, setErrors] = useState<string[]>([]);
   const [ghost, setGhost] = useState(true);
   const [notFound, setNotFound] = useState('');
-  const [panel, setPanel] = useState(true);
+  const [panel, setPanel] = useState(!compact);
   const [mode, setMode] = useState<'niveles' | 'estatus' | 'calor'>('niveles');
   const [palette, setPalette] = useState<PaletteId>('bimloading');
-  const [overview, setOverview] = useState(true); // vista general: todas las interferencias como esferas
+  // vista general (todas las esferas) solo la primera vez que se abre la ronda; en la vista dividida
+  // o al volver a esta vista se enfoca directamente la interferencia seleccionada
+  const startOverview = !compact && !overviewShown.has(roundId);
+  const [overview, setOverview] = useState(startOverview); // vista general: todas las interferencias como esferas
   const [level, setLevel] = useState('');
   const [status, setStatus] = useState('');
   const [q, setQ] = useState('');
@@ -130,7 +137,10 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
 
   // al elegir otra interferencia desde la tabla del Detective se sale de la vista general
   // la primera selección es automática (el Detective elige la primera fila): se ignora
-  const autoSel = useRef(true);
+  const autoSel = useRef(startOverview);
+  useEffect(() => {
+    overviewShown.add(roundId);
+  }, [roundId]);
   useEffect(() => {
     if (!selectedClash) return;
     if (autoSel.current && (initialSel.current === undefined || selectedClash.id === initialSel.current)) {
@@ -376,7 +386,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     const a = find(selectedClash.item1);
     const b = find(selectedClash.item2);
     v.highlight([a && { el: a, color: 0xef4444 }, b && { el: b, color: 0x22c55e }].filter(Boolean) as any, ghost && !!(a || b));
-    v.setMarkers(markerList(selectedClash.id));
+    // con una ficha seleccionada las esferas se ocultan; solo se ve el punto si no hay elementos
+    v.setMarkers(!a && !b && posOf.get(selectedClash.id) ? markerList(selectedClash.id).filter((m) => m.id === selectedClash.id) : []);
     if (a || b) {
       const box = new THREE.Box3();
       if (a) box.union(a.box);
