@@ -311,6 +311,13 @@ export function ComparePanel() {
     }
   };
 
+  // las rondas llegan de la nube después de abrir la pestaña: asigna V1/V2 en cuanto existan
+  useEffect(() => {
+    if (!rounds.length) return;
+    if (!a || !rounds.some((r) => r.id === a)) setA(rounds.length > 1 ? rounds[rounds.length - 2].id : rounds[0].id);
+    if (!b || !rounds.some((r) => r.id === b)) setB(rounds[rounds.length - 1].id);
+  }, [rounds]);
+
   // al abrir y cada vez que se elige una ronda en V1 o V2: se carga sola con sus imágenes.
   // Con una sola ronda, queda disponible como «Usar actual». El ejemplo sigue en su botón.
   useEffect(() => {
