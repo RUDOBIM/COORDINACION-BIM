@@ -33,9 +33,12 @@ interface ExecutiveKpiBarProps {
   onLoadSampleARC: () => void;
   onShowHelp: () => void;
   linkedImagesCount?: number;
+  /** En la plataforma: sin carga manual ni reportes (están en Rondas / Reportes / Comparar versiones) */
+  platformMode?: boolean;
 }
 
 export const ExecutiveKpiBar: React.FC<ExecutiveKpiBarProps> = ({
+  platformMode,
   currentTest,
   tests,
   totalFilteredClashes,
@@ -94,8 +97,8 @@ export const ExecutiveKpiBar: React.FC<ExecutiveKpiBarProps> = ({
             </p>
           </div>
 
-          {/* Sample quick switcher */}
-          <div className="flex items-center bg-slate-800/90 p-1 rounded border border-slate-700 text-xs">
+          {/* Sample quick switcher (solo fuera de la plataforma) */}
+          {!platformMode && <div className="flex items-center bg-slate-800/90 p-1 rounded border border-slate-700 text-xs">
             <span className="text-[10px] font-semibold text-slate-400 px-1.5 uppercase tracking-wider">Samples:</span>
             <button
               onClick={onLoadSampleHVAC}
@@ -111,7 +114,7 @@ export const ExecutiveKpiBar: React.FC<ExecutiveKpiBarProps> = ({
             >
               ARC (106)
             </button>
-          </div>
+          </div>}
 
           {/* Hidden File Inputs for Individual Files and Whole Folder */}
           <input
@@ -132,6 +135,7 @@ export const ExecutiveKpiBar: React.FC<ExecutiveKpiBarProps> = ({
             onChange={(e) => (onFolderUpload ? onFolderUpload(e.target.files) : onFileUpload(e.target.files))}
           />
 
+          {!platformMode && <>
           {/* Upload Folder Button */}
           <button
             onClick={() => folderInputRef.current?.click()}
@@ -151,8 +155,9 @@ export const ExecutiveKpiBar: React.FC<ExecutiveKpiBarProps> = ({
             <Upload className="w-3.5 h-3.5" />
             <span>Cargar XML / Fotos</span>
           </button>
+          </>}
 
-          {onOpenVersionCompare && (
+          {!platformMode && onOpenVersionCompare && (
             <button
               onClick={onOpenVersionCompare}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold shadow-xs transition-colors border ${
@@ -167,7 +172,7 @@ export const ExecutiveKpiBar: React.FC<ExecutiveKpiBarProps> = ({
             </button>
           )}
 
-          {onOpenPdfReport && (
+          {!platformMode && onOpenPdfReport && (
             <button
               onClick={onOpenPdfReport}
               className="flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded text-xs font-bold shadow-xs transition-colors"
@@ -178,14 +183,14 @@ export const ExecutiveKpiBar: React.FC<ExecutiveKpiBarProps> = ({
             </button>
           )}
 
-          <button
+          {!platformMode && <button
             onClick={onExportCSV}
             className="flex items-center gap-1.5 bg-slate-700 hover:bg-slate-600 text-slate-100 px-3 py-1.5 rounded text-xs font-semibold transition-colors border border-slate-600"
             title="Export filtered clash table to CSV"
           >
             <Download className="w-3.5 h-3.5" />
             <span>EXPORT CSV</span>
-          </button>
+          </button>}
 
           <button
             onClick={onResetFilters}

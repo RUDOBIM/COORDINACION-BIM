@@ -11,20 +11,21 @@ import {
   Layers,
   Search,
   ClipboardList,
-  Cpu,
+  GitCompare,
+  FileText,
   Box,
   Users,
   Loader2,
   ChevronRight,
 } from 'lucide-react';
-import { TrackingPanel } from './TrackingPanel';
+import { TrackingPanel, ComparePanel } from './TrackingPanel';
+import { ReportsPanel } from './ReportsPanel';
 import { RoundsPanel } from './RoundsPanel';
 import { AssignmentsBoard } from './AssignmentsBoard';
 import { TeamPanel } from './TeamPanel';
 import { DetectiveTab } from './DetectiveTab';
 import { ModelsPanel } from './ModelsPanel';
 
-const GeneratorPanel = React.lazy(() => import('./GeneratorPanel'));
 
 export interface ProjectCtx {
   project: Project;
@@ -45,11 +46,12 @@ const Ctx = createContext<ProjectCtx | null>(null);
 export const useProject = () => useContext(Ctx)!;
 
 const TABS = [
-  { id: 'resumen', label: 'Seguimiento', icon: LayoutDashboard },
   { id: 'rondas', label: 'Rondas', icon: Layers },
   { id: 'detective', label: 'Clash Detective', icon: Search },
+  { id: 'comparar', label: 'Comparar versiones', icon: GitCompare },
   { id: 'asignaciones', label: 'Asignaciones', icon: ClipboardList },
-  { id: 'generar', label: 'Generar interferencias', icon: Cpu },
+  { id: 'resumen', label: 'Seguimiento', icon: LayoutDashboard },
+  { id: 'reportes', label: 'Reportes', icon: FileText },
   { id: 'modelos', label: 'Modelos', icon: Box },
   { id: 'equipo', label: 'Equipo', icon: Users },
 ];
@@ -138,11 +140,8 @@ export function ProjectShell({ projectId, tab, arg, session }: { projectId: stri
           {tab === 'rondas' && <RoundsPanel />}
           {tab === 'detective' && <DetectiveTab arg={arg} />}
           {tab === 'asignaciones' && <AssignmentsBoard />}
-          {tab === 'generar' && (
-            <Suspense fallback={<div className="p-8 text-slate-500">Cargando motor 3D…</div>}>
-              <GeneratorPanel />
-            </Suspense>
-          )}
+          {tab === 'comparar' && <ComparePanel />}
+          {tab === 'reportes' && <ReportsPanel />}
           {tab === 'modelos' && <ModelsPanel />}
           {tab === 'equipo' && <TeamPanel />}
         </main>

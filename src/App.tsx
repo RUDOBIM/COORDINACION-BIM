@@ -534,6 +534,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
       <main className="flex-1 w-full max-w-[1680px] mx-auto p-3 sm:p-4 lg:p-4.5 flex flex-col gap-3">
         {/* Executive KPI Bar & Global Actions */}
         <ExecutiveKpiBar
+          platformMode={!!renderModelsViewer}
           currentTest={currentTest}
           tests={tests}
           totalFilteredClashes={filteredClashes.length}
@@ -598,7 +599,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
               </span>
             </button>
 
-            <button
+            {!renderModelsViewer && <button
               onClick={() => setWorkspaceMode('version_compare')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition ${
                 workspaceMode === 'version_compare'
@@ -611,7 +612,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
               <span className="bg-indigo-500/40 text-indigo-200 text-[10px] px-1.5 py-0.2 rounded-full border border-indigo-400/40 font-mono">
                 Rev A vs Rev B
               </span>
-            </button>
+            </button>}
           </div>
 
           <div className="text-[11px] text-slate-400 font-mono hidden md:block">

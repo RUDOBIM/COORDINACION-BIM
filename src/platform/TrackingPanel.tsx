@@ -123,10 +123,10 @@ export function TrackingPanel() {
       <div className="max-w-4xl mx-auto p-6">
         <div className="bg-white rounded-xl border">
           <Empty icon={<LineChart className="w-12 h-12" />} title="El seguimiento empieza con la primera ronda">
-            Carga un reporte XML de Navisworks o genera interferencias desde modelos IFC/GLB.
+            Carga un reporte XML de Navisworks en «Rondas».
             <div className="mt-4 flex justify-center gap-2">
               <Button onClick={() => navigate({ page: 'project', id: project.id, tab: 'rondas' })}>Cargar ronda</Button>
-              <Button variant="outline" onClick={() => navigate({ page: 'project', id: project.id, tab: 'generar' })}>Generar en web</Button>
+
             </div>
           </Empty>
         </div>
@@ -260,7 +260,6 @@ export function TrackingPanel() {
         </Card>
       </div>
 
-      <CompareRounds />
     </div>
   );
 }
@@ -272,6 +271,14 @@ const DIFF_LABEL: Record<string, { t: string; c: string }> = {
   persistent: { t: 'Persistente', c: 'bg-orange-100 text-orange-700' },
   removed_in_v2: { t: 'Eliminada', c: 'bg-slate-100 text-slate-600' },
 };
+
+export function ComparePanel() {
+  return (
+    <div className="max-w-7xl mx-auto p-4 sm:p-6">
+      <CompareRounds />
+    </div>
+  );
+}
 
 function CompareRounds() {
   const { rounds, project, toast } = useProject();

@@ -26,9 +26,7 @@ export function ModelsPanel() {
         icon={<Box className="w-4 h-4 text-blue-600" />}
         actions={
           <>
-            <Button size="sm" variant="outline" onClick={() => navigate({ page: 'project', id: project.id, tab: 'generar' })}>
-              <Cpu className="w-3.5 h-3.5" /> Usar en «Generar»
-            </Button>
+
             {canCoordinate && (
               <Button size="sm" onClick={() => setAdding(true)}>
                 <Upload className="w-3.5 h-3.5" /> Agregar modelo
@@ -40,7 +38,7 @@ export function ModelsPanel() {
         {models === null ? null : models.length === 0 ? (
           <Empty icon={<Box className="w-12 h-12" />} title="Sin modelos registrados">
             Registra los modelos de cada disciplina: súbelos (hasta 50 MB) o pega el enlace donde ya los publicas (por ejemplo tu repositorio de GitHub Pages en
-            modelos.bimloading.com). Así cualquier coordinador del proyecto puede cargarlos en el visor o en la detección.
+            modelos.bimloading.com). Así cualquier coordinador del proyecto puede abrirlos en el visor.
           </Empty>
         ) : (
           <table className="w-full text-sm">

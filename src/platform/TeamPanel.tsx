@@ -115,7 +115,7 @@ export function TeamPanel() {
           </table>
         </div>
         <div className="mt-4 text-xs text-slate-500 bg-slate-50 rounded-lg p-3">
-          <b>Roles:</b> Administrador (todo, incluido el equipo) · Coordinador BIM (rondas, generar interferencias, modelos) ·
+          <b>Roles:</b> Administrador (todo, incluido el equipo) · Coordinador BIM (rondas, modelos, asignaciones) ·
           Disciplina (comentar y actualizar el seguimiento de sus interferencias) · Solo lectura (consulta).
         </div>
       </Card>
