@@ -14,7 +14,7 @@ import { FiltersBar } from './components/FiltersBar';
 import { SummaryTestTable } from './components/SummaryTestTable';
 import { ClashStatusPieChart } from './components/ClashStatusPieChart';
 import { GeneralTestPieChart } from './components/GeneralTestPieChart';
-import { MainClashTable } from './components/MainClashTable';
+import { MainClashTable, CommentsEditor } from './components/MainClashTable';
 import { ItemInspectionPanel } from './components/ItemInspectionPanel';
 import { CommentsPanel } from './components/CommentsPanel';
 import { ClashViewpointPanel } from './components/ClashViewpointPanel';
@@ -91,7 +91,7 @@ export interface DetectiveWorkspaceProps {
   /** Visor de los modelos de la ronda (IFC/GLB/FBX) provisto por la plataforma */
   /** Geometría real de la interferencia para la ventana «Intersección 3D» */
   renderClashGeometry?: (clash: ClashResult, snapRef: React.MutableRefObject<(() => void) | undefined>) => React.ReactNode | null;
-  renderModelsViewer?: (p: { clashes: ClashResult[]; selectedClash: ClashResult | null; onSelectClash: (c: ClashResult) => void; units?: string; compact?: boolean; toolbarExtra?: React.ReactNode }) => React.ReactNode;
+  renderModelsViewer?: (p: { clashes: ClashResult[]; selectedClash: ClashResult | null; onSelectClash: (c: ClashResult) => void; units?: string; compact?: boolean; toolbarExtra?: React.ReactNode; onOpenComments?: (c: ClashResult) => void }) => React.ReactNode;
 }
 
 export default function App({ initialTests, initialSelectedClashId, onPersistComment, renderModelsViewer, renderClashGeometry, teamMembers, canEditFields, canEditComments, onPersistClashEdit, onPersistCommentEdit }: DetectiveWorkspaceProps = {}) {
@@ -422,6 +422,9 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
       }))
     );
   };
+
+  // ventana de comentarios abierta desde las tarjetas del visor (la misma de la tabla)
+  const [commentsFor, setCommentsFor] = useState<string | null>(null);
 
   // Edición de celdas (plataforma): actualiza la tabla al instante y guarda en la nube
   const patchClash = (clashId: string, fn: (r: ClashResult) => ClashResult) =>
@@ -946,6 +949,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                   onSelectClash: handleSelectClash,
                   units: currentTest?.units,
                   toolbarExtra: viewerModeButtons(false),
+                  onOpenComments: onPersistClashEdit ? (c) => setCommentsFor(c.id) : undefined,
                 })}
               </div>
             )}
@@ -989,6 +993,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                     units: currentTest?.units,
                     compact: true,
                     toolbarExtra: viewerModeButtons(true),
+                    onOpenComments: onPersistClashEdit ? (c) => setCommentsFor(c.id) : undefined,
                   })}
                 </div>
                 <div className="h-[72vh] min-h-[520px] w-full">
@@ -1110,6 +1115,20 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
 
       {/* Help & XML Documentation Modal */}
       {isHelpModalOpen && <HelpModal onClose={() => setIsHelpModalOpen(false)} />}
+
+      {/* Comentarios desde las tarjetas del visor (misma ventana y datos que la tabla) */}
+      {commentsFor && (() => {
+        const c = tests.flatMap((t) => t.results).find((x) => x.id === commentsFor);
+        return c ? (
+          <CommentsEditor
+            clash={c}
+            canEdit={!!canEditComments}
+            onClose={() => setCommentsFor(null)}
+            onAdd={(body) => handleAddCommentText(c, body)}
+            onEdit={(id, body) => handleEditComment(c, id, body)}
+          />
+        ) : null;
+      })()}
 
       {/* BIM Executive PDF Report Generator Modal */}
       <PdfReportModal

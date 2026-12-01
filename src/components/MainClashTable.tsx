@@ -554,7 +554,7 @@ function MemberSelect({ value, members, onChange, disabled, empty = '—' }: { v
   );
 }
 
-function CommentsEditor({
+export function CommentsEditor({
   clash,
   canEdit,
   onClose,

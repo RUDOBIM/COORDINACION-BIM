@@ -31,6 +31,7 @@ import {
   PanelRightOpen,
   Plus,
   Search,
+  MessageSquare,
 } from 'lucide-react';
 
 export interface ModelsViewerProps {
@@ -45,6 +46,8 @@ export interface ModelsViewerProps {
   compact?: boolean;
   /** botones extra al final de la barra (p. ej. Modelos / Dividido) */
   toolbarExtra?: React.ReactNode;
+  /** abre la ventana de comentarios de la interferencia (la misma de la tabla) */
+  onOpenComments?: (c: ClashResult) => void;
 }
 
 import { sessionCache, overviewShown, elementKeys, itemKeys, cameraState } from './roundModelStore';
@@ -60,7 +63,7 @@ const STATUS: Record<string, { label: string; color: string }> = {
 
 const hex = (c: THREE.Color) => `#${c.getHexString()}`;
 
-export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, selectedClash, onSelectClash, units, compact, toolbarExtra }: ModelsViewerProps) {
+export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, selectedClash, onSelectClash, units, compact, toolbarExtra, onOpenComments }: ModelsViewerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Viewer3D | null>(null);
   const [models, setModels] = useState<LoadedModel[]>(() => sessionCache.get(roundId) ?? []);
@@ -632,7 +635,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                     onClick={() => select(c)}
                     className={`text-left rounded-lg border p-2 transition flex gap-2 ${active ? 'border-blue-500 bg-blue-950/50 ring-1 ring-blue-500' : 'border-slate-800 bg-slate-900 hover:border-slate-600'}`}
                   >
-                    {/* imagen del clash */}
+                    {/* imagen del clash + botón de comentarios */}
+                    <div className="shrink-0 flex flex-col gap-1 w-[92px]">
                     <img
                       src={c.imageUrl || generateClashSnapshotSvg(c)}
                       onError={(e) => {
@@ -646,6 +650,29 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                       alt=""
                       className="w-[92px] h-[70px] shrink-0 rounded object-cover border border-slate-700 bg-slate-950"
                     />
+                    {onOpenComments && (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          select(c);
+                          onOpenComments(c);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.stopPropagation();
+                            onOpenComments(c);
+                          }
+                        }}
+                        className="flex items-center justify-center gap-1 rounded border border-slate-600 bg-slate-800 hover:bg-slate-700 hover:border-blue-400 text-[10px] font-semibold py-0.5 cursor-pointer"
+                        title="Ver, agregar o editar comentarios de esta interferencia"
+                      >
+                        <MessageSquare className="w-3 h-3 text-blue-300" /> Comentario
+                        {(c.comments?.length ?? 0) > 0 && <span className="rounded bg-blue-600 px-1 text-[9px]">{c.comments!.length}</span>}
+                      </span>
+                    )}
+                    </div>
                     <div className="flex-1 min-w-0 flex flex-col gap-1">
                       <div className="flex items-center gap-1">
                         <span className="w-2 h-2 rounded-full shrink-0" style={{ background: st.color }} />
