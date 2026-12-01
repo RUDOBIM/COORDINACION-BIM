@@ -1,0 +1,405 @@
+import React from 'react';
+import { PieChart, Pie, Cell } from 'recharts';
+import type { ClashTest } from '../types';
+import { computeGlobalProjectStats } from '../utils/pdfReportStats';
+import { compareNavisworksVersions, type ClashDiffType } from '../utils/versionComparator';
+import type { Round, Tracking, TrackingStatus } from './types';
+import { PRIORITY_LABEL, TRACKING_COLOR, TRACKING_LABEL } from './types';
+import type { RoundSeries } from './TrackingPanel';
+
+// ---------------------------------------------------------------------------
+// Papel
+// ---------------------------------------------------------------------------
+export type PaperId = 'carta' | 'tabloide' | 'doble_carta' | 'arch_c' | 'arch_d';
+export const PAPERS: Record<PaperId, { label: string; w: number; h: number }> = {
+  carta: { label: 'Carta (8.5 × 11 in)', w: 8.5, h: 11 },
+  tabloide: { label: 'Tabloide (11 × 17 in)', w: 11, h: 17 },
+  doble_carta: { label: 'Doble carta (17 × 11 in, horizontal)', w: 17, h: 11 },
+  arch_c: { label: 'Arch C (18 × 24 in)', w: 18, h: 24 },
+  arch_d: { label: 'Arch D (24 × 36 in)', w: 24, h: 36 },
+};
+/** ancho de la página en px CSS (96 ppp) */
+export const paperPx = (p: PaperId) => Math.round(PAPERS[p].w * 96);
+export const paperCss = (p: PaperId) => `${PAPERS[p].w}in ${PAPERS[p].h}in`;
+
+// ---------------------------------------------------------------------------
+// Modelo común de reporte (vista previa + Word + Excel + CSV)
+// ---------------------------------------------------------------------------
+export interface ReportMeta {
+  projectName: string;
+  coordinatorName: string;
+  companyName: string;
+  reportDate: string;
+}
+export interface ReportKpi {
+  label: string;
+  value: string | number;
+  sub?: string;
+  color?: string;
+}
+export interface ReportTable {
+  head: string[];
+  rows: (string | number)[][];
+  /** fila final resaltada (totales) */
+  foot?: (string | number)[];
+}
+export interface ReportSection {
+  title: string;
+  pie?: { title: string; data: { name: string; value: number; color: string }[] };
+  table?: ReportTable;
+  note?: string;
+}
+export interface ReportModel {
+  kicker: string;
+  title: string;
+  subtitle: string;
+  metaExtra: { label: string; value: string }[];
+  kpis: ReportKpi[];
+  sections: ReportSection[];
+  /** hoja para CSV (la tabla de detalle) */
+  csv: ReportTable;
+}
+
+const PIE_COLORS = ['#2563eb', '#8b5cf6', '#06b6d4', '#10b981', '#f59e0b', '#ec4899', '#6366f1', '#14b8a6', '#f97316', '#64748b'];
+const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : 0);
+
+// ---------------------------------------------------------------------------
+// 1. Ejecutivo (para Excel / CSV; la vista previa usa ExecutiveReportDocument)
+// ---------------------------------------------------------------------------
+export function buildExecutiveModel(tests: ClashTest[], round?: Round): ReportModel {
+  const g = computeGlobalProjectStats(tests);
+  const all = tests.flatMap((t) => t.results.map((r) => ({ t, r })));
+  return {
+    kicker: 'Reporte de coordinación espacial BIM',
+    title: 'Reporte ejecutivo',
+    subtitle: 'Detección de interferencias Navisworks Clash Detective',
+    metaExtra: [{ label: 'Ronda', value: round ? `R${round.number} · ${round.name}` : '' }],
+    kpis: [
+      { label: 'Total conflictos', value: g.totalClashes, sub: `En ${g.totalTests} tests` },
+      { label: 'Nuevos + activos', value: g.totalNew + g.totalActive, color: '#dc2626' },
+      { label: 'Aprobados / resueltos', value: g.totalApproved + g.totalResolved, color: '#059669' },
+      { label: 'Tasa de resolución', value: `${g.resolutionRate}%`, color: '#2563eb' },
+    ],
+    sections: [
+      {
+        title: 'Total de conflictos por test',
+        table: {
+          head: ['Test', 'Tolerancia', 'Conflictos', '% Proyecto', 'Nuevos', 'Activos', 'Revisados', 'Aprobados', 'Resueltos', 'Resolución %'],
+          rows: g.testStats.map((t) => [t.name, `${t.tolerance} ${t.units}`, t.total, t.projectSharePct, t.newCount, t.activeCount, t.reviewedCount, t.approvedCount, t.resolvedCount, t.resolutionPct]),
+          foot: ['TOTAL', '', g.totalClashes, 100, g.totalNew, g.totalActive, g.totalReviewed, g.totalApproved, g.totalResolved, g.resolutionRate],
+        },
+      },
+      {
+        title: 'Asignaciones (Navisworks)',
+        table: {
+          head: ['Asignado a', 'Total', '% Proyecto'],
+          rows: (g.assigneeStats ?? []).map((a) => [a.name, a.total, a.projectSharePct]),
+        },
+      },
+    ],
+    // CSV con el formato original del Clash Detective
+    csv: {
+      head: ['Test Name', 'Clash Name', 'Status', 'Found Date', 'Approved By', 'Approved Date', 'Assigned To', 'Distance (m)', 'Grid Location', 'Image Name', 'Item 1 GUID', 'Item 1 Name', 'Item 1 Layer', 'Item 2 GUID', 'Item 2 Name', 'Item 2 Layer'],
+      rows: all.map(({ r }) => [
+        r.testName, r.name, r.status, r.foundDate ?? '', r.approvedBy ?? '', r.approvedDate ?? '', r.assignedTo ?? '', r.distance?.toFixed(3) ?? '', r.gridLocation ?? '', r.imageName ?? '',
+        r.item1?.guid || r.item1?.id || '', r.item1?.itemName ?? '', r.item1?.layer ?? '', r.item2?.guid || r.item2?.id || '', r.item2?.itemName ?? '', r.item2?.layer ?? '',
+      ]),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Comparativa de versiones (dos rondas)
+// ---------------------------------------------------------------------------
+const DIFF_LABEL: Record<ClashDiffType, string> = {
+  new_in_v2: 'Nueva',
+  resolved_in_v2: 'Solventada',
+  status_changed: 'Cambio de estatus',
+  persistent: 'Persistente',
+  removed_in_v2: 'Eliminada',
+};
+const DIFF_COLOR: Record<ClashDiffType, string> = {
+  new_in_v2: '#ef4444',
+  resolved_in_v2: '#10b981',
+  status_changed: '#f59e0b',
+  persistent: '#64748b',
+  removed_in_v2: '#94a3b8',
+};
+
+export function buildComparisonModel(v1: { round: Round; tests: ClashTest[] }, v2: { round: Round; tests: ClashTest[] }): ReportModel {
+  const meta = (r: Round, id: string) => ({ id, name: `R${r.number} · ${r.name}`, versionTag: `R${r.number}`, date: r.issued_at, author: '' });
+  const c = compareNavisworksVersions(v1.tests, v2.tests, meta(v1.round, 'v1'), meta(v2.round, 'v2'));
+  const byType = (Object.keys(DIFF_LABEL) as ClashDiffType[]).map((k) => ({ k, n: c.allClashesDiff.filter((d) => d.diffType === k).length }));
+  const detailHead = ['Interferencia', 'Test', 'Cambio', `Estatus R${v1.round.number}`, `Estatus R${v2.round.number}`, 'Elemento 1', 'Elemento 2', 'Ubicación'];
+  const detailRows = c.allClashesDiff.map((d) => [d.name, d.testName, DIFF_LABEL[d.diffType], d.v1Status ?? '—', d.v2Status ?? '—', d.item1Name, d.item2Name, d.gridLocation]);
+  return {
+    kicker: 'Reporte de comparativa de versiones',
+    title: `R${v1.round.number} vs R${v2.round.number}`,
+    subtitle: `${v1.round.name}  →  ${v2.round.name}`,
+    metaExtra: [
+      { label: 'Versión 1', value: `R${v1.round.number} (${v1.round.issued_at})` },
+      { label: 'Versión 2', value: `R${v2.round.number} (${v2.round.issued_at})` },
+    ],
+    kpis: [
+      { label: `Total R${v1.round.number} → R${v2.round.number}`, value: `${c.v1GlobalStats.total} → ${c.v2GlobalStats.total}`, sub: `Variación ${c.deltaTotal >= 0 ? '+' : ''}${c.deltaTotal}` },
+      { label: 'Solventadas', value: c.totalResolvedInV2, color: '#059669' },
+      { label: 'Nuevas', value: c.totalNewInV2, color: '#dc2626' },
+      { label: 'Cambio de estatus', value: c.totalStatusChanged, color: '#d97706' },
+      { label: 'Persistentes', value: c.totalPersistent, color: '#475569' },
+      { label: 'Resolución', value: `${c.v1GlobalStats.resolutionRate}% → ${c.v2GlobalStats.resolutionRate}%`, color: '#2563eb' },
+    ],
+    sections: [
+      {
+        title: 'Resumen por test',
+        pie: { title: 'Interferencias por tipo de cambio', data: byType.filter((x) => x.n).map((x) => ({ name: DIFF_LABEL[x.k], value: x.n, color: DIFF_COLOR[x.k] })) },
+        table: {
+          head: ['Test', `R${v1.round.number}`, `R${v2.round.number}`, 'Variación', 'Nuevas', 'Solventadas', 'Cambio estatus', 'Persistentes'],
+          rows: c.testComparisons.map((t) => [t.testName, t.v1Stats.total, t.v2Stats.total, `${t.deltaTotal >= 0 ? '+' : ''}${t.deltaTotal}`, t.newCount, t.resolvedCount, t.statusChangedCount, t.persistentCount]),
+          foot: ['TOTAL', c.v1GlobalStats.total, c.v2GlobalStats.total, `${c.deltaTotal >= 0 ? '+' : ''}${c.deltaTotal}`, c.totalNewInV2, c.totalResolvedInV2, c.totalStatusChanged, c.totalPersistent],
+        },
+      },
+      { title: 'Detalle de interferencias', table: { head: detailHead, rows: detailRows } },
+    ],
+    csv: { head: detailHead, rows: detailRows },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 3. Asignaciones
+// ---------------------------------------------------------------------------
+export interface AssignRow {
+  clash_key: string;
+  test_name: string;
+  name: string;
+  status: string;
+  discipline1: string | null;
+  discipline2: string | null;
+  grid_location: string | null;
+  item1: string | null;
+  item2: string | null;
+  t?: Tracking;
+}
+
+export function buildAssignmentsModel(round: Round, rows: AssignRow[], memberName: (e?: string | null) => string): ReportModel {
+  const today = new Date().toISOString().slice(0, 10);
+  const st = (r: AssignRow): TrackingStatus => r.t?.tracking_status ?? 'abierta';
+  const pending = (r: AssignRow) => st(r) === 'abierta' || st(r) === 'en_proceso';
+  const late = (r: AssignRow) => !!(r.t?.due_date && r.t.due_date < today && pending(r));
+  const who = (r: AssignRow) => memberName(r.t?.responsible_email) || (r.t?.responsible_discipline ? `(${r.t.responsible_discipline})` : 'Sin responsable');
+  const groups = new Map<string, AssignRow[]>();
+  rows.forEach((r) => groups.set(who(r), [...(groups.get(who(r)) ?? []), r]));
+  const resp = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+  const count = (l: AssignRow[], s: TrackingStatus) => l.filter((r) => st(r) === s).length;
+  const assigned = rows.filter((r) => r.t?.responsible_email || r.t?.responsible_discipline).length;
+  const detailHead = ['Test', 'Interferencia', 'Seguimiento', 'Prioridad', 'Responsable', 'Disciplina resp.', 'Fecha compromiso', 'Elemento 1', 'Elemento 2', 'Ubicación'];
+  const detailRows = rows.map((r) => [r.test_name, r.name, TRACKING_LABEL[st(r)], PRIORITY_LABEL[r.t?.priority ?? 'media'], memberName(r.t?.responsible_email) || '—', r.t?.responsible_discipline ?? '—', (r.t?.due_date ?? '—') + (late(r) ? ' (vencida)' : ''), r.item1 ?? '', r.item2 ?? '', r.grid_location ?? '']);
+  return {
+    kicker: 'Reporte de asignaciones',
+    title: `Asignaciones · R${round.number}`,
+    subtitle: round.name,
+    metaExtra: [{ label: 'Ronda', value: `R${round.number} (${round.issued_at})` }],
+    kpis: [
+      { label: 'Interferencias', value: rows.length },
+      { label: 'Asignadas', value: assigned, sub: `${pct(assigned, rows.length)}%`, color: '#2563eb' },
+      { label: 'Sin responsable', value: rows.length - assigned, color: '#64748b' },
+      { label: 'Pendientes', value: rows.filter(pending).length, color: '#dc2626' },
+      { label: 'Vencidas', value: rows.filter(late).length, color: '#b91c1c' },
+      { label: 'Prioridad alta', value: rows.filter((r) => r.t?.priority === 'alta').length, color: '#d97706' },
+    ],
+    sections: [
+      {
+        title: 'Interferencias por responsable',
+        pie: { title: 'Distribución por responsable', data: resp.map(([n, l], i) => ({ name: n, value: l.length, color: n === 'Sin responsable' ? '#94a3b8' : PIE_COLORS[i % PIE_COLORS.length] })) },
+        table: {
+          head: ['Responsable', 'Total', 'Abiertas', 'En proceso', 'Resueltas', 'Validadas', 'Vencidas', '% Ronda'],
+          rows: resp.map(([n, l]) => [n, l.length, count(l, 'abierta'), count(l, 'en_proceso'), count(l, 'resuelta'), count(l, 'validada'), l.filter(late).length, pct(l.length, rows.length)]),
+          foot: ['TOTAL', rows.length, count(rows, 'abierta'), count(rows, 'en_proceso'), count(rows, 'resuelta'), count(rows, 'validada'), rows.filter(late).length, 100],
+        },
+      },
+      { title: 'Detalle de asignaciones', table: { head: detailHead, rows: detailRows } },
+    ],
+    csv: { head: detailHead, rows: detailRows },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 4. Seguimiento (histórico hasta la ronda elegida)
+// ---------------------------------------------------------------------------
+export function buildTrackingModel(round: Round, rounds: Round[], series: RoundSeries[], keys: string[], tracking: Tracking[]): ReportModel {
+  const today = new Date().toISOString().slice(0, 10);
+  const tm = new Map(tracking.map((t) => [t.clash_key, t]));
+  const counts: Record<TrackingStatus, number> = { abierta: 0, en_proceso: 0, resuelta: 0, validada: 0, no_aplica: 0 };
+  keys.forEach((k) => counts[tm.get(k)?.tracking_status ?? 'abierta']++);
+  const overdue = keys.filter((k) => {
+    const t = tm.get(k);
+    return t?.due_date && t.due_date < today && (t.tracking_status === 'abierta' || t.tracking_status === 'en_proceso');
+  }).length;
+  const unassigned = keys.filter((k) => !tm.get(k)?.responsible_email && !tm.get(k)?.responsible_discipline).length;
+  const upto = rounds.filter((r) => r.number <= round.number);
+  const evoHead = ['Ronda', 'Fecha', 'Total', 'Nuevas', 'Persistentes', 'Resueltas vs. anterior', 'New', 'Active', 'Reviewed', 'Approved', 'Resolved'];
+  const evoRows = upto.map((r) => {
+    const s = series.find((x) => x.number === r.number);
+    return [`R${r.number} · ${r.name}`, r.issued_at, r.stats.total, s?.nuevas ?? 0, s?.persistentes ?? 0, s?.resueltas ?? 0, r.stats.new, r.stats.active, r.stats.reviewed, r.stats.approved, r.stats.resolved];
+  });
+  const testNames = [...new Set(upto.flatMap((r) => Object.keys(r.stats.byTest ?? {})))];
+  const total = keys.length;
+  return {
+    kicker: 'Reporte de seguimiento',
+    title: `Seguimiento hasta R${round.number}`,
+    subtitle: round.name,
+    metaExtra: [{ label: 'Rondas', value: `R${upto[0]?.number ?? 1} – R${round.number}` }],
+    kpis: [
+      { label: `Interferencias R${round.number}`, value: total },
+      { label: 'Abiertas', value: counts.abierta, color: TRACKING_COLOR.abierta },
+      { label: 'En proceso', value: counts.en_proceso, color: TRACKING_COLOR.en_proceso },
+      { label: 'Resueltas + validadas', value: counts.resuelta + counts.validada, sub: `${pct(counts.resuelta + counts.validada, total)}%`, color: TRACKING_COLOR.validada },
+      { label: 'Vencidas', value: overdue, color: '#b91c1c' },
+      { label: 'Sin responsable', value: unassigned, color: '#64748b' },
+    ],
+    sections: [
+      { title: 'Evolución por ronda', table: { head: evoHead, rows: evoRows } },
+      {
+        title: `Estado de seguimiento · R${round.number}`,
+        pie: {
+          title: 'Distribución por estado',
+          data: (Object.keys(counts) as TrackingStatus[]).filter((k) => counts[k]).map((k) => ({ name: TRACKING_LABEL[k], value: counts[k], color: TRACKING_COLOR[k] })),
+        },
+        table: {
+          head: ['Estado', 'Interferencias', '%'],
+          rows: (Object.keys(counts) as TrackingStatus[]).map((k) => [TRACKING_LABEL[k], counts[k], pct(counts[k], total)]),
+          foot: ['TOTAL', total, 100],
+        },
+      },
+      {
+        title: 'Interferencias por test en cada ronda',
+        table: {
+          head: ['Test', ...upto.map((r) => `R${r.number}`)],
+          rows: testNames.map((n) => [n, ...upto.map((r) => r.stats.byTest?.[n] ?? 0)]),
+        },
+      },
+    ],
+    csv: { head: evoHead, rows: evoRows },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Documento (mismo estilo visual del reporte ejecutivo)
+// ---------------------------------------------------------------------------
+function SectionHead({ n, title }: { n: number; title: string }) {
+  return (
+    <div className="flex items-center gap-2 border-b border-slate-300 pb-1.5">
+      <div className="w-5 h-5 rounded bg-indigo-600 text-white flex items-center justify-center text-xs font-bold">{n}</div>
+      <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+        {n}. {title}
+      </h2>
+    </div>
+  );
+}
+
+function DocTable({ t }: { t: ReportTable }) {
+  return (
+    <table className={`w-full text-left border border-slate-200 ${t.head.length > 7 ? 'text-[10px]' : 'text-xs'}`}>
+      <thead>
+        <tr className="bg-slate-800 text-white text-[9px] uppercase font-bold leading-tight">
+          {t.head.map((h, i) => (
+            <th key={i} className={`py-2 px-1.5 ${i ? 'text-center' : ''}`}>{h}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {t.rows.map((r, i) => (
+          <tr key={i} className={i % 2 === 0 ? 'bg-white' : 'bg-slate-50'} style={{ breakInside: 'avoid' }}>
+            {r.map((c, j) => (
+              <td key={j} className={`py-1.5 px-1.5 ${j ? 'text-center text-slate-600' : 'font-semibold text-slate-900'}`}>{c}</td>
+            ))}
+          </tr>
+        ))}
+        {t.foot && (
+          <tr className="bg-slate-100 font-bold border-t-2 border-slate-300">
+            {t.foot.map((c, j) => (
+              <td key={j} className={`py-2 px-2 ${j ? 'text-center' : ''} text-slate-900`}>{c}</td>
+            ))}
+          </tr>
+        )}
+      </tbody>
+    </table>
+  );
+}
+
+export function ReportDocument({ model, meta, pageWidth }: { model: ReportModel; meta: ReportMeta; pageWidth: number }) {
+  // en hojas angostas (Carta) la gráfica va arriba y la tabla abajo, a todo lo ancho
+  const wide = pageWidth >= 1000;
+  return (
+    <div data-report-page style={{ width: pageWidth }} className="bg-white shadow-lg rounded-sm border border-slate-300 p-8 sm:p-10 flex flex-col gap-6 text-slate-800 font-sans">
+      <div className="border-b-2 border-slate-900 pb-4 flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <div className="w-7 h-7 bg-blue-600 rounded flex items-center justify-center font-bold text-white text-sm">B</div>
+            <span className="text-xs font-bold uppercase tracking-widest text-blue-600">{model.kicker}</span>
+          </div>
+          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">{meta.projectName}</h1>
+          <p className="text-sm font-bold text-slate-700">{model.title}</p>
+          <p className="text-xs text-slate-500">{model.subtitle}</p>
+        </div>
+        <div className="text-right text-xs space-y-0.5 border-l-2 border-slate-200 pl-3">
+          <p className="text-slate-500 font-medium">Fecha: <strong className="text-slate-800">{meta.reportDate}</strong></p>
+          <p className="text-slate-500 font-medium">Coordinador: <strong className="text-slate-800">{meta.coordinatorName}</strong></p>
+          <p className="text-slate-500 font-medium">Organización: <strong className="text-slate-800">{meta.companyName}</strong></p>
+          {model.metaExtra.map((m) => (
+            <p key={m.label} className="text-slate-500 font-medium">{m.label}: <strong className="text-blue-600">{m.value}</strong></p>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid gap-3 bg-slate-50 p-3.5 rounded-lg border border-slate-200" style={{ gridTemplateColumns: `repeat(${Math.min(model.kpis.length, 6)}, minmax(0, 1fr))` }}>
+        {model.kpis.map((k, i) => (
+          <div key={k.label} className={`${i ? 'border-l border-slate-200 pl-2' : ''}`}>
+            <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color: k.color ?? '#94a3b8' }}>{k.label}</span>
+            <p className="text-xl font-black font-mono" style={{ color: k.color ?? '#0f172a' }}>{k.value}</p>
+            {k.sub && <span className="text-[10px] text-slate-500">{k.sub}</span>}
+          </div>
+        ))}
+      </div>
+
+      {model.sections.map((s, i) => (
+        <section key={s.title} className="flex flex-col gap-3">
+          <SectionHead n={i + 1} title={s.title} />
+          <div className={s.pie ? (wide ? 'grid grid-cols-12 gap-4 items-start' : 'flex flex-col gap-3') : ''}>
+            {s.pie && (
+              <div className={`${wide ? 'col-span-4' : 'self-center w-[320px]'} bg-slate-50 p-3 rounded-lg border border-slate-200 flex flex-col items-center`} style={{ breakInside: 'avoid' }}>
+                <span className="text-[10px] uppercase font-bold text-slate-500 mb-1">{s.pie.title}</span>
+                <PieChart width={200} height={170}>
+                  <Pie data={s.pie.data} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={36} outerRadius={64} paddingAngle={s.pie.data.length > 1 ? 2 : 0} isAnimationActive={false}>
+                    {s.pie.data.map((d, j) => (
+                      <Cell key={j} fill={d.color} stroke="#fff" strokeWidth={1.5} />
+                    ))}
+                  </Pie>
+                </PieChart>
+                <div className="w-full flex flex-col gap-0.5 mt-1">
+                  {s.pie.data.map((d) => (
+                    <div key={d.name} className="flex items-center gap-1.5 text-[10px] text-slate-600">
+                      <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: d.color }} />
+                      <span className="truncate flex-1">{d.name}</span>
+                      <b>{d.value}</b>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {s.table && (
+              <div className={s.pie && wide ? 'col-span-8' : ''}>
+                <DocTable t={s.table} />
+              </div>
+            )}
+          </div>
+          {s.note && <p className="text-xs text-slate-500">{s.note}</p>}
+        </section>
+      ))}
+
+      <div className="border-t border-slate-300 pt-3 flex flex-wrap items-center justify-between text-[10px] text-slate-400 gap-2">
+        <span>Generado con BIM Loading · Coordinación e Interferencias</span>
+        <span>Documento oficial de coordinación</span>
+      </div>
+    </div>
+  );
+}

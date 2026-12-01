@@ -78,33 +78,6 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
 
   if (!isOpen) return null;
 
-  const globalStats = computeGlobalProjectStats(tests);
-
-  // Data for Section 1: Clashes by Test (Pie Chart)
-  const testPieData = globalStats.testStats.map((t, idx) => ({
-    name: t.name,
-    value: t.total,
-    color: TEST_PIE_COLORS[idx % TEST_PIE_COLORS.length],
-    pct: t.projectSharePct,
-  }));
-
-  // Data for Section 2: Global Status Breakdown (Pie Chart)
-  const globalStatusPieData = [
-    { name: 'Nuevo', key: 'new', value: globalStats.totalNew, color: statusColors.new?.hex || '#ef4444', pct: globalStats.newPct },
-    { name: 'Activo', key: 'active', value: globalStats.totalActive, color: statusColors.active?.hex || '#3b82f6', pct: globalStats.activePct },
-    { name: 'Revisado', key: 'reviewed', value: globalStats.totalReviewed, color: statusColors.reviewed?.hex || '#f97316', pct: globalStats.reviewedPct },
-    { name: 'Aprobado', key: 'approved', value: globalStats.totalApproved, color: statusColors.approved?.hex || '#10b981', pct: globalStats.approvedPct },
-    { name: 'Resuelto', key: 'resolved', value: globalStats.totalResolved, color: statusColors.resolved?.hex || '#eab308', pct: globalStats.resolvedPct },
-  ].filter((d) => d.value > 0);
-
-  // Data for Section 3: Assignees Breakdown (Pie Chart)
-  const assigneePieData = (globalStats.assigneeStats || []).map((a, idx) => ({
-    name: a.name,
-    value: a.total,
-    color: a.name === 'Sin Asignar' ? '#94a3b8' : ASSIGNEE_COLORS[idx % ASSIGNEE_COLORS.length],
-    pct: a.projectSharePct,
-  })).filter((d) => d.value > 0);
-
   // Generate 100% Searchable, Letter-size, Portrait 72 DPI vector PDF
   const handleDownloadPdf = async () => {
     setIsGeneratingPdf(true);
@@ -288,7 +261,71 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
           id="printable-report-document"
           className="flex-1 overflow-y-auto p-4 sm:p-8 bg-slate-200/60 flex justify-center"
         >
-          <div className="bg-white w-full max-w-[850px] shadow-lg rounded-sm border border-slate-300 p-8 sm:p-10 flex flex-col gap-6 text-slate-800 font-sans">
+          <ExecutiveReportDocument
+            projectName={projectName}
+            coordinatorName={coordinatorName}
+            companyName={companyName}
+            reportDate={reportDate}
+            tests={tests}
+            statusColors={statusColors}
+          />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+
+export interface ExecutiveReportDocumentProps {
+  projectName: string;
+  coordinatorName: string;
+  companyName: string;
+  reportDate: string;
+  tests: ClashTest[];
+  statusColors: Record<string, { hex: string; bg: string; text: string; label: string }>;
+  /** ancho de página en px (vista previa a tamaño de papel) */
+  pageWidth?: number;
+}
+
+/** Documento del reporte ejecutivo (formato actual), reutilizable en la vista previa de Reportes. */
+export const ExecutiveReportDocument: React.FC<ExecutiveReportDocumentProps> = ({
+  projectName,
+  coordinatorName,
+  companyName,
+  reportDate,
+  tests,
+  statusColors,
+  pageWidth,
+}) => {
+  const globalStats = computeGlobalProjectStats(tests);
+
+  // Data for Section 1: Clashes by Test (Pie Chart)
+  const testPieData = globalStats.testStats.map((t, idx) => ({
+    name: t.name,
+    value: t.total,
+    color: TEST_PIE_COLORS[idx % TEST_PIE_COLORS.length],
+    pct: t.projectSharePct,
+  }));
+
+  // Data for Section 2: Global Status Breakdown (Pie Chart)
+  const globalStatusPieData = [
+    { name: 'Nuevo', key: 'new', value: globalStats.totalNew, color: statusColors.new?.hex || '#ef4444', pct: globalStats.newPct },
+    { name: 'Activo', key: 'active', value: globalStats.totalActive, color: statusColors.active?.hex || '#3b82f6', pct: globalStats.activePct },
+    { name: 'Revisado', key: 'reviewed', value: globalStats.totalReviewed, color: statusColors.reviewed?.hex || '#f97316', pct: globalStats.reviewedPct },
+    { name: 'Aprobado', key: 'approved', value: globalStats.totalApproved, color: statusColors.approved?.hex || '#10b981', pct: globalStats.approvedPct },
+    { name: 'Resuelto', key: 'resolved', value: globalStats.totalResolved, color: statusColors.resolved?.hex || '#eab308', pct: globalStats.resolvedPct },
+  ].filter((d) => d.value > 0);
+
+  // Data for Section 3: Assignees Breakdown (Pie Chart)
+  const assigneePieData = (globalStats.assigneeStats || []).map((a, idx) => ({
+    name: a.name,
+    value: a.total,
+    color: a.name === 'Sin Asignar' ? '#94a3b8' : ASSIGNEE_COLORS[idx % ASSIGNEE_COLORS.length],
+    pct: a.projectSharePct,
+  })).filter((d) => d.value > 0);
+
+  return (
+          <div data-report-page style={pageWidth ? { width: pageWidth } : undefined} className={`bg-white ${pageWidth ? '' : 'w-full max-w-[850px]'} shadow-lg rounded-sm border border-slate-300 p-8 sm:p-10 flex flex-col gap-6 text-slate-800 font-sans`}>
             {/* REPORT HEADER */}
             <div className="border-b-2 border-slate-900 pb-4 flex flex-wrap items-start justify-between gap-4">
               <div className="space-y-1">
@@ -830,8 +867,5 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
               <span>Página 1 de 1 | Documento Oficial de Coordinación</span>
             </div>
           </div>
-        </div>
-      </div>
-    </div>
   );
 };

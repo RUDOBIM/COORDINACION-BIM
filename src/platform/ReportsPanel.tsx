@@ -1,39 +1,201 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from './ProjectShell';
-import { loadRoundTests } from './api';
-import { roundCsv } from './archive';
+import { fetchAll, listTracking, loadProjectClashes, loadRoundTests } from './api';
+import { supabase } from './supabase';
 import type { ClashTest } from '../types';
-import { Button, Card, Empty, inputCls } from './ui';
-import { navigate } from './PlatformApp';
-import { PdfReportModal } from '../components/PdfReportModal';
+import type { ClashLite, Tracking } from './types';
+import { Empty, inputCls } from './ui';
+import { ExecutiveReportDocument } from '../components/PdfReportModal';
 import { ClashListPdfModal } from '../components/ClashListPdfModal';
 import { generateNavisworksWordReport } from '../utils/generateWordReport';
 import { STATUS_COLORS } from '../App';
-import { exportClashesCsv } from '../utils/exportClashesCsv';
-import { ClipboardList, Download, FileSpreadsheet, FileText, FileType2, GitCompare, ListChecks, Loader2 } from 'lucide-react';
+import { buildSeries } from './TrackingPanel';
+import {
+  PAPERS,
+  paperCss,
+  paperPx,
+  type PaperId,
+  type ReportMeta,
+  type ReportModel,
+  type AssignRow,
+  buildAssignmentsModel,
+  buildComparisonModel,
+  buildExecutiveModel,
+  buildTrackingModel,
+  ReportDocument,
+} from './reportDocs';
+import { downloadCsv, downloadExcel, downloadWord, printReport } from './reportExport';
+import { FileText, ListChecks, Loader2, Printer, Download } from 'lucide-react';
 
 const PDF_STATUS: Record<string, { hex: string; bg: string; text: string; label: string }> = Object.fromEntries(
   Object.entries(STATUS_COLORS).map(([k, v]) => [k, { hex: v.hex, bg: v.bg, text: v.text, label: k.charAt(0).toUpperCase() + k.slice(1) }])
 );
 
+type ReportType = 'ejecutivo' | 'comparativa' | 'asignaciones' | 'seguimiento';
+type FileType = 'pdf' | 'word' | 'excel' | 'csv';
+const REPORT_LABEL: Record<ReportType, string> = {
+  ejecutivo: 'Reporte ejecutivo',
+  comparativa: 'Comparativa de versiones',
+  asignaciones: 'Asignaciones',
+  seguimiento: 'Seguimiento',
+};
+const FILE_LABEL: Record<FileType, string> = { pdf: 'PDF', word: 'Word', excel: 'Excel', csv: 'CSV' };
+
+const labelCls = 'block text-[11px] font-semibold text-slate-600 mb-1';
+const box = 'bg-white rounded-xl border border-slate-200 shadow-sm p-3';
+
 export function ReportsPanel() {
-  const { project, rounds, userName, toast } = useProject();
-  const [roundId, setRoundId] = useState(rounds[rounds.length - 1]?.id ?? '');
-  const [tests, setTests] = useState<ClashTest[] | null>(null);
-  const [testName, setTestName] = useState('');
-  const [open, setOpen] = useState<'' | 'pdf' | 'lista'>('');
+  const { project, rounds, members, userName, toast } = useProject();
+  const last = rounds[rounds.length - 1];
+  const [meta, setMeta] = useState<ReportMeta>({
+    projectName: project.name,
+    coordinatorName: userName || 'Coordinador BIM',
+    companyName: 'BIM Loading',
+    reportDate: new Date().toISOString().slice(0, 10),
+  });
+  const [roundId, setRoundId] = useState(last?.id ?? '');
+  const [baseId, setBaseId] = useState(rounds.length > 1 ? rounds[rounds.length - 2].id : '');
+  const [type, setType] = useState<ReportType>('ejecutivo');
+  const [file, setFile] = useState<FileType>('pdf');
+  const [paper, setPaper] = useState<PaperId>('carta');
+  const [busy, setBusy] = useState(false);
+  const [lista, setLista] = useState(false);
+
+  // las rondas pueden llegar después de abrir la pestaña
+  useEffect(() => {
+    if (!rounds.length) return;
+    if (!rounds.some((r) => r.id === roundId)) setRoundId(rounds[rounds.length - 1].id);
+    if (!baseId && rounds.length > 1) setBaseId(rounds[rounds.length - 2].id);
+  }, [rounds]);
+  useEffect(() => {
+    if (project.name && meta.projectName === '') setMeta((m) => ({ ...m, projectName: project.name }));
+  }, [project.name]);
+
   const round = rounds.find((r) => r.id === roundId);
+  const base = rounds.find((r) => r.id === baseId);
+
+  // ------------------------------------------------ datos
+  const testsCache = useRef(new Map<string, ClashTest[]>());
+  const [tests, setTests] = useState<ClashTest[] | null>(null);
+  const [baseTests, setBaseTests] = useState<ClashTest[] | null>(null);
+  const [assign, setAssign] = useState<AssignRow[] | null>(null);
+  const [trk, setTrk] = useState<{ clashes: ClashLite[]; tracking: Tracking[] } | null>(null);
+  const [loadErr, setLoadErr] = useState('');
+
+  const getTests = async (id: string) => {
+    if (testsCache.current.has(id)) return testsCache.current.get(id)!;
+    const r = rounds.find((x) => x.id === id)!;
+    const t = await loadRoundTests(r);
+    testsCache.current.set(id, t);
+    return t;
+  };
 
   useEffect(() => {
     if (!round) return;
-    setTests(null);
-    loadRoundTests(round)
-      .then((t) => {
-        setTests(t);
-        setTestName(t[0]?.name ?? '');
-      })
-      .catch(toast.err);
-  }, [roundId]);
+    let alive = true;
+    setLoadErr('');
+    (async () => {
+      try {
+        if (type === 'ejecutivo' || type === 'comparativa') {
+          setTests(null);
+          const t = await getTests(round.id);
+          if (alive) setTests(t);
+        }
+        if (type === 'comparativa' && base) {
+          setBaseTests(null);
+          const t = await getTests(base.id);
+          if (alive) setBaseTests(t);
+        }
+        if (type === 'asignaciones') {
+          setAssign(null);
+          const [data, tr] = await Promise.all([
+            fetchAll<any>((a, b) =>
+              supabase
+                .from('clashes')
+                .select('clash_key,test_name,status,discipline1,discipline2,grid_location,name:data->>name,item1:data->item1->>itemName,item2:data->item2->>itemName')
+                .eq('round_id', round.id)
+                .order('test_name')
+                .order('seq')
+                .range(a, b)
+            ),
+            listTracking(project.id),
+          ]);
+          const tm = new Map(tr.map((x) => [x.clash_key, x]));
+          if (alive) setAssign((data as any[]).map((r) => ({ ...r, t: tm.get(r.clash_key) })));
+        }
+        if (type === 'seguimiento') {
+          setTrk(null);
+          const [c, t] = await Promise.all([loadProjectClashes(project.id), listTracking(project.id)]);
+          if (alive) setTrk({ clashes: c, tracking: t });
+        }
+      } catch (e: any) {
+        if (alive) setLoadErr(e?.message ?? String(e));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [type, roundId, baseId, rounds.length]);
+
+  const memberName = (email?: string | null) => {
+    if (!email) return '';
+    const m = members.find((x) => x.email === email);
+    return m?.display_name || email.split('@')[0];
+  };
+
+  const model: ReportModel | null = useMemo(() => {
+    if (!round) return null;
+    try {
+      if (type === 'ejecutivo') return tests ? buildExecutiveModel(tests, round) : null;
+      if (type === 'comparativa') return tests && baseTests && base ? buildComparisonModel({ round: base, tests: baseTests }, { round, tests }) : null;
+      if (type === 'asignaciones') return assign ? buildAssignmentsModel(round, assign, memberName) : null;
+      if (type === 'seguimiento') {
+        if (!trk) return null;
+        const series = buildSeries(rounds, trk.clashes);
+        const keys = [...new Set(trk.clashes.filter((c) => c.round_id === round.id).map((c) => c.clash_key))];
+        return buildTrackingModel(round, rounds, series, keys, trk.tracking);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return null;
+  }, [type, round, base, tests, baseTests, assign, trk, members]);
+
+  // ------------------------------------------------ vista previa a escala
+  const pageW = paperPx(paper);
+  const areaRef = useRef<HTMLDivElement>(null);
+  const docRef = useRef<HTMLDivElement>(null);
+  const [areaW, setAreaW] = useState(900);
+  useLayoutEffect(() => {
+    if (!areaRef.current) return;
+    const ro = new ResizeObserver(([e]) => setAreaW(e.contentRect.width));
+    ro.observe(areaRef.current);
+    return () => ro.disconnect();
+  }, [rounds.length]);
+  const zoom = Math.min(1, (areaW - 32) / pageW);
+
+  const ready = type === 'ejecutivo' ? !!tests : !!model;
+  const needsBase = type === 'comparativa' && !base;
+  const fileBase = `${REPORT_LABEL[type].replace(/\s+/g, '_')}_${(project.code || project.name).replace(/[^\w.-]+/g, '_')}_R${round?.number ?? ''}${type === 'comparativa' && base ? `_vs_R${base.number}` : ''}`;
+
+  const run = async () => {
+    if (!ready || !round) return;
+    setBusy(true);
+    try {
+      if (file === 'pdf') {
+        if (docRef.current) await printReport(docRef.current, paper, fileBase);
+      } else if (file === 'word') {
+        if (type === 'ejecutivo' && tests)
+          generateNavisworksWordReport({ ...meta, tests, statusColors: PDF_STATUS, pageSize: paperCss(paper) });
+        else if (model) downloadWord(model, meta, paper, fileBase);
+      } else if (file === 'excel' && model) downloadExcel(model, meta, fileBase);
+      else if (file === 'csv' && model) downloadCsv(model, fileBase);
+    } catch (e) {
+      toast.err(e);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   if (!rounds.length)
     return (
@@ -44,118 +206,124 @@ export function ReportsPanel() {
       </div>
     );
 
-  const current = tests?.find((t) => t.name === testName) ?? tests?.[0] ?? null;
-  const fileBase = `${project.code || project.name}_R${round?.number ?? ''}`.replace(/[^\w.-]+/g, '_');
-
-  const downloadCsv = () => {
-    if (!tests) return;
-    const blob = new Blob([roundCsv(tests)], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `Interferencias_${fileBase}.csv`;
-    a.click();
-  };
-
-  const tile = (icon: React.ReactNode, title: string, desc: string, action: React.ReactNode) => (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col gap-2 shadow-sm">
-      <div className="flex items-center gap-2 font-bold text-slate-800">{icon} {title}</div>
-      <p className="text-xs text-slate-500 flex-1">{desc}</p>
-      {action}
+  const field = (label: string, el: React.ReactNode) => (
+    <div>
+      <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">{label}</label>
+      {el}
     </div>
+  );
+  const metaInput = (k: keyof ReportMeta, typeAttr = 'text') => (
+    <input
+      type={typeAttr}
+      value={meta[k]}
+      onChange={(e) => setMeta({ ...meta, [k]: e.target.value })}
+      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-semibold text-sm focus:bg-white focus:outline-blue-500"
+    />
   );
 
   return (
-    <div className="max-w-6xl mx-auto p-4 sm:p-6 flex flex-col gap-4">
-      <Card title="Reportes de la ronda" icon={<FileText className="w-4 h-4 text-blue-600" />}>
-        <div className="flex flex-wrap gap-3 items-end">
-          <label className="text-xs font-semibold text-slate-600">
-            Ronda
-            <select className={inputCls + ' mt-1'} value={roundId} onChange={(e) => setRoundId(e.target.value)}>
-              {[...rounds].reverse().map((r) => (
-                <option key={r.id} value={r.id}>R{r.number} · {r.name} ({r.stats.total})</option>
-              ))}
-            </select>
-          </label>
-          {tests && tests.length > 1 && (
-            <label className="text-xs font-semibold text-slate-600">
-              Test (lista PDF y CSV)
-              <select className={inputCls + ' mt-1'} value={testName} onChange={(e) => setTestName(e.target.value)}>
-                {tests.map((t) => <option key={t.name}>{t.name}</option>)}
-              </select>
-            </label>
-          )}
-          {!tests && <span className="text-sm text-slate-500 flex items-center gap-2 pb-2"><Loader2 className="w-4 h-4 animate-spin" /> Cargando ronda…</span>}
-        </div>
-      </Card>
+    <div className="max-w-[1500px] mx-auto p-4 sm:p-6 flex flex-col gap-4">
+      {/* Datos del encabezado */}
+      <div className={`${box} grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3`}>
+        {field('Proyecto', metaInput('projectName'))}
+        {field('Coordinador BIM', metaInput('coordinatorName'))}
+        {field('Empresa / Organización', metaInput('companyName'))}
+        {field('Fecha de emisión', metaInput('reportDate', 'date'))}
+      </div>
 
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {tile(
-          <FileText className="w-5 h-5 text-red-600" />,
-          'Reporte ejecutivo PDF',
-          'Portada, gráficas por test y estatus, tablas de resumen y detalle de interferencias.',
-          <Button disabled={!tests} onClick={() => setOpen('pdf')}><FileText className="w-4 h-4" /> Generar PDF</Button>
-        )}
-        {tile(
-          <ListChecks className="w-5 h-5 text-red-600" />,
-          'Lista de interferencias PDF',
-          'Lista con capturas, estatus, responsables y comentarios, filtrable por estatus o asignado.',
-          <Button disabled={!current} onClick={() => setOpen('lista')}><ListChecks className="w-4 h-4" /> Lista PDF</Button>
-        )}
-        {tile(
-          <FileSpreadsheet className="w-5 h-5 text-emerald-600" />,
-          'Export CSV',
-          'Exportación original del Clash Detective (test seleccionado). También el CSV extendido con disciplinas y coordenadas de toda la ronda.',
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={!current} onClick={() => current && exportClashesCsv(current.results, `${current.name}_Clashes_Export.csv`)}><Download className="w-4 h-4" /> Export CSV</Button>
-            <Button disabled={!tests} variant="outline" onClick={downloadCsv}><Download className="w-4 h-4" /> CSV extendido</Button>
+      {/* Selectores + Imprimir */}
+      <div className="flex flex-wrap items-stretch gap-3">
+        <div className={`${box} flex-1 min-w-[220px]`}>
+          <label className={labelCls}>{type === 'comparativa' ? 'Ronda (versión nueva)' : 'Ronda'}</label>
+          <select className={inputCls} value={roundId} onChange={(e) => setRoundId(e.target.value)}>
+            {[...rounds].reverse().map((r) => (
+              <option key={r.id} value={r.id}>R{r.number} · {r.name} ({r.stats.total})</option>
+            ))}
+          </select>
+          {type === 'comparativa' && (
+            <>
+              <label className={labelCls + ' mt-2'}>Comparar con (versión anterior)</label>
+              <select className={inputCls} value={baseId} onChange={(e) => setBaseId(e.target.value)}>
+                <option value="">— Elegir ronda —</option>
+                {[...rounds].reverse().filter((r) => r.id !== roundId).map((r) => (
+                  <option key={r.id} value={r.id}>R{r.number} · {r.name} ({r.stats.total})</option>
+                ))}
+              </select>
+            </>
+          )}
+        </div>
+        <div className={`${box} flex-1 min-w-[200px]`}>
+          <label className={labelCls}>Tipo de reporte</label>
+          <select className={inputCls} value={type} onChange={(e) => setType(e.target.value as ReportType)}>
+            {(Object.keys(REPORT_LABEL) as ReportType[]).map((k) => <option key={k} value={k}>{REPORT_LABEL[k]}</option>)}
+          </select>
+        </div>
+        <div className={`${box} flex-1 min-w-[160px]`}>
+          <label className={labelCls}>Tipo de archivo</label>
+          <select className={inputCls} value={file} onChange={(e) => setFile(e.target.value as FileType)}>
+            {(Object.keys(FILE_LABEL) as FileType[]).map((k) => <option key={k} value={k}>{FILE_LABEL[k]}</option>)}
+          </select>
+        </div>
+        <div className={`${box} flex-1 min-w-[200px]`}>
+          <label className={labelCls}>Formato</label>
+          <select className={inputCls} value={paper} onChange={(e) => setPaper(e.target.value as PaperId)} disabled={file === 'excel' || file === 'csv'}>
+            {(Object.keys(PAPERS) as PaperId[]).map((k) => <option key={k} value={k}>{PAPERS[k].label}</option>)}
+          </select>
+        </div>
+        <button
+          onClick={run}
+          disabled={!ready || busy || needsBase}
+          className="min-w-[200px] rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-2xl font-semibold px-6 flex items-center justify-center gap-3 shadow-md transition"
+          title={file === 'pdf' ? 'Abre el diálogo de impresión: elige tu impresora o «Guardar como PDF»' : `Descarga el reporte en ${FILE_LABEL[file]}`}
+        >
+          {busy ? <Loader2 className="w-6 h-6 animate-spin" /> : file === 'pdf' ? <Printer className="w-6 h-6" /> : <Download className="w-6 h-6" />}
+          {file === 'pdf' ? 'Imprimir' : `Generar ${FILE_LABEL[file]}`}
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 -mt-1">
+        <span>
+          Vista previa: {REPORT_LABEL[type]} · {file === 'excel' || file === 'csv' ? `${FILE_LABEL[file]} (sin tamaño de papel)` : PAPERS[paper].label} · escala {Math.round(zoom * 100)}%
+        </span>
+        <button className="ml-auto inline-flex items-center gap-1 text-blue-600 font-semibold hover:underline disabled:opacity-50" disabled={!tests || type !== 'ejecutivo'} onClick={() => setLista(true)} title="Disponible con «Reporte ejecutivo»">
+          <ListChecks className="w-3.5 h-3.5" /> Lista de interferencias con capturas (PDF)
+        </button>
+      </div>
+
+      {/* Vista previa */}
+      <div ref={areaRef} className="rounded-xl border border-slate-300 bg-slate-200/70 p-4 overflow-auto max-h-[calc(100vh-330px)] min-h-[420px]">
+        {loadErr ? (
+          <div className="p-10 text-center text-red-600 text-sm">{loadErr}</div>
+        ) : needsBase ? (
+          <div className="p-10 text-center text-slate-500 text-sm">Elige la ronda con la que quieres comparar (versión anterior).</div>
+        ) : !ready ? (
+          <div className="p-10 flex justify-center items-center gap-2 text-slate-500 text-sm"><Loader2 className="w-5 h-5 animate-spin" /> Preparando la vista previa…</div>
+        ) : (
+          <div className="mx-auto" style={{ width: pageW * zoom }}>
+            {/* En Carta la hoja imprimible mide menos de 768 px: igual que al imprimir, las secciones van en una columna */}
+            {PAPERS[paper].w * 96 - 77 < 768 && (
+              <style>{`.rp-narrow .md\\:grid-cols-12{grid-template-columns:minmax(0,1fr)!important}.rp-narrow [class*="md:col-span"]{grid-column:auto!important}`}</style>
+            )}
+            <div style={{ zoom }} className={PAPERS[paper].w * 96 - 77 < 768 ? 'rp-narrow' : ''}>
+              <div ref={docRef}>
+                {type === 'ejecutivo' && tests ? (
+                  <ExecutiveReportDocument {...meta} tests={tests} statusColors={PDF_STATUS} pageWidth={pageW} />
+                ) : model ? (
+                  <ReportDocument model={model} meta={meta} pageWidth={pageW} />
+                ) : null}
+              </div>
+            </div>
           </div>
-        )}
-        {tile(
-          <FileType2 className="w-5 h-5 text-blue-700" />,
-          'Reporte Word',
-          'Documento editable (.doc) con el resumen ejecutivo de la ronda.',
-          <Button
-            disabled={!tests}
-            variant="outline"
-            onClick={() =>
-              tests &&
-              generateNavisworksWordReport({
-                projectName: project.name,
-                coordinatorName: userName,
-                companyName: 'BIM Loading',
-                reportDate: new Date().toLocaleDateString('es-MX'),
-                tests,
-                statusColors: PDF_STATUS,
-              })
-            }
-          >
-            <Download className="w-4 h-4" /> Reporte Word
-          </Button>
-        )}
-        {tile(
-          <GitCompare className="w-5 h-5 text-indigo-600" />,
-          'Comparación entre rondas',
-          'Nuevas, resueltas y persistentes entre dos rondas, con su PDF.',
-          <Button variant="outline" onClick={() => navigate({ page: 'project', id: project.id, tab: 'comparar' })}><GitCompare className="w-4 h-4" /> Ir a Comparar versiones</Button>
-        )}
-        {tile(
-          <ClipboardList className="w-5 h-5 text-amber-600" />,
-          'Asignaciones y seguimiento',
-          'Responsables, fechas compromiso y estados; exportable a CSV desde Asignaciones.',
-          <Button variant="outline" onClick={() => navigate({ page: 'project', id: project.id, tab: 'asignaciones' })}><ClipboardList className="w-4 h-4" /> Ir a Asignaciones</Button>
         )}
       </div>
 
-      {tests && (
-        <PdfReportModal isOpen={open === 'pdf'} onClose={() => setOpen('')} tests={tests} currentTest={current} statusColors={PDF_STATUS} />
-      )}
-      {current && (
+      {tests && tests[0] && (
         <ClashListPdfModal
-          isOpen={open === 'lista'}
-          onClose={() => setOpen('')}
-          clashes={current.results}
-          testName={current.name}
-          projectName={project.name}
+          isOpen={lista}
+          onClose={() => setLista(false)}
+          clashes={tests.flatMap((t) => t.results)}
+          testName={tests.length === 1 ? tests[0].name : `${tests.length} tests`}
+          projectName={meta.projectName}
           statusColors={STATUS_COLORS}
         />
       )}

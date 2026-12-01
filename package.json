@@ -26,7 +26,8 @@
     "three-mesh-bvh": "^0.7.8",
     "vite": "^6.2.3",
     "web-ifc": "0.0.39",
-    "web-ifc-viewer": "^1.0.218"
+    "web-ifc-viewer": "^1.0.218",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",
