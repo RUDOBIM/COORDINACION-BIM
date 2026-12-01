@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import type { ClashComment, ClashResult, ClashTest } from '../types';
-import type { ClashLite, DbComment, Member, ModelRecord, Project, Round, RoundStats, Tracking } from './types';
+import type { ClashLite, DbComment, Member, ModelRecord, Project, Round, RoundModel, RoundStats, Tracking } from './types';
 import { clashMatchKey, guessDiscipline } from './clashKey';
 import type { ImageMap } from '../utils/imageMatcher';
 
@@ -93,6 +93,9 @@ export async function listRounds(projectId: string): Promise<Round[]> {
 }
 
 export async function deleteRound(id: string) {
+  const { data } = await supabase.from('rounds').select('models').eq('id', id).maybeSingle();
+  const paths = ((data?.models as RoundModel[] | undefined) ?? []).map((m) => m.storage_path).filter(Boolean) as string[];
+  if (paths.length) await supabase.storage.from('models').remove(paths);
   const { error } = await supabase.from('rounds').delete().eq('id', id);
   fail(error);
 }
@@ -386,4 +389,38 @@ export async function modelUrl(m: ModelRecord): Promise<string> {
   const { data, error } = await supabase.storage.from('models').createSignedUrl(m.storage_path!, 60 * 60 * 4);
   fail(error);
   return data!.signedUrl;
+}
+
+// ---------------- Modelos de una ronda ----------------
+export const VIEWABLE_RE = /\.(ifc|glb|gltf|fbx)$/i;
+export const MODEL_FILE_RE = /\.(ifc|glb|gltf|fbx|nwc|nwd|nwf|rvt|dwg|skp)$/i;
+export const CLOUD_LIMIT = 50 * 1024 * 1024;
+
+/** Sube a la nube los modelos visibles de ≤ 50 MB y devuelve la lista para guardar en la ronda. */
+export async function uploadRoundModels(
+  projectId: string,
+  roundId: string,
+  files: { name: string; blob: Blob; discipline?: string | null; archive_path?: string | null }[],
+  upload: boolean,
+  onProgress?: (msg: string, pct: number) => void
+): Promise<RoundModel[]> {
+  const out: RoundModel[] = [];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const ext = f.name.split('.').pop()!.toLowerCase();
+    let storage_path: string | null = null;
+    if (upload && VIEWABLE_RE.test(f.name) && f.blob.size <= CLOUD_LIMIT) {
+      onProgress?.(`Subiendo modelo ${f.name} a la nube…`, (i / files.length) * 100);
+      const path = `${projectId}/rondas/${roundId}/${f.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+      const { error } = await supabase.storage.from('models').upload(path, f.blob, { upsert: true, contentType: 'application/octet-stream' });
+      if (!error) storage_path = path;
+    }
+    out.push({ name: f.name, format: ext, size: f.blob.size, discipline: f.discipline ?? null, storage_path, archive_path: f.archive_path ?? null });
+  }
+  return out;
+}
+
+export async function setRoundModels(roundId: string, models: RoundModel[]) {
+  const { error } = await supabase.from('rounds').update({ models }).eq('id', roundId);
+  fail(error);
 }

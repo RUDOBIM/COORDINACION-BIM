@@ -127,7 +127,7 @@ export class Viewer3D {
   private ghostOf(mat: THREE.Material) {
     let g = this.ghostMats.get(mat);
     if (!g) {
-      g = new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.08, depthWrite: false });
+      g = new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.16, depthWrite: false });
       this.ghostMats.set(mat, g);
     }
     return g;

@@ -291,7 +291,7 @@ export default function IFCViewerPanel({
   const [loading, setLoading] = useState<boolean>(false);
   const [loadingText, setLoadingText] = useState<string>('Cargando modelo IFC...');
   const [loadError, setLoadError] = useState<string>('');
-  const [opacity, setOpacity] = useState<number>(0.15); // Opacidad al 15% por defecto
+  const [opacity, setOpacity] = useState<number>(0.45); // Opacidad al 45% por defecto
   const [statusNotification, setStatusNotification] = useState<string | null>(null);
   const [totalIndexedGuids, setTotalIndexedGuids] = useState<number>(0);
   const [showClashPoints, setShowClashPoints] = useState<boolean>(true);
@@ -510,7 +510,7 @@ export default function IFCViewerPanel({
 
           if (restoredList.length > 0) {
             setLoadedFiles(restoredList);
-            applyModelOpacity(0.15);
+            applyModelOpacity(0.45);
             setTotalIndexedGuids(guidIndexRef.current.size);
             onModelsLoaded?.(guidIndexRef.current);
             setStatusNotification(
@@ -568,12 +568,24 @@ export default function IFCViewerPanel({
     };
 
     try {
-      const expressIDs = ifcAPI.GetLineIDsWithType(modelID, WEBIFC.IFCPRODUCT);
-      if (!expressIDs || typeof expressIDs.size !== 'function') return 0;
-
-      const size = expressIDs.size();
+      // IFCPRODUCT es un tipo abstracto: web-ifc no devuelve nada al consultarlo.
+      // Se indexan los elementos que realmente tienen geometría (atributo expressID de la malla del modelo).
+      const ids = new Set<number>();
+      const mesh = (ifcManager as any).state?.models?.[modelID]?.mesh;
+      const attr = mesh?.geometry?.getAttribute?.('expressID');
+      if (attr?.array) for (let k = 0; k < attr.array.length; k++) ids.add(attr.array[k]);
+      if (ids.size === 0) {
+        // respaldo: tipos concretos más comunes
+        const types = [WEBIFC.IFCWALL, WEBIFC.IFCWALLSTANDARDCASE, WEBIFC.IFCSLAB, WEBIFC.IFCBEAM, WEBIFC.IFCCOLUMN, WEBIFC.IFCFOOTING, WEBIFC.IFCMEMBER, WEBIFC.IFCPLATE, WEBIFC.IFCDOOR, WEBIFC.IFCWINDOW, WEBIFC.IFCROOF, WEBIFC.IFCSTAIR, WEBIFC.IFCRAILING, WEBIFC.IFCCOVERING, WEBIFC.IFCFLOWSEGMENT, WEBIFC.IFCFLOWFITTING, WEBIFC.IFCFLOWTERMINAL, WEBIFC.IFCFLOWCONTROLLER, WEBIFC.IFCFLOWMOVINGDEVICE, WEBIFC.IFCENERGYCONVERSIONDEVICE, WEBIFC.IFCDISTRIBUTIONCONTROLELEMENT, WEBIFC.IFCBUILDINGELEMENTPROXY, WEBIFC.IFCFURNISHINGELEMENT].filter((t: any) => typeof t === 'number');
+        for (const t of types) {
+          const v = ifcAPI.GetLineIDsWithType(modelID, t);
+          for (let k = 0; k < (v?.size?.() ?? 0); k++) ids.add(v.get(k));
+        }
+      }
+      const expressIDList = [...ids];
+      const size = expressIDList.length;
       for (let i = 0; i < size; i++) {
-        const expressID = expressIDs.get(i);
+        const expressID = expressIDList[i];
         const entry: GuidIndexEntry = { modelID, expressID };
 
         try {
@@ -602,7 +614,8 @@ export default function IFCViewerPanel({
             registerKey(String(expressID), entry);
 
             // 5. Lectura de Property Sets (Psets) para buscar Element ID, GUID, etc.
-            try {
+            //    Solo si el elemento no trae Tag (Revit exporta el Element ID en Tag); evita miles de lecturas lentas.
+            if (!props.Tag?.value) try {
               const psets = await ifcManager.getPropertySets(modelID, expressID, false);
               if (Array.isArray(psets)) {
                 for (const pset of psets) {
@@ -704,7 +717,7 @@ export default function IFCViewerPanel({
         }
 
         // Aplicar opacidad al 15% por defecto a todos los modelos cargados
-        applyModelOpacity(0.15);
+        applyModelOpacity(0.45);
 
         setTotalIndexedGuids(guidIndexRef.current.size);
         onModelsLoaded?.(guidIndexRef.current);

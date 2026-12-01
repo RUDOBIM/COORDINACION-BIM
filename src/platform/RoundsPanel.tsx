@@ -1,8 +1,9 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useProject } from './ProjectShell';
-import { deleteRound, loadRoundTests, saveRound } from './api';
+import { CLOUD_LIMIT, deleteRound, loadRoundTests, MODEL_FILE_RE, saveRound, setRoundModels, uploadRoundModels, VIEWABLE_RE } from './api';
+import { guessDiscipline } from './clashKey';
 import { ArchiveCard, useArchive } from './ArchiveCard';
-import { ensurePermission, writeRoundArchive } from './archive';
+import { ensurePermission, roundFolderName, safeName, writeRoundArchive } from './archive';
 import type { Round } from './types';
 import { parseNavisworksXML } from '../utils/xmlParser';
 import { applyImagesToTests, buildImageMap, type ImageMap } from '../utils/imageMatcher';
@@ -176,7 +177,13 @@ function NewRoundModal({ onClose, archive }: { onClose: () => void; archive: Ret
   const [xmlFiles, setXmlFiles] = useState<File[]>([]);
   const [modelFiles, setModelFiles] = useState<File[]>([]);
   const [toArchive, setToArchive] = useState<boolean>(!!archive.handle);
+  const [toCloud, setToCloud] = useState(true);
   const modelRef = useRef<HTMLInputElement>(null);
+  const modelDirRef = useRef<HTMLInputElement>(null);
+  const addModels = (fl: File[]) => {
+    const ok = fl.filter((f) => MODEL_FILE_RE.test(f.name));
+    setModelFiles((p) => [...p.filter((x) => !ok.some((n) => n.name === x.name)), ...ok]);
+  };
   const [errors, setErrors] = useState<string[]>([]);
   const [progress, setProgress] = useState<{ msg: string; pct: number } | null>(null);
   const xmlRef = useRef<HTMLInputElement>(null);
@@ -233,65 +240,91 @@ function NewRoundModal({ onClose, archive }: { onClose: () => void; archive: Ret
 
   return (
     <Modal title="Nueva ronda desde Navisworks" onClose={progress ? () => undefined : onClose} wide>
-      <div className="grid md:grid-cols-2 gap-5">
-        <div className="flex flex-col gap-3">
-          <div className="grid grid-cols-3 gap-2">
-            <Field label="Número"><input type="number" min={1} className={inputCls} value={meta.number} onChange={(e) => setMeta({ ...meta, number: +e.target.value })} /></Field>
-            <div className="col-span-2"><Field label="Nombre"><input className={inputCls} value={meta.name} onChange={(e) => setMeta({ ...meta, name: e.target.value })} /></Field></div>
-          </div>
-          <Field label="Fecha de emisión"><input type="date" className={inputCls} value={meta.issuedAt} onChange={(e) => setMeta({ ...meta, issuedAt: e.target.value })} /></Field>
-          <Field label="Notas"><textarea rows={3} className={inputCls} value={meta.notes} onChange={(e) => setMeta({ ...meta, notes: e.target.value })} placeholder="Modelos usados, versión de cada disciplina…" /></Field>
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
+          <Field label="Número"><input type="number" min={1} className={inputCls} value={meta.number} onChange={(e) => setMeta({ ...meta, number: +e.target.value })} /></Field>
+          <div className="md:col-span-3"><Field label="Nombre"><input className={inputCls} value={meta.name} onChange={(e) => setMeta({ ...meta, name: e.target.value })} /></Field></div>
+          <div className="col-span-2"><Field label="Fecha de emisión"><input type="date" className={inputCls} value={meta.issuedAt} onChange={(e) => setMeta({ ...meta, issuedAt: e.target.value })} /></Field></div>
         </div>
-        <div className="flex flex-col gap-3">
-          <div className="rounded-lg border-2 border-dashed border-slate-300 p-4 text-center bg-slate-50">
-            <Upload className="w-8 h-8 mx-auto text-blue-500" />
-            <div className="text-sm font-semibold mt-1">Reporte XML de Clash Detective</div>
-            <div className="text-xs text-slate-500">Uno o varios XML. Opcional: la carpeta de imágenes del reporte HTML.</div>
-            <div className="flex justify-center gap-2 mt-3">
-              <Button size="sm" onClick={() => xmlRef.current?.click()}><FileCode2 className="w-3.5 h-3.5" /> Archivos XML</Button>
-              <Button size="sm" variant="outline" onClick={() => dirRef.current?.click()}><FolderOpen className="w-3.5 h-3.5" /> Carpeta (XML + imágenes)</Button>
+
+        <div className="grid md:grid-cols-2 gap-4">
+          {/* 1 · XML */}
+          <div className="flex flex-col gap-2">
+            <div className={`rounded-lg border-2 border-dashed p-4 text-center ${tests.length ? 'border-emerald-300 bg-emerald-50/50' : 'border-slate-300 bg-slate-50'}`}>
+              <FileCode2 className="w-8 h-8 mx-auto text-blue-500" />
+              <div className="text-sm font-bold mt-1">1 · Carpeta del reporte XML</div>
+              <div className="text-xs text-slate-500">XML de Clash Detective y, si la tienes, la carpeta de imágenes del reporte.</div>
+              <div className="flex justify-center gap-2 mt-3">
+                <Button size="sm" onClick={() => dirRef.current?.click()}><FolderOpen className="w-3.5 h-3.5" /> Elegir carpeta</Button>
+                <Button size="sm" variant="outline" onClick={() => xmlRef.current?.click()}><FileCode2 className="w-3.5 h-3.5" /> Archivos</Button>
+              </div>
+              <input ref={xmlRef} type="file" accept=".xml,image/*" multiple className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; handle(fl); }} />
+              <input ref={dirRef} type="file" multiple className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; handle(fl); }} />
             </div>
-            <input ref={xmlRef} type="file" accept=".xml,image/*" multiple className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; handle(fl); }} />
-            <input ref={dirRef} type="file" multiple className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; handle(fl); }} />
+            {scan.busy && <Progress pct={40} label={scan.info} />}
+            {!scan.busy && scan.info && <div className="text-xs text-slate-600">{scan.info}</div>}
+            {scan.warn && <div className="text-xs rounded-md bg-amber-50 border border-amber-200 text-amber-800 p-2">{scan.warn}</div>}
+            {tests.length > 0 && (
+              <div className="rounded-lg bg-blue-50 border border-blue-100 p-3 text-sm">
+                <div className="font-semibold text-blue-900">{tests.length} test(s) · {total} interferencias · {withImg} con captura</div>
+                <ul className="mt-1 text-xs text-blue-800 max-h-24 overflow-auto">
+                  {tests.map((t) => <li key={t.name}>• {t.name}: {t.results.length}</li>)}
+                </ul>
+              </div>
+            )}
+            {errors.map((e) => <div key={e} className="text-xs text-red-600">{e}</div>)}
           </div>
-          {scan.busy && <Progress pct={40} label={scan.info} />}
-          {!scan.busy && scan.info && <div className="text-xs text-slate-600">{scan.info}</div>}
-          {scan.warn && <div className="text-xs rounded-md bg-amber-50 border border-amber-200 text-amber-800 p-2">{scan.warn}</div>}
-          {files.length > 0 && <div className="text-xs text-slate-500">XML cargados: {files.join(', ')}</div>}
-          {tests.length > 0 && (
-            <div className="rounded-lg bg-blue-50 border border-blue-100 p-3 text-sm">
-              <div className="font-semibold text-blue-900">{tests.length} test(s) · {total} interferencias · {withImg} con captura</div>
-              <ul className="mt-1 text-xs text-blue-800 max-h-28 overflow-auto">
-                {tests.map((t) => <li key={t.name}>• {t.name}: {t.results.length}</li>)}
-              </ul>
+
+          {/* 2 · MODELOS */}
+          <div className="flex flex-col gap-2">
+            <div className={`rounded-lg border-2 border-dashed p-4 text-center ${modelFiles.length ? 'border-emerald-300 bg-emerald-50/50' : 'border-slate-300 bg-slate-50'}`}>
+              <Box className="w-8 h-8 mx-auto text-violet-500" />
+              <div className="text-sm font-bold mt-1">2 · Carpeta de los modelos</div>
+              <div className="text-xs text-slate-500">IFC, GLB o FBX se podrán ver en el Clash Detective. NWC, NWD y RVT solo se archivan.</div>
+              <div className="flex justify-center gap-2 mt-3">
+                <Button size="sm" onClick={() => modelDirRef.current?.click()}><FolderOpen className="w-3.5 h-3.5" /> Elegir carpeta</Button>
+                <Button size="sm" variant="outline" onClick={() => modelRef.current?.click()}><Box className="w-3.5 h-3.5" /> Archivos</Button>
+              </div>
+              <input ref={modelRef} type="file" multiple className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; addModels(fl); }} />
+              <input ref={modelDirRef} type="file" multiple className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; addModels(fl); }} />
             </div>
-          )}
-          {errors.map((e) => <div key={e} className="text-xs text-red-600">{e}</div>)}
-          {archive.handle ? (
-            <div className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs flex flex-col gap-2">
-              <label className="flex items-center gap-2 font-semibold text-sky-900">
-                <input type="checkbox" checked={toArchive} onChange={(e) => setToArchive(e.target.checked)} />
-                <Cloud className="w-4 h-4" /> Guardar copia en OneDrive ({archive.handle.name}\RONDAS)
-              </label>
-              {toArchive && (
-                <div className="flex items-center gap-2 flex-wrap">
-                  <Button size="sm" variant="outline" type="button" onClick={() => modelRef.current?.click()}>
-                    <Box className="w-3.5 h-3.5" /> Agregar modelos usados (NWC, NWD, IFC, GLB, RVT…)
-                  </Button>
-                  <input ref={modelRef} type="file" multiple className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; setModelFiles((p) => [...p, ...fl]); }} />
-                  {modelFiles.length > 0 && (
-                    <span className="text-slate-600">
-                      {modelFiles.length} modelo(s), {(modelFiles.reduce((s, f) => s + f.size, 0) / 1e6).toFixed(0)} MB
-                      <button type="button" className="ml-1 text-red-600" onClick={() => setModelFiles([])}>quitar</button>
-                    </span>
-                  )}
-                </div>
+            {modelFiles.length > 0 && (
+              <div className="rounded-lg border border-slate-200 bg-white p-2 text-xs max-h-40 overflow-auto">
+                {modelFiles.map((f) => (
+                  <div key={f.name} className="flex items-center gap-2 py-0.5">
+                    <span className={`px-1 rounded text-[10px] font-bold uppercase ${VIEWABLE_RE.test(f.name) ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{f.name.split('.').pop()}</span>
+                    <span className="flex-1 truncate" title={f.name}>{f.name}</span>
+                    <span className="text-slate-400 whitespace-nowrap">{(f.size / 1e6).toFixed(1)} MB</span>
+                    <button className="text-slate-400 hover:text-red-600" onClick={() => setModelFiles((p) => p.filter((x) => x !== f))}>×</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="grid md:grid-cols-2 gap-3 text-xs">
+          <label className="flex items-start gap-2 rounded-lg border border-slate-200 p-2.5">
+            <input type="checkbox" className="mt-0.5" checked={toCloud} onChange={(e) => setToCloud(e.target.checked)} />
+            <span>
+              <b>Subir a la nube los modelos de hasta 50 MB</b> (IFC/GLB/FBX), para verlos desde cualquier equipo.
+              {modelFiles.some((f) => VIEWABLE_RE.test(f.name) && f.size > CLOUD_LIMIT) && (
+                <span className="block text-amber-700 mt-0.5">Los de más de 50 MB se abrirán desde la carpeta de OneDrive.</span>
               )}
-            </div>
+            </span>
+          </label>
+          {archive.handle ? (
+            <label className="flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50 p-2.5 text-sky-900">
+              <input type="checkbox" className="mt-0.5" checked={toArchive} onChange={(e) => setToArchive(e.target.checked)} />
+              <span><b>Guardar copia en OneDrive</b> ({archive.handle.name}\RONDAS): XML, imágenes, modelos y resumen.</span>
+            </label>
           ) : (
-            <div className="text-[11px] text-slate-500">Vincula la carpeta de OneDrive del proyecto (arriba, en Rondas) para archivar XML, imágenes y modelos de cada ronda.</div>
+            <div className="rounded-lg border border-dashed border-slate-300 p-2.5 text-slate-500">
+              Vincula la carpeta de OneDrive del proyecto (arriba, en Rondas) para archivar la ronda completa y abrir modelos grandes.
+            </div>
           )}
         </div>
+        <Field label="Notas"><textarea rows={2} className={inputCls} value={meta.notes} onChange={(e) => setMeta({ ...meta, notes: e.target.value })} placeholder="Versión de cada disciplina, observaciones…" /></Field>
       </div>
       {progress && <div className="mt-4"><Progress pct={progress.pct} label={progress.msg} /></div>}
       <div className="flex justify-end gap-2 mt-5">
@@ -333,6 +366,26 @@ function NewRoundModal({ onClose, archive }: { onClose: () => void; archive: Ret
                   });
                 } catch (e: any) {
                   toast.err(`La ronda se guardó en la nube, pero falló la copia en OneDrive: ${e.message}`);
+                }
+              }
+              if (modelFiles.length) {
+                try {
+                  const folder = roundFolderName(saved);
+                  const list = await uploadRoundModels(
+                    project.id,
+                    saved.id,
+                    modelFiles.map((f) => ({
+                      name: f.name,
+                      blob: f,
+                      discipline: guessDiscipline({ path: [f.name], properties: [], id: '' } as any, project.disciplines),
+                      archive_path: where ? `RONDAS/${folder}/MODELOS/${safeName(f.name)}` : null,
+                    })),
+                    toCloud,
+                    (msg, pct) => setProgress({ msg, pct })
+                  );
+                  await setRoundModels(saved.id, list);
+                } catch (e: any) {
+                  toast.err(`La ronda se guardó, pero falló el registro de modelos: ${e.message}`);
                 }
               }
               await reloadRounds();

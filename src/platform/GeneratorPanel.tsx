@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useProject } from './ProjectShell';
-import { fetchAll, listModels, modelUrl, saveRound } from './api';
+import { fetchAll, listModels, modelUrl, saveRound, setRoundModels, uploadRoundModels } from './api';
 import { supabase } from './supabase';
 import type { ModelRecord } from './types';
 import { Viewer3D } from './three/Viewer3D';
@@ -13,7 +13,7 @@ import type { ClashResult, ClashTest } from '../types';
 import type { ImageMap } from '../utils/imageMatcher';
 import { Button, Field, inputCls, Modal, Progress, cx } from './ui';
 import { ArchiveCard, useArchive } from './ArchiveCard';
-import { ensurePermission, listModelFiles, writeRoundArchive } from './archive';
+import { ensurePermission, listModelFiles, roundFolderName, safeName, writeRoundArchive } from './archive';
 import { nextRoundNumber } from './RoundsPanel';
 import { navigate } from './PlatformApp';
 import {
@@ -622,6 +622,7 @@ function SaveRoundModal({
     shots: true,
     toArchive: !!archive.handle,
     copyModels: true,
+    toCloud: true,
   });
   const total = tests.reduce((s, t) => s + t.results.length, 0);
   const [progress, setProgress] = useState<{ msg: string; pct: number } | null>(null);
@@ -682,6 +683,24 @@ function SaveRoundModal({
           toast.err(`La ronda se guardó en la nube, pero falló la copia en OneDrive: ${e.message}`);
         }
       }
+      try {
+        const folder = roundFolderName(round);
+        const list = await uploadRoundModels(
+          project.id,
+          round.id,
+          models
+            .filter((m) => m.source)
+            .map((m) => {
+              const name = m.fileName || `${m.name}.${m.format}`;
+              return { name, blob: m.source!, discipline: m.discipline || null, archive_path: where && meta.copyModels ? `RONDAS/${folder}/MODELOS/${safeName(name)}` : null };
+            }),
+          meta.toCloud,
+          (msg, pct) => setProgress({ msg, pct })
+        );
+        await setRoundModels(round.id, list);
+      } catch (e: any) {
+        toast.err(`La ronda se guardó, pero falló el registro de modelos: ${e.message}`);
+      }
       Object.values(imageMap).forEach((e) => URL.revokeObjectURL(e.url));
       toast.ok(`Ronda R${meta.number} guardada con ${total} interferencias.` + (where ? ` Copia en ${archive.handle.name}\\${where}` : ''));
       onSaved(round.id);
@@ -720,6 +739,10 @@ function SaveRoundModal({
         ) : (
           <div className="text-xs text-slate-400">Sin carpeta de OneDrive vinculada: la ronda se guardará solo en la nube.</div>
         )}
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={meta.toCloud} onChange={(e) => setMeta({ ...meta, toCloud: e.target.checked })} />
+          Subir a la nube los modelos de hasta 50 MB (para verlos en el Clash Detective desde cualquier equipo)
+        </label>
         <div className="text-xs text-slate-500">
           {tests.length} test(s) · {total} interferencias. Las que ya existían en la ronda anterior se marcan como «Activas»; las demás como «Nuevas».
         </div>

@@ -35,6 +35,15 @@ export interface RoundStats {
   byTest: Record<string, number>;
 }
 
+export interface RoundModel {
+  name: string; // nombre de archivo con extensión
+  format: string; // ifc | glb | gltf | fbx | nwc | nwd | rvt | …
+  size: number;
+  discipline?: string | null;
+  storage_path?: string | null; // copia en la nube del proyecto (≤ 50 MB)
+  archive_path?: string | null; // ruta dentro de la carpeta OneDrive vinculada
+}
+
 export interface Round {
   id: string;
   project_id: string;
@@ -44,6 +53,7 @@ export interface Round {
   issued_at: string;
   notes: string | null;
   stats: RoundStats;
+  models?: RoundModel[];
   created_at: string;
 }
 
