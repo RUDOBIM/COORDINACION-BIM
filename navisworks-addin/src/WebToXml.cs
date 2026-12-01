@@ -21,20 +21,147 @@ namespace BIMLoading.WebToXml
     [RibbonTab("ID_BIMLoading_Tab", DisplayName = "BIM Loading")]
     [Command("ID_BL_WebToXml", DisplayName = "Web to XML", Icon = "Images\\WebToXml_16.png", LargeIcon = "Images\\WebToXml_32.png",
         ToolTip = "Web to XML", ExtendedToolTip = "Actualiza el Clash Detective (estatus, asignado, aprobado por, fecha de aprobación y comentarios) con el XML exportado desde la plataforma de coordinación BIM Loading.")]
+    [Command("ID_BL_Plataforma", DisplayName = "Plataforma", Icon = "Images\\Plataforma_16.png", LargeIcon = "Images\\Plataforma_32.png",
+        ToolTip = "Plataforma de coordinación", ExtendedToolTip = "Abre la plataforma de coordinación BIM Loading directamente en el proyecto vinculado a este modelo. La primera vez te pide el enlace del proyecto.")]
+    [Command("ID_BL_Vincular", DisplayName = "Vincular proyecto", Icon = "Images\\Vincular_16.png", LargeIcon = "Images\\Vincular_32.png",
+        ToolTip = "Vincular proyecto", ExtendedToolTip = "Cambia el proyecto de la plataforma de coordinación vinculado a este modelo de Navisworks.")]
     public class BIMLoadingRibbon : CommandHandlerPlugin
     {
         public override int ExecuteCommand(string name, params string[] parameters)
         {
             if (name == "ID_BL_WebToXml") return new WebToXmlPlugin().Execute();
+            if (name == "ID_BL_Plataforma") { PlatformLink.Open(false); return 0; }
+            if (name == "ID_BL_Vincular") { PlatformLink.Open(true); return 0; }
             return 0;
         }
 
         public override CommandState CanExecuteCommand(string name)
         {
             CommandState st = new CommandState(true);
+            if (name == "ID_BL_Plataforma" || name == "ID_BL_Vincular") return st;
             Document doc = Autodesk.Navisworks.Api.Application.ActiveDocument;
             st.IsEnabled = doc != null && !doc.IsClear;
             return st;
+        }
+    }
+
+    /// <summary>Botón «Plataforma»: abre la plataforma de coordinación en el proyecto vinculado al modelo abierto.</summary>
+    internal static class PlatformLink
+    {
+        internal const string Home = "https://coordinacion.bimloading.com/";
+        private static string StoreFile
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BIMLoading", "proyectos.txt"); }
+        }
+
+        private static string DocKey()
+        {
+            Document doc = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            string f = doc != null ? doc.FileName : null;
+            return string.IsNullOrEmpty(f) ? "(sin archivo)" : f.ToLowerInvariant();
+        }
+
+        private static Dictionary<string, string> Load()
+        {
+            Dictionary<string, string> d = new Dictionary<string, string>();
+            try
+            {
+                if (File.Exists(StoreFile))
+                    foreach (string line in File.ReadAllLines(StoreFile, Encoding.UTF8))
+                    {
+                        int i = line.IndexOf('\t');
+                        if (i > 0) d[line.Substring(0, i)] = line.Substring(i + 1);
+                    }
+            }
+            catch { }
+            return d;
+        }
+
+        private static void Save(Dictionary<string, string> d)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(StoreFile));
+                List<string> lines = new List<string>();
+                foreach (KeyValuePair<string, string> kv in d) lines.Add(kv.Key + "\t" + kv.Value);
+                File.WriteAllLines(StoreFile, lines.ToArray(), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        /// <summary>Convierte lo pegado (enlace completo o ID) en el enlace del proyecto; null si no es válido.</summary>
+        internal static string Normalize(string s)
+        {
+            if (s == null) return null;
+            s = s.Trim();
+            int i = s.IndexOf("#/p/", StringComparison.OrdinalIgnoreCase);
+            string id = i >= 0 ? s.Substring(i + 4) : s;
+            int j = id.IndexOfAny(new char[] { '/', '?', '~', ' ' });
+            if (j >= 0) id = id.Substring(0, j);
+            Guid g;
+            if (!Guid.TryParse(id, out g)) return null;
+            return Home + "#/p/" + g.ToString();
+        }
+
+        private static void Launch(string url)
+        {
+            try { System.Diagnostics.Process.Start(url); }
+            catch (Exception ex) { MessageBox.Show("No se pudo abrir el navegador:\n" + ex.Message, "BIM Loading", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        }
+
+        internal static void Open(bool change)
+        {
+            string key = DocKey();
+            Dictionary<string, string> d = Load();
+            string url;
+            if (!change && d.TryGetValue(key, out url)) { Launch(url); return; }
+            string current;
+            d.TryGetValue(key, out current);
+            string picked = Ask(current);
+            if (picked == null) return;            // cancelado
+            if (picked == "") { Launch(Home); return; } // solo la plataforma
+            d[key] = picked;
+            Save(d);
+            Launch(picked);
+        }
+
+        /// <summary>Ventana para pegar el enlace del proyecto. Devuelve el enlace, "" (abrir sin proyecto) o null (cancelar).</summary>
+        private static string Ask(string current)
+        {
+            Document doc = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            string model = doc != null && !string.IsNullOrEmpty(doc.FileName) ? Path.GetFileName(doc.FileName) : "(modelo sin guardar)";
+            Form f = new Form();
+            f.Text = "BIM Loading · Vincular proyecto";
+            f.FormBorderStyle = FormBorderStyle.FixedDialog;
+            f.StartPosition = FormStartPosition.CenterScreen;
+            f.MinimizeBox = false; f.MaximizeBox = false;
+            f.ClientSize = new System.Drawing.Size(560, 210);
+            f.Font = new System.Drawing.Font("Segoe UI", 9f);
+            Label l = new Label();
+            l.SetBounds(16, 14, 528, 70);
+            l.Text = "Modelo: " + model + "\n\n1. Abre el proyecto en la plataforma de coordinación (navegador).\n2. Copia la dirección de la barra del navegador y pégala aquí:";
+            TextBox t = new TextBox();
+            t.SetBounds(16, 92, 528, 24);
+            t.Text = current ?? "";
+            Label err = new Label();
+            err.SetBounds(16, 120, 528, 20);
+            err.ForeColor = System.Drawing.Color.Firebrick;
+            Button ok = new Button(); ok.Text = "Vincular y abrir"; ok.SetBounds(16, 160, 150, 32);
+            Button home = new Button(); home.Text = "Abrir solo la plataforma"; home.SetBounds(176, 160, 190, 32);
+            Button cancel = new Button(); cancel.Text = "Cancelar"; cancel.SetBounds(444, 160, 100, 32);
+            string result = null;
+            ok.Click += delegate
+            {
+                string u = Normalize(t.Text);
+                if (u == null) { err.Text = "Pega el enlace del proyecto (debe contener #/p/…)."; return; }
+                result = u; f.Close();
+            };
+            home.Click += delegate { result = ""; f.Close(); };
+            cancel.Click += delegate { result = null; f.Close(); };
+            f.AcceptButton = ok; f.CancelButton = cancel;
+            f.Controls.AddRange(new Control[] { l, t, err, ok, home, cancel });
+            f.ShowDialog();
+            return result;
         }
     }
 

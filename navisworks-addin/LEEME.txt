@@ -16,7 +16,17 @@ Instalar (una sola vez)
   3. Doble clic en INSTALAR.bat.
      Se compila e instala solo para las versiones de Navisworks Manage que tengas (2025, 2026, 2027).
 
-Usar
+Botón «Plataforma» (pestaña BIM Loading → Coordinación)
+  Abre la plataforma de coordinación (https://coordinacion.bimloading.com/) directo en el
+  proyecto vinculado al modelo abierto.
+  · La primera vez, con cada NWF/NWD, te pide el enlace del proyecto: abre el proyecto en el
+    navegador, copia la dirección de la barra (…/#/p/xxxxxxxx-…) y pégala → «Vincular y abrir».
+  · Las siguientes veces abre el proyecto directamente.
+  · «Abrir solo la plataforma» entra a la página de inicio sin vincular.
+  · Botón «Vincular proyecto»: cambia el proyecto vinculado a ese modelo.
+  Los vínculos se guardan en %APPDATA%\BIMLoading\proyectos.txt.
+
+Usar «Web to XML»
   1. Abre en Navisworks el NWF/NWD donde están tus Clash Tests (guarda una copia antes).
   2. Pestaña «BIM Loading» → panel «Coordinación» → «Web to XML».
      (también sigue disponible en «Complementos de herramientas» / Tool Add-ins)

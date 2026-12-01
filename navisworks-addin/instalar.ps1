@@ -56,4 +56,4 @@ $xml = @"
 $components</ApplicationPackage>
 "@
 [IO.File]::WriteAllText((Join-Path $bundle 'PackageContents.xml'), $xml, (New-Object System.Text.UTF8Encoding($false)))
-Fin ("Complemento «Web to XML» instalado.`n`n" + $log.ToString() + "`nAbre Navisworks Manage, ve a la pestaña «BIM Loading» y pulsa «Web to XML».") 'Information'
+Fin ("Complemento «Web to XML» instalado.`n`n" + $log.ToString() + "`nAbre Navisworks Manage, ve a la pestaña «BIM Loading» y encontrarás «Plataforma», «Web to XML» y «Vincular proyecto».") 'Information'
