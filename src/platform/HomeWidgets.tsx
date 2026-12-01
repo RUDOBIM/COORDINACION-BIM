@@ -135,10 +135,9 @@ export function ProjectsMap({ projects, selected, onSelect }: { projects: Projec
             credit: new Cs.Credit('Imágenes © Esri, Maxar, Earthstar Geographics'),
           })
         : new Cs.UrlTemplateImageryProvider({
-            url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-            subdomains: ['a', 'b', 'c', 'd'],
+            url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
             maximumLevel: 19,
-            credit: new Cs.Credit('© OpenStreetMap © CARTO'),
+            credit: new Cs.Credit('© Colaboradores de OpenStreetMap'),
           });
     v.imageryLayers.addImageryProvider(prov);
     v.scene.requestRender();
