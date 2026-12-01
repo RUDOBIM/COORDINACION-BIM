@@ -32,13 +32,14 @@ const PDF_STATUS: Record<string, { hex: string; bg: string; text: string; label:
   Object.entries(STATUS_COLORS).map(([k, v]) => [k, { hex: v.hex, bg: v.bg, text: v.text, label: k.charAt(0).toUpperCase() + k.slice(1) }])
 );
 
-type ReportType = 'ejecutivo' | 'comparativa' | 'asignaciones' | 'seguimiento';
+type ReportType = 'ejecutivo' | 'comparativa' | 'asignaciones' | 'seguimiento' | 'lista';
 type FileType = 'pdf' | 'word' | 'excel' | 'csv';
 const REPORT_LABEL: Record<ReportType, string> = {
   ejecutivo: 'Reporte ejecutivo',
   comparativa: 'Comparativa de versiones',
   asignaciones: 'Asignaciones',
   seguimiento: 'Seguimiento',
+  lista: 'Lista de Reporte',
 };
 const FILE_LABEL: Record<FileType, string> = { pdf: 'PDF', word: 'Word', excel: 'Excel', csv: 'CSV' };
 
@@ -97,7 +98,7 @@ export function ReportsPanel() {
     setLoadErr('');
     (async () => {
       try {
-        if (type === 'ejecutivo' || type === 'comparativa') {
+        if (type === 'ejecutivo' || type === 'comparativa' || type === 'lista') {
           setTests(null);
           const t = await getTests(round.id);
           if (alive) setTests(t);
@@ -175,14 +176,15 @@ export function ReportsPanel() {
   }, [rounds.length]);
   const zoom = Math.min(1, (areaW - 32) / pageW);
 
-  const ready = type === 'ejecutivo' ? !!tests : !!model;
+  const isLista = type === 'lista';
+  const ready = type === 'ejecutivo' || isLista ? !!tests : !!model;
   const pageH = Math.round(PAPERS[paper].h * 96);
   const narrow = pageW - 80 < 768;
   const pagesRef = useRef<HTMLDivElement>(null);
   const [pages, setPages] = useState(0);
   // repartir el documento en hojas cada vez que cambia algo (espera a que las gráficas se dibujen)
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || isLista) return;
     setPages(0);
     let cancel = false;
     const t = setTimeout(async () => {
@@ -208,6 +210,10 @@ export function ReportsPanel() {
 
   const run = async () => {
     if (!ready || !round) return;
+    if (isLista) {
+      setLista(true); // Lista de Reporte: su ventana con su configuración actual
+      return;
+    }
     setBusy(true);
     try {
       if (file === 'pdf') {
@@ -288,40 +294,49 @@ export function ReportsPanel() {
         </div>
         <div className={`${box} flex-1 min-w-[160px]`}>
           <label className={labelCls}>Tipo de archivo</label>
-          <select className={inputCls} value={file} onChange={(e) => setFile(e.target.value as FileType)}>
+          <select className={inputCls} value={isLista ? 'pdf' : file} onChange={(e) => setFile(e.target.value as FileType)} disabled={isLista}>
             {(Object.keys(FILE_LABEL) as FileType[]).map((k) => <option key={k} value={k}>{FILE_LABEL[k]}</option>)}
           </select>
         </div>
         <div className={`${box} flex-1 min-w-[200px]`}>
           <label className={labelCls}>Formato</label>
-          <select className={inputCls} value={paper} onChange={(e) => setPaper(e.target.value as PaperId)} disabled={file === 'excel' || file === 'csv'}>
+          <select className={inputCls} value={paper} onChange={(e) => setPaper(e.target.value as PaperId)} disabled={isLista || file === 'excel' || file === 'csv'}>
             {(Object.keys(PAPERS) as PaperId[]).map((k) => <option key={k} value={k}>{PAPERS[k].label}</option>)}
           </select>
         </div>
         <button
           onClick={run}
-          disabled={!ready || busy || needsBase || (file === 'pdf' && !pages)}
+          disabled={!ready || busy || needsBase || (!isLista && file === 'pdf' && !pages)}
           className="min-w-[200px] rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-2xl font-semibold px-6 flex items-center justify-center gap-3 shadow-md transition"
           title={file === 'pdf' ? 'Abre el diálogo de impresión: elige tu impresora o «Guardar como PDF»' : `Descarga el reporte en ${FILE_LABEL[file]}`}
         >
-          {busy ? <Loader2 className="w-6 h-6 animate-spin" /> : file === 'pdf' ? <Printer className="w-6 h-6" /> : <Download className="w-6 h-6" />}
-          {file === 'pdf' ? 'Imprimir' : `Generar ${FILE_LABEL[file]}`}
+          {busy ? <Loader2 className="w-6 h-6 animate-spin" /> : file === 'pdf' || isLista ? <Printer className="w-6 h-6" /> : <Download className="w-6 h-6" />}
+          {file === 'pdf' || isLista ? 'Imprimir' : `Generar ${FILE_LABEL[file]}`}
         </button>
       </div>
 
       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 -mt-1">
         <span>
-          Vista previa: {REPORT_LABEL[type]} · {PAPERS[paper].label} · {pages ? `${pages} hoja${pages > 1 ? 's' : ''}` : '…'} · escala {Math.round(zoom * 100)}%{file === 'excel' || file === 'csv' ? ` · ${FILE_LABEL[file]} no usa tamaño de papel` : ''}
+          Vista previa: {REPORT_LABEL[type]}{isLista ? '' : ` · ${PAPERS[paper].label}`} · {isLista ? 'configuración propia' : pages ? `${pages} hoja${pages > 1 ? 's' : ''}` : '…'} · escala {Math.round(zoom * 100)}%{file === 'excel' || file === 'csv' ? ` · ${FILE_LABEL[file]} no usa tamaño de papel` : ''}
         </span>
-        <button className="ml-auto inline-flex items-center gap-1 text-blue-600 font-semibold hover:underline disabled:opacity-50" disabled={!tests || type !== 'ejecutivo'} onClick={() => setLista(true)} title="Disponible con «Reporte ejecutivo»">
-          <ListChecks className="w-3.5 h-3.5" /> Lista de interferencias con capturas (PDF)
-        </button>
       </div>
 
       {/* Vista previa */}
       <div ref={areaRef} className="rounded-xl border border-slate-300 bg-slate-200/70 p-4 overflow-auto max-h-[calc(100vh-330px)] min-h-[420px]">
         {loadErr ? (
           <div className="p-10 text-center text-red-600 text-sm">{loadErr}</div>
+        ) : isLista ? (
+          <div className="p-10 text-center text-slate-500 text-sm flex flex-col items-center gap-2">
+            <ListChecks className="w-10 h-10 text-blue-500" />
+            {tests ? (
+              <span>
+                <b>Lista de Reporte</b> de R{round?.number}: {tests.reduce((n, t) => n + t.results.length, 0)} interferencias con capturas.
+                <br />Pulsa <b>Imprimir</b> para abrirla con su configuración (filtros, vista previa y PDF).
+              </span>
+            ) : (
+              <span className="flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Cargando la ronda…</span>
+            )}
+          </div>
         ) : needsBase ? (
           <div className="p-10 text-center text-slate-500 text-sm">Elige la ronda con la que quieres comparar (versión anterior).</div>
         ) : !ready ? (
