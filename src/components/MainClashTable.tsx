@@ -35,7 +35,7 @@ interface MainClashTableProps {
   members?: string[];
   /** plataforma: permite editar Approved By, Approved Date y Assigned To */
   canEditFields?: boolean;
-  onEditClash?: (clash: ClashResult, patch: Partial<Pick<ClashResult, 'approvedBy' | 'approvedDate' | 'assignedTo'>>) => void;
+  onEditClash?: (clash: ClashResult, patch: Partial<Pick<ClashResult, 'approvedBy' | 'approvedDate' | 'assignedTo' | 'status'>>) => void;
   /** plataforma: comentarios editables desde la celda */
   canEditComments?: boolean;
   onAddCommentText?: (clash: ClashResult, body: string) => void;
@@ -318,11 +318,28 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
 
                     {/* Status Pill */}
                     <td className="py-2 px-2 border-r border-slate-100 text-center">
+                      {editable ? (
+                        <select
+                          value={clash.status}
+                          disabled={!canEditFields}
+                          title="Cambiar estatus"
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => onEditClash!(clash, { status: e.target.value as ClashStatus })}
+                          className={`px-1.5 py-0.5 text-[9px] font-bold uppercase rounded-full tracking-wider border-0 cursor-pointer disabled:cursor-default ${statusStyle.bg} ${statusStyle.text}`}
+                        >
+                          {(['new', 'active', 'reviewed', 'approved', 'resolved'] as ClashStatus[]).map((st) => (
+                            <option key={st} value={st} className="bg-white text-slate-800 font-semibold">
+                              {st.toUpperCase()}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
                       <span
                         className={`inline-block px-2 py-0.5 text-[9px] font-bold uppercase rounded-full tracking-wider ${statusStyle.bg} ${statusStyle.text}`}
                       >
                         {clash.status}
                       </span>
+                      )}
                     </td>
 
                     {/* Found Date */}

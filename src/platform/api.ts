@@ -486,8 +486,19 @@ export async function updateClashData(roundId: string, clashKey: string, clashId
   fail(error);
   const row = (rows ?? []).find((r: any) => r.data?.id === clashId) ?? rows?.[0];
   if (!row) throw new Error('No se encontró la interferencia en la ronda.');
-  const { error: e2 } = await supabase.from('clashes').update({ data: { ...(row as any).data, ...patch } }).eq('id', (row as any).id);
+  const upd: Record<string, unknown> = { data: { ...(row as any).data, ...patch } };
+  if (patch.status) upd.status = patch.status; // columna usada por seguimiento y estadísticas
+  const { error: e2 } = await supabase.from('clashes').update(upd).eq('id', (row as any).id);
   fail(e2);
+}
+
+/** Recalcula los conteos por estatus de una ronda (tras cambiar estatus desde el Detective). */
+export async function refreshRoundStatusStats(round: Round) {
+  const rows = await fetchAll<{ status: string }>((a, b) => supabase.from('clashes').select('status').eq('round_id', round.id).range(a, b));
+  const st = { ...round.stats, total: rows.length, new: 0, active: 0, reviewed: 0, approved: 0, resolved: 0 } as any;
+  rows.forEach((r) => r.status in st && st[r.status]++);
+  const { error } = await supabase.from('rounds').update({ stats: st }).eq('id', round.id);
+  fail(error);
 }
 
 /** Edita el texto de un comentario de la plataforma. */

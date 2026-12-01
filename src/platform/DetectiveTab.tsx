@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useProject } from './ProjectShell';
-import { addComment, loadRoundTests, updateClashData, updateComment } from './api';
+import { addComment, loadRoundTests, refreshRoundStatusStats, updateClashData, updateComment } from './api';
 import { clashMatchKey } from './clashKey';
 import type { ClashTest } from '../types';
 import DetectiveWorkspace from '../App';
@@ -13,7 +13,7 @@ import { clashGeometry } from './roundModelStore';
 
 /** arg = "<roundId>" o "<roundId>~<clashId>" */
 export function DetectiveTab({ arg }: { arg?: string }) {
-  const { project, rounds, members, userName, canEdit, canCoordinate, toast } = useProject();
+  const { project, rounds, members, userName, canEdit, canCoordinate, toast, reloadRounds } = useProject();
   const team = [...new Set(members.map((m) => m.display_name || m.email))].sort();
   const [roundId, clashId] = (arg ?? '').split('~');
   const round = rounds.find((r) => r.id === roundId) ?? rounds[rounds.length - 1];
@@ -77,6 +77,10 @@ export function DetectiveTab({ arg }: { arg?: string }) {
             if (!canCoordinate) return toast.err('Solo un coordinador puede editar estos campos.');
             try {
               await updateClashData(round.id, clashMatchKey(clash), clash.id, patch);
+              if (patch.status) {
+                await refreshRoundStatusStats(round);
+                reloadRounds();
+              }
             } catch (e) {
               toast.err(e);
             }
