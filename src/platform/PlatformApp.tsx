@@ -6,6 +6,7 @@ import { ProjectsHome } from './ProjectsHome';
 import { ProjectShell } from './ProjectShell';
 import { setCurrentUserName } from './session';
 import { Loader2 } from 'lucide-react';
+import { TransmittalPublic } from './TransmittalPublic';
 
 export type Route = { page: 'home' } | { page: 'project'; id: string; tab: string; arg?: string };
 
@@ -48,6 +49,10 @@ export default function PlatformApp() {
     // limpia tokens de la URL tras confirmar correo
     if (window.location.hash.includes('access_token')) navigate({ page: 'home' });
   }, [session?.user?.id]);
+
+  // enlace público de un transmittal: no requiere cuenta
+  const tm = window.location.hash.match(/^#\/t\/([0-9a-f-]{36})/i);
+  if (tm) return <TransmittalPublic token={tm[1]} />;
 
   if (session === undefined)
     return (

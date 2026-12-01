@@ -1,0 +1,4 @@
+-- Transmittal: tablas transmittals y transmittal_events (RLS por proyecto), número consecutivo por proyecto,
+-- bucket privado «transmittals» (ruta <project_id>/<transmittal_id>/<ruta OneDrive>) y función pública
+-- supabase/functions/transmittal-public (sin JWT; valida que el correo esté entre los destinatarios).
+-- Aplicada vía MCP como migración «transmittals».

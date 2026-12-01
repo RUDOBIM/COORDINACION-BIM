@@ -16,7 +16,9 @@ import {
   Users,
   Loader2,
   ChevronRight,
+  Send,
 } from 'lucide-react';
+import { TransmittalPanel } from './TransmittalPanel';
 import { TrackingPanel, ComparePanel } from './TrackingPanel';
 import { ReportsPanel } from './ReportsPanel';
 import { RoundsPanel } from './RoundsPanel';
@@ -50,6 +52,7 @@ const TABS = [
   { id: 'asignaciones', label: 'Asignaciones', icon: ClipboardList },
   { id: 'resumen', label: 'Seguimiento', icon: LayoutDashboard },
   { id: 'reportes', label: 'Reportes', icon: FileText },
+  { id: 'transmittal', label: 'Transmittal', icon: Send },
   { id: 'equipo', label: 'Equipo', icon: Users },
 ];
 /** El Visualizador no tiene acceso a Seguimiento, Reportes ni Equipo. */
@@ -148,6 +151,7 @@ export function ProjectShell({ projectId, tab: rawTab, arg, session }: { project
           {tab === 'asignaciones' && <AssignmentsBoard />}
           {tab === 'comparar' && <ComparePanel />}
           {tab === 'reportes' && <ReportsPanel />}
+          {tab === 'transmittal' && <TransmittalPanel />}
           {tab === 'equipo' && <TeamPanel />}
         </main>
         {toast.node}
