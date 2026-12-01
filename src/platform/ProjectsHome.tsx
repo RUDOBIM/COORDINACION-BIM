@@ -101,6 +101,23 @@ export function ProjectsHome({ session }: { session: Session }) {
   useEffect(() => {
     load();
   }, []);
+  // proyectos con dirección pero sin ubicación: se buscan y se guardan (si el usuario puede editar)
+  const geoTried = React.useRef(new Set<string>());
+  useEffect(() => {
+    const pend = (projects ?? []).filter((p) => p.address && (p.lat == null || p.lng == null) && !geoTried.current.has(p.id));
+    if (!pend.length) return;
+    (async () => {
+      for (const p of pend) {
+        geoTried.current.add(p.id);
+        const g = await geocode(p.address!).catch(() => null);
+        if (!g) continue;
+        setProjects((l) => (l ?? []).map((x) => (x.id === p.id ? { ...x, lat: g.lat, lng: g.lng } : x)));
+        setSelected((s) => s ?? p.id);
+        updateProject(p.id, { lat: g.lat, lng: g.lng }).catch(() => undefined);
+        await new Promise((r) => setTimeout(r, 1100));
+      }
+    })();
+  }, [projects]);
   useEffect(() => {
     const close = () => {
       setMenu(null);
@@ -155,7 +172,7 @@ export function ProjectsHome({ session }: { session: Session }) {
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar proyectos por nombre o número" className="border rounded-md pl-8 pr-2 py-1.5 text-xs w-64 outline-none focus:border-blue-500" />
               </div>
               <div className="relative" onClick={(e) => e.stopPropagation()}>
-                <button onClick={() => setShowFilter(!showFilter)} className={`p-1.5 rounded border ${fType || fCenter ? 'border-blue-500 text-blue-600 bg-blue-50' : 'text-slate-500 hover:bg-slate-50'}`} title="Filtrar">
+                <button onClick={() => { setMenu(null); setShowCols(false); setShowFilter(!showFilter); }} className={`p-1.5 rounded border ${fType || fCenter ? 'border-blue-500 text-blue-600 bg-blue-50' : 'text-slate-500 hover:bg-slate-50'}`} title="Filtrar">
                   <Filter className="w-4 h-4" />
                 </button>
                 {showFilter && (
@@ -209,7 +226,7 @@ export function ProjectsHome({ session }: { session: Session }) {
                       )}
                       <th className={th + ' w-10 text-right'}>
                         <div className="relative inline-block" onClick={(e) => e.stopPropagation()}>
-                          <button onClick={() => setShowCols(!showCols)} className="p-1 rounded hover:bg-slate-200" title="Columnas y densidad"><Settings className="w-4 h-4 text-slate-600" /></button>
+                          <button onClick={() => { setMenu(null); setShowFilter(false); setShowCols(!showCols); }} className="p-1 rounded hover:bg-slate-200" title="Columnas y densidad"><Settings className="w-4 h-4 text-slate-600" /></button>
                           {showCols && (
                             <div className="absolute right-0 mt-1 w-60 bg-white rounded-lg shadow-xl border py-2 z-30 text-left font-normal text-sm text-slate-700">
                               {COLS.map((c) => (
@@ -267,9 +284,9 @@ export function ProjectsHome({ session }: { session: Session }) {
                           {vis('creado') && <td className={td + ' text-slate-600'}>{fmtDate(p.created_at)}</td>}
                           <td className={td + ' text-right'}>
                             <div className="relative inline-block" onClick={(e) => e.stopPropagation()}>
-                              <button onClick={() => setMenu(menu === p.id ? null : p.id)} className="p-1 rounded hover:bg-slate-200"><MoreVertical className="w-4 h-4 text-slate-500" /></button>
+                              <button onClick={() => { setShowCols(false); setShowFilter(false); setMenu(menu === p.id ? null : p.id); }} className="p-1 rounded hover:bg-slate-200"><MoreVertical className="w-4 h-4 text-slate-500" /></button>
                               {menu === p.id && (
-                                <div className="absolute right-0 mt-1 w-44 bg-white rounded-lg shadow-xl border py-1 z-30 text-left">
+                                <div className="absolute right-0 mt-1 w-56 bg-white rounded-lg shadow-xl border py-1 z-40 text-left whitespace-nowrap text-xs">
                                   <button onClick={() => openProject(p)} className="w-full text-left px-3 py-1.5 hover:bg-slate-50">Abrir proyecto</button>
                                   <button onClick={() => { setMenu(null); setEditing(p); }} className="w-full text-left px-3 py-1.5 hover:bg-slate-50">Editar datos y ubicación</button>
                                   {p.lat != null && <button onClick={() => { setMenu(null); setSelected(p.id); }} className="w-full text-left px-3 py-1.5 hover:bg-slate-50">Ver en el mapa</button>}
@@ -340,7 +357,7 @@ export function ProjectForm({ initial, onClose, onSaved }: { initial?: Project; 
     setGeoMsg('');
     try {
       const r = await geocode(f.address);
-      if (!r) setGeoMsg('No se encontró la dirección. Agrega ciudad y estado (p. ej. «Av. 5 de Mayo 400, Mixcoac, CDMX»).');
+      if (!r) setGeoMsg('No se encontró la dirección. Escribe «colonia, ciudad, estado» o pega las coordenadas / el enlace de Google Maps del sitio.');
       setGeo(r);
       setGeoAddr(f.address);
       return r;
@@ -384,7 +401,7 @@ export function ProjectForm({ initial, onClose, onSaved }: { initial?: Project; 
             };
             // ubicación en el mapa: se busca la dirección si cambió y no se ubicó con el botón
             let g = geo;
-            if (payload.address && geoAddr !== f.address) g = await locate();
+            if (payload.address && (geoAddr !== f.address || !g)) g = await locate();
             if (payload.address && g) {
               payload.lat = g.lat;
               payload.lng = g.lng;
@@ -437,7 +454,7 @@ export function ProjectForm({ initial, onClose, onSaved }: { initial?: Project; 
           </Field>
           <Field label="Centro"><input className={inputCls} value={f.center} onChange={set('center')} placeholder="Proyectos Ingeniería KOF" /></Field>
         </div>
-        <Field label="Dirección del proyecto" hint="Se ubica en el mapa de «Mis proyectos» y muestra el clima del emplazamiento.">
+        <Field label="Dirección del proyecto" hint="Se ubica en el mapa de «Mis proyectos» y muestra el clima del emplazamiento. Si no la encuentra, pega las coordenadas (19.3953, -99.1865) o el enlace de Google Maps del sitio.">
           <div className="flex gap-2">
             <input className={inputCls} value={f.address} onChange={set('address')} placeholder="Calle y número, colonia, ciudad, estado" />
             <Button type="button" variant="outline" loading={locating} onClick={locate} disabled={!f.address.trim()}><MapPin className="w-4 h-4" /> Ubicar</Button>

@@ -6,16 +6,59 @@ export interface GeoResult {
   label: string;
 }
 
-/** Busca una dirección y devuelve su ubicación (o null si no la encuentra). */
+/** Coordenadas escritas a mano o un enlace de Google Maps («19.39, -99.18», «…/@19.39,-99.18,17z»). */
+export function parseCoords(text: string): GeoResult | null {
+  const t = text.trim();
+  const m = t.match(/@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) || t.match(/^(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)$/) || t.match(/[?&](?:q|ll|query)=(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/);
+  if (!m) return null;
+  const lat = +m[1], lng = +m[2];
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng, label: 'Coordenadas ' + lat.toFixed(6) + ', ' + lng.toFixed(6) };
+}
+
+async function nominatim(q: string): Promise<GeoResult | null> {
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=es&q=${encodeURIComponent(q)}`, { headers: { Accept: 'application/json' } });
+  if (!r.ok) return null;
+  const j = (await r.json()) as { lat: string; lon: string; display_name: string }[];
+  return j.length ? { lat: +j[0].lat, lng: +j[0].lon, label: j[0].display_name } : null;
+}
+
+async function photon(q: string): Promise<GeoResult | null> {
+  const r = await fetch(`https://photon.komoot.io/api/?limit=1&q=${encodeURIComponent(q)}`);
+  if (!r.ok) return null;
+  const f = (await r.json()).features?.[0];
+  if (!f) return null;
+  const p = f.properties ?? {};
+  const label = [p.name, p.street && p.housenumber ? p.street + ' ' + p.housenumber : p.street, p.district, p.city, p.state, p.postcode, p.country].filter(Boolean).join(', ');
+  return { lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], label };
+}
+
+/**
+ * Busca una dirección y devuelve su ubicación (o null). Acepta también coordenadas o un enlace de Google Maps.
+ * Prueba OpenStreetMap (Nominatim), luego Photon (búsqueda aproximada) y por último versiones más cortas
+ * de la dirección (sin calle → colonia/ciudad/estado).
+ */
 export async function geocode(address: string): Promise<GeoResult | null> {
   const q = address.trim();
   if (!q) return null;
-  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=es&q=${encodeURIComponent(q)}`;
-  const r = await fetch(url, { headers: { Accept: 'application/json' } });
-  if (!r.ok) throw new Error('No se pudo consultar el mapa (' + r.status + ')');
-  const j = (await r.json()) as { lat: string; lon: string; display_name: string }[];
-  if (!j.length) return null;
-  return { lat: +j[0].lat, lng: +j[0].lon, label: j[0].display_name };
+  const c = parseCoords(q);
+  if (c) return c;
+  const tries: (() => Promise<GeoResult | null>)[] = [() => nominatim(q), () => photon(q)];
+  const parts = q.split(',').map((x) => x.trim()).filter(Boolean);
+  for (let i = 1; i < parts.length; i++) {
+    const sub = parts.slice(i).join(', ');
+    if (/^\d{5}$/.test(parts[i])) tries.push(() => nominatim(parts[i] + ', México'));
+    tries.push(() => nominatim(sub));
+  }
+  for (const t of tries) {
+    try {
+      const r = await t();
+      if (r) return r;
+    } catch {
+      /* siguiente intento */
+    }
+  }
+  return null;
 }
 
 export interface Weather {
