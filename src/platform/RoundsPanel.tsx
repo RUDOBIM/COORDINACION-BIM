@@ -121,12 +121,12 @@ export function RoundsPanel() {
                     <td className="text-right tabular-nums">{r.stats.resolved}</td>
                     <td className="text-right whitespace-nowrap">
                       {canCoordinate && (
-                        <Button size="sm" variant="outline" className="mr-1" title="Cargar o reemplazar el reporte XML de esta ronda" onClick={() => setXmlFor(r)}>
+                        <Button size="sm" variant="outline" className="mr-1" title="Sustituir el reporte XML (y sus imágenes) de esta ronda" onClick={() => setXmlFor(r)}>
                           <FileCode2 className="w-3.5 h-3.5 text-blue-600" /> XML
                         </Button>
                       )}
                       {canCoordinate && (
-                        <Button size="sm" variant="outline" className="mr-1" title="Cargar modelos (IFC, GLB o FBX) a esta ronda" onClick={() => setModelsFor(r)}>
+                        <Button size="sm" variant="outline" className="mr-1" title="Sustituir los modelos (IFC, GLB o FBX) de esta ronda" onClick={() => setModelsFor(r)}>
                           <Box className="w-3.5 h-3.5 text-violet-600" /> Modelos
                           {(r.models?.length ?? 0) > 0 && <span className="ml-0.5 text-[10px] bg-violet-100 text-violet-700 rounded px-1">{r.models!.length}</span>}
                         </Button>
@@ -475,7 +475,7 @@ function RoundXmlModal({ round, onClose }: { round: Round; onClose: () => void }
   };
 
   return (
-    <Modal title={`Cargar XML · R${round.number} · ${round.name}`} onClose={progress ? () => undefined : onClose}>
+    <Modal title={`Sustituir XML · R${round.number} · ${round.name}`} onClose={progress ? () => undefined : onClose}>
       <div className="flex flex-col gap-3 text-sm">
         <p className="text-slate-600">
           Elige el reporte <b>XML</b> de Clash Detective de esta ronda. Puedes elegir solo el archivo, o la <b>carpeta</b> del reporte para incluir también sus imágenes.
@@ -516,36 +516,80 @@ const MODEL_FORMATS = [
   { id: 'fbx', label: 'FBX', accept: '.fbx', desc: 'Exportado desde Navisworks o Revit. Conserva la jerarquía de elementos.' },
 ] as const;
 
+// nombre base de un modelo sin extensión ni sufijo de versión (-A00, -V01, _R2…)
+const modelBase = (n: string) =>
+  n
+    .replace(/\.[^.]+$/, '')
+    .replace(/[-_ ]?(?:[AVR]\d{1,3}|rev\s*\d+)$/i, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+
 function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => void }) {
   const { project, reloadRounds, toast } = useProject();
   const inputRef = useRef<HTMLInputElement>(null);
   const [fmt, setFmt] = useState<(typeof MODEL_FORMATS)[number]['id'] | null>(null);
   const [files, setFiles] = useState<File[]>([]);
+  // archivo nuevo -> nombre del modelo actual que sustituye ('' = agregar como nuevo)
+  const [replaces, setReplaces] = useState<Record<string, string>>({});
   const [progress, setProgress] = useState<{ msg: string; pct: number } | null>(null);
   const current = MODEL_FORMATS.find((f) => f.id === fmt);
   const exts = current ? current.accept.split(',') : [];
+  const prev: RoundModel[] = round.models ?? [];
+  const discOf = (name: string) => guessDiscipline({ path: [name], properties: [], id: '' } as any, project.disciplines);
+
+  const guessTarget = (f: File, taken: Set<string>) => {
+    const free = prev.filter((m) => !taken.has(m.name));
+    const same = free.find((m) => m.name === f.name);
+    if (same) return same.name;
+    const base = modelBase(f.name);
+    const byBase = free.find((m) => modelBase(m.name) === base);
+    if (byBase) return byBase.name;
+    const d = discOf(f.name);
+    const byDisc = d ? free.filter((m) => discOf(m.name) === d) : [];
+    return byDisc.length === 1 ? byDisc[0].name : '';
+  };
 
   const pick = (fl: File[]) => {
     const ok = fl.filter((f) => exts.some((x) => f.name.toLowerCase().endsWith(x)));
     if (ok.length < fl.length) toast.err(`Se ignoraron ${fl.length - ok.length} archivo(s) que no son ${current?.label}.`);
-    setFiles((p) => [...p.filter((x) => !ok.some((n) => n.name === x.name)), ...ok]);
+    const all = [...files.filter((x) => !ok.some((n) => n.name === x.name)), ...ok];
+    const taken = new Set<string>();
+    const r: Record<string, string> = {};
+    all.forEach((f) => {
+      const t = replaces[f.name] !== undefined && files.some((x) => x.name === f.name) ? replaces[f.name] : guessTarget(f, taken);
+      r[f.name] = t;
+      if (t) taken.add(t);
+    });
+    setFiles(all);
+    setReplaces(r);
   };
 
   const big = files.filter((f) => f.size > CLOUD_LIMIT);
+  const replacedNames = new Set(Object.values(replaces).filter(Boolean));
 
   const apply = async () => {
     try {
       const list = await uploadRoundModels(
         project.id,
         round.id,
-        files.map((f) => ({ name: f.name, blob: f, discipline: guessDiscipline({ path: [f.name], properties: [], id: '' } as any, project.disciplines) })),
+        files.map((f) => ({ name: f.name, blob: f, discipline: discOf(f.name) })),
         true,
-        (msg, pct) => setProgress({ msg, pct })
+        (msg, pct) => setProgress({ msg, pct: pct * 0.9 })
       );
-      const prev: RoundModel[] = round.models ?? [];
-      await setRoundModels(round.id, [...prev.filter((p) => !list.some((n) => n.name === p.name)), ...list]);
+      const newNames = new Set(list.map((n) => n.name));
+      const removed = prev.filter((m) => replacedNames.has(m.name) || newNames.has(m.name));
+      const kept = prev.filter((m) => !removed.includes(m));
+      await setRoundModels(round.id, [...kept, ...list]);
+      // borrar de la nube los archivos sustituidos (sin tocar los recién subidos)
+      const newPaths = new Set(list.map((n) => n.storage_path).filter(Boolean));
+      const toDelete = removed.map((m) => m.storage_path).filter((p): p is string => !!p && !newPaths.has(p));
+      if (toDelete.length) {
+        setProgress({ msg: 'Quitando los modelos sustituidos…', pct: 95 });
+        await supabase.storage.from('models').remove(toDelete);
+      }
       await reloadRounds();
-      toast.ok(`R${round.number}: ${list.length} modelo(s) ${current?.label} agregado(s).`);
+      const nRep = removed.length;
+      toast.ok(`R${round.number}: ${list.length} modelo(s) ${current?.label} cargado(s)${nRep ? `, ${nRep} sustituido(s)` : ''}.`);
       onClose();
     } catch (e) {
       setProgress(null);
@@ -554,14 +598,30 @@ function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => voi
   };
 
   return (
-    <Modal title={`Cargar modelos · R${round.number} · ${round.name}`} onClose={progress ? () => undefined : onClose}>
+    <Modal title={`Modelos · R${round.number} · ${round.name}`} onClose={progress ? () => undefined : onClose} wide>
       <div className="flex flex-col gap-3 text-sm">
-        <div className="text-xs font-bold text-slate-600 uppercase tracking-wide">1 · Elige el formato</div>
+        <div className="rounded-lg border bg-slate-50 p-3 text-xs">
+          <div className="font-bold text-slate-700 mb-1">Modelos cargados en esta ronda</div>
+          {prev.length === 0 ? (
+            <div className="text-slate-500">Ninguno todavía.</div>
+          ) : (
+            prev.map((m) => (
+              <div key={m.name} className={`flex justify-between gap-2 py-0.5 ${replacedNames.has(m.name) ? 'line-through text-red-500' : 'text-slate-700'}`}>
+                <span className="truncate">{m.name}</span>
+                <span className="whitespace-nowrap text-slate-500">
+                  {m.format.toUpperCase()} · {(m.size / 1e6).toFixed(1)} MB{!m.storage_path && ' · no está en la nube'}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="text-xs font-bold text-slate-600 uppercase tracking-wide">1 · Elige el formato de los archivos nuevos</div>
         <div className="grid grid-cols-3 gap-2">
           {MODEL_FORMATS.map((f) => (
             <button
               key={f.id}
-              onClick={() => { setFmt(f.id); setFiles([]); }}
+              onClick={() => { setFmt(f.id); setFiles([]); setReplaces({}); }}
               className={`rounded-lg border-2 p-3 text-left transition ${fmt === f.id ? 'border-violet-600 bg-violet-50' : 'border-slate-200 hover:border-violet-300'}`}
             >
               <div className="flex items-center gap-1.5 font-bold text-slate-800"><Box className="w-4 h-4 text-violet-600" /> {f.label}</div>
@@ -575,14 +635,38 @@ function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => voi
             <div className="text-xs font-bold text-slate-600 uppercase tracking-wide mt-1">2 · Selecciona los archivos {current.label}</div>
             <Button variant="outline" onClick={() => inputRef.current?.click()}><Upload className="w-4 h-4" /> Seleccionar archivos {current.label}</Button>
             <input ref={inputRef} type="file" accept={current.accept} multiple className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; pick(fl); }} />
-            {files.length > 0 && (
-              <div className="rounded-lg border bg-slate-50 p-3 text-xs flex flex-col gap-1 max-h-40 overflow-auto">
-                {files.map((f) => (
-                  <div key={f.name} className="flex justify-between gap-2">
-                    <span className="truncate">{f.name}</span>
-                    <span className={f.size > CLOUD_LIMIT ? 'text-amber-700 font-semibold' : 'text-slate-500'}>{(f.size / 1e6).toFixed(1)} MB</span>
+          </>
+        )}
+
+        {files.length > 0 && (
+          <>
+            <div className="text-xs font-bold text-slate-600 uppercase tracking-wide mt-1">3 · Confirma qué modelo sustituye cada archivo</div>
+            <div className="rounded-lg border divide-y text-xs">
+              {files.map((f) => (
+                <div key={f.name} className="p-2 flex flex-col md:flex-row md:items-center gap-2">
+                  <div className="flex-1 min-w-0">
+                    <div className="font-semibold truncate">{f.name}</div>
+                    <div className={f.size > CLOUD_LIMIT ? 'text-amber-700' : 'text-slate-500'}>{(f.size / 1e6).toFixed(1)} MB</div>
                   </div>
-                ))}
+                  <span className="text-slate-500">sustituye a</span>
+                  <select
+                    className={inputCls + ' md:!w-80 !py-1 text-xs'}
+                    value={replaces[f.name] ?? ''}
+                    onChange={(e) => setReplaces({ ...replaces, [f.name]: e.target.value })}
+                  >
+                    <option value="">— Ninguno (agregar como nuevo) —</option>
+                    {prev.map((m) => (
+                      <option key={m.name} value={m.name} disabled={Object.entries(replaces).some(([k, v]) => v === m.name && k !== f.name)}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+            {replacedNames.size > 0 && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
+                Los modelos tachados se quitarán de la ronda y su archivo se borrará de la nube.
               </div>
             )}
             {big.length > 0 && (
@@ -593,15 +677,12 @@ function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => voi
           </>
         )}
 
-        {(round.models?.length ?? 0) > 0 && (
-          <div className="text-xs text-slate-500">
-            Modelos actuales de la ronda: {round.models!.map((m) => `${m.name} (${m.format.toUpperCase()})`).join(' · ')}
-          </div>
-        )}
         {progress && <Progress pct={progress.pct} label={progress.msg} />}
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={onClose} disabled={!!progress}>Cancelar</Button>
-          <Button onClick={apply} loading={!!progress} disabled={!files.length}>Agregar a la ronda</Button>
+          <Button onClick={apply} loading={!!progress} disabled={!files.length}>
+            {replacedNames.size ? 'Sustituir modelos' : 'Agregar a la ronda'}
+          </Button>
         </div>
       </div>
     </Modal>
