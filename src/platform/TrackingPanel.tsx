@@ -22,6 +22,9 @@ import { Button, Card, Empty, Stat, inputCls } from './ui';
 import { compareNavisworksVersions, type GlobalVersionComparison } from '../utils/versionComparator';
 import { generateSearchableVersionComparePdf } from '../utils/generateVersionComparePdf';
 import { navigate } from './PlatformApp';
+import { VersionComparePanel } from '../components/VersionComparePanel';
+import { STATUS_COLORS } from '../App';
+import type { ClashTest } from '../types';
 import { Activity, FileDown, GitCompare, Grid3x3, LineChart, Loader2, PieChart as PieIcon, TrendingDown } from 'lucide-react';
 
 export interface RoundSeries {
@@ -273,9 +276,79 @@ const DIFF_LABEL: Record<string, { t: string; c: string }> = {
 };
 
 export function ComparePanel() {
+  const { rounds, project, toast } = useProject();
+  const [a, setA] = useState(rounds.length > 1 ? rounds[rounds.length - 2].id : rounds[0]?.id ?? '');
+  const [b, setB] = useState(rounds[rounds.length - 1]?.id ?? '');
+  const [busy, setBusy] = useState(false);
+  const [current, setCurrent] = useState<ClashTest[]>([]);
+  const [p1, setP1] = useState<any>(null);
+  const [p2, setP2] = useState<any>(null);
+
+  const meta = (r: (typeof rounds)[number]) => ({
+    id: r.id,
+    name: `R${r.number} · ${r.name}`,
+    versionTag: `R${r.number}`,
+    date: r.issued_at,
+    author: project.name,
+    fileName: r.name,
+  });
+
+  const loadRounds = async () => {
+    const ra = rounds.find((r) => r.id === a);
+    const rb = rounds.find((r) => r.id === b);
+    if (!ra || !rb) return;
+    setBusy(true);
+    try {
+      const [ta, tb] = await Promise.all([loadRoundTests(ra), loadRoundTests(rb)]);
+      setP1({ token: Date.now(), tests: ta, meta: meta(ra) });
+      setP2({ token: Date.now() + 1, tests: tb, meta: meta(rb) });
+      setCurrent(tb);
+      toast.ok(`Comparador cargado: R${ra.number} (Versión 1) vs R${rb.number} (Versión 2).`);
+    } catch (e) {
+      toast.err(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // al abrir: la última ronda queda disponible como «Usar actual»
+  useEffect(() => {
+    const last = rounds[rounds.length - 1];
+    if (last) loadRoundTests(last).then(setCurrent).catch(() => undefined);
+  }, [rounds.length]);
+
   return (
-    <div className="max-w-7xl mx-auto p-4 sm:p-6">
-      <CompareRounds />
+    <div className="max-w-[1500px] mx-auto p-4 sm:p-6 flex flex-col gap-4">
+      {rounds.length > 0 && (
+        <Card title="Cargar rondas del proyecto en el comparador" icon={<GitCompare className="w-4 h-4 text-blue-600" />}>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-xs font-semibold text-slate-600">Versión 1 (anterior)
+              <select className={inputCls + ' mt-1'} value={a} onChange={(e) => setA(e.target.value)}>
+                {rounds.map((r) => <option key={r.id} value={r.id}>R{r.number} · {r.name}</option>)}
+              </select>
+            </label>
+            <label className="text-xs font-semibold text-slate-600">Versión 2 (nueva)
+              <select className={inputCls + ' mt-1'} value={b} onChange={(e) => setB(e.target.value)}>
+                {rounds.map((r) => <option key={r.id} value={r.id}>R{r.number} · {r.name}</option>)}
+              </select>
+            </label>
+            <Button onClick={loadRounds} loading={busy} disabled={!a || !b}>Cargar en el comparador</Button>
+            <span className="text-xs text-slate-500">También puedes cargar XML o carpetas directamente en cada versión, como antes.</span>
+          </div>
+        </Card>
+      )}
+
+      {/* Comparador de versiones original completo */}
+      <VersionComparePanel currentTests={current} statusColors={STATUS_COLORS} presetV1={p1} presetV2={p2} />
+
+      {rounds.length > 1 && (
+        <details className="bg-white rounded-xl border border-slate-200 shadow-sm">
+          <summary className="px-4 py-3 text-sm font-bold text-slate-700 cursor-pointer">Resumen rápido entre rondas (con PDF)</summary>
+          <div className="p-2">
+            <CompareRounds />
+          </div>
+        </details>
+      )}
     </div>
   );
 }

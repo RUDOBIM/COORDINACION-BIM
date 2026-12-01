@@ -97,8 +97,8 @@ export const ExecutiveKpiBar: React.FC<ExecutiveKpiBarProps> = ({
             </p>
           </div>
 
-          {/* Sample quick switcher (solo fuera de la plataforma) */}
-          {!platformMode && <div className="flex items-center bg-slate-800/90 p-1 rounded border border-slate-700 text-xs">
+          {/* Sample quick switcher */}
+          <div className="flex items-center bg-slate-800/90 p-1 rounded border border-slate-700 text-xs">
             <span className="text-[10px] font-semibold text-slate-400 px-1.5 uppercase tracking-wider">Samples:</span>
             <button
               onClick={onLoadSampleHVAC}
@@ -114,7 +114,7 @@ export const ExecutiveKpiBar: React.FC<ExecutiveKpiBarProps> = ({
             >
               ARC (106)
             </button>
-          </div>}
+          </div>
 
           {/* Hidden File Inputs for Individual Files and Whole Folder */}
           <input

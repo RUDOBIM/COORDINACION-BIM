@@ -9,6 +9,7 @@ import { PdfReportModal } from '../components/PdfReportModal';
 import { ClashListPdfModal } from '../components/ClashListPdfModal';
 import { generateNavisworksWordReport } from '../utils/generateWordReport';
 import { STATUS_COLORS } from '../App';
+import { exportClashesCsv } from '../utils/exportClashesCsv';
 import { ClipboardList, Download, FileSpreadsheet, FileText, FileType2, GitCompare, ListChecks, Loader2 } from 'lucide-react';
 
 const PDF_STATUS: Record<string, { hex: string; bg: string; text: string; label: string }> = Object.fromEntries(
@@ -77,7 +78,7 @@ export function ReportsPanel() {
           </label>
           {tests && tests.length > 1 && (
             <label className="text-xs font-semibold text-slate-600">
-              Test (para la lista PDF)
+              Test (lista PDF y CSV)
               <select className={inputCls + ' mt-1'} value={testName} onChange={(e) => setTestName(e.target.value)}>
                 {tests.map((t) => <option key={t.name}>{t.name}</option>)}
               </select>
@@ -102,9 +103,12 @@ export function ReportsPanel() {
         )}
         {tile(
           <FileSpreadsheet className="w-5 h-5 text-emerald-600" />,
-          'Exportar CSV',
-          'Todas las interferencias de la ronda con elementos, disciplinas, ubicación y coordenadas (abre en Excel).',
-          <Button disabled={!tests} variant="outline" onClick={downloadCsv}><Download className="w-4 h-4" /> Exportar CSV</Button>
+          'Export CSV',
+          'Exportación original del Clash Detective (test seleccionado). También el CSV extendido con disciplinas y coordenadas de toda la ronda.',
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={!current} onClick={() => current && exportClashesCsv(current.results, `${current.name}_Clashes_Export.csv`)}><Download className="w-4 h-4" /> Export CSV</Button>
+            <Button disabled={!tests} variant="outline" onClick={downloadCsv}><Download className="w-4 h-4" /> CSV extendido</Button>
+          </div>
         )}
         {tile(
           <FileType2 className="w-5 h-5 text-blue-700" />,

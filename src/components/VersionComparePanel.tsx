@@ -62,16 +62,27 @@ import {
   ArrowLeftRight,
 } from 'lucide-react';
 
+interface VersionPreset {
+  token: number; // cambia cada vez que se pide cargar
+  tests: ClashTest[];
+  meta: Partial<VersionMetadata>;
+}
+
 interface VersionComparePanelProps {
   currentTests: ClashTest[];
   statusColors: Record<string, { hex: string; bg: string; text: string; label?: string }>;
   onClose?: () => void;
+  /** Precarga de la Versión 1 / Versión 2 desde rondas de la plataforma */
+  presetV1?: VersionPreset | null;
+  presetV2?: VersionPreset | null;
 }
 
 export function VersionComparePanel({
   currentTests,
   statusColors,
   onClose,
+  presetV1,
+  presetV2,
 }: VersionComparePanelProps) {
   // Version 1 (Base / Milestone A) State
   const [v1ImageMap, setV1ImageMap] = useState<ImageMap>({});
@@ -104,6 +115,18 @@ export function VersionComparePanel({
     author: 'Ing. M. Torres / Coord. BIM',
     fileName: 'Navisworks_RevB_Coordination.xml',
   });
+
+  // Precarga desde rondas de la plataforma
+  useEffect(() => {
+    if (!presetV1) return;
+    setV1Tests(presetV1.tests);
+    setV1Meta((prev) => ({ ...prev, ...presetV1.meta }));
+  }, [presetV1?.token]);
+  useEffect(() => {
+    if (!presetV2) return;
+    setV2Tests(presetV2.tests);
+    setV2Meta((prev) => ({ ...prev, ...presetV2.meta }));
+  }, [presetV2?.token]);
 
   // UI States & Filters
   const [selectedTestSuite, setSelectedTestSuite] = useState<string>('ALL');
