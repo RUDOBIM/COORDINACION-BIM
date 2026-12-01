@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { LoadedElement, LoadedModel } from './modelLoaders';
+import { worldOrigin, type LoadedElement, type LoadedModel } from './modelLoaders';
 import type { ClashItem, ClashResult, ClashTest } from '../../types';
 
 export interface ClashRule {
@@ -22,8 +22,11 @@ export interface EngineProgress {
 }
 
 /** Mapeo entre la escena (Y arriba, glTF/web-ifc) y Navisworks (Z arriba). */
-export const sceneToNw = (p: THREE.Vector3) => ({ x: p.x, y: -p.z, z: p.y });
-export const nwToScene = (p: { x: number; y: number; z: number }) => new THREE.Vector3(p.x, p.z, -p.y);
+export const sceneToNw = (p: THREE.Vector3) => {
+  const w = p.clone().add(worldOrigin); // coordenadas reales (se suma el origen de trabajo)
+  return { x: w.x, y: -w.z, z: w.y };
+};
+export const nwToScene = (p: { x: number; y: number; z: number }) => new THREE.Vector3(p.x, p.z, -p.y).sub(worldOrigin);
 
 // --- hash determinista → GUID estable para la misma pareja de elementos y regla
 function cyrb53(str: string, seed = 0) {

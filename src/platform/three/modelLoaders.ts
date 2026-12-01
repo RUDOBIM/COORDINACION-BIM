@@ -43,6 +43,35 @@ export interface LoadedModel {
 
 export type ProgressFn = (msg: string, pct?: number) => void;
 
+/**
+ * Origen de trabajo de la sesión. Los modelos georreferenciados (coordenadas de cientos de km) se
+ * trasladan cerca de (0,0,0) restando este origen en doble precisión; si no, la GPU (float32)
+ * redondea vértices y cámara y el modelo "tiembla" al navegar. Todos los modelos usan el mismo
+ * origen, así que siguen alineados entre sí; las coordenadas reportadas se reconstruyen sumándolo.
+ */
+export const worldOrigin = new THREE.Vector3();
+let originSet = false;
+const FAR = 1000; // m: a partir de aquí se recentra
+function maybeSetOrigin(p: THREE.Vector3) {
+  if (originSet || p.length() < FAR) return;
+  worldOrigin.set(Math.round(p.x), Math.round(p.y), Math.round(p.z));
+  originSet = true;
+}
+
+/** Traslada un modelo GLB/FBX al origen de trabajo y recalcula sus cajas. */
+export function recenterModel(m: LoadedModel) {
+  m.root.position.set(0, 0, 0);
+  m.root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(m.root);
+  if (!box.isEmpty()) maybeSetOrigin(box.getCenter(new THREE.Vector3()));
+  if (originSet) m.root.position.copy(worldOrigin).negate();
+  m.root.updateMatrixWorld(true);
+  m.elements.forEach((e) => {
+    e.box.makeEmpty();
+    e.meshes.forEach((mesh) => e.box.expandByObject(mesh));
+  });
+}
+
 let gltfLoader: GLTFLoader | null = null;
 function getGltfLoader() {
   if (gltfLoader) return gltfLoader;
@@ -104,7 +133,9 @@ function elementNodeOf(m: THREE.Mesh, scene: THREE.Object3D): THREE.Object3D {
 export async function loadGlb(buffer: ArrayBuffer, id: string, name: string, discipline: string, onProgress?: ProgressFn): Promise<LoadedModel> {
   onProgress?.('Procesando GLB…', 55);
   const gltf = await new Promise<any>((res, rej) => getGltfLoader().parse(buffer, new URL('./', document.baseURI).href, res, rej));
-  return sceneToModel(gltf.scene, id, name, discipline, 'glb', buffer.byteLength);
+  const model = sceneToModel(gltf.scene, id, name, discipline, 'glb', buffer.byteLength);
+  recenterModel(model);
+  return model;
 }
 
 /** FBX exportado desde Navisworks (Output → Export Scene → FBX). */
@@ -128,6 +159,7 @@ export async function loadFbx(buffer: ArrayBuffer, id: string, name: string, dis
   const diag = size.length();
   const scale = meta.unitCm != null ? meta.unitCm / 100 : diag > 10000 ? 0.001 : diag > 1500 ? 0.01 : 1;
   applyModelTransform(model, { scale, zUp });
+  recenterModel(model);
   return model;
 }
 
@@ -178,11 +210,7 @@ export function applyModelTransform(m: LoadedModel, t: { scale: number; zUp: boo
   m.transform = t;
   m.root.scale.setScalar(t.scale);
   m.root.rotation.set(t.zUp ? -Math.PI / 2 : 0, 0, 0);
-  m.root.updateMatrixWorld(true);
-  m.elements.forEach((e) => {
-    e.box.makeEmpty();
-    e.meshes.forEach((mesh) => e.box.expandByObject(mesh));
-  });
+  recenterModel(m);
 }
 
 /** FBXLoader "desenvuelve" el nodo raíz único (el archivo NWC/NWD); lo reponemos para leer archivo > nivel > categoría. */
@@ -346,7 +374,12 @@ export async function loadIfc(buffer: ArrayBuffer, id: string, name: string, dis
         bg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
         bg.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
         bg.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
-        bg.applyMatrix4(new THREE.Matrix4().fromArray(pg.flatTransformation));
+        const mtx = new THREE.Matrix4().fromArray(pg.flatTransformation);
+        maybeSetOrigin(new THREE.Vector3(mtx.elements[12], mtx.elements[13], mtx.elements[14]));
+        mtx.elements[12] -= worldOrigin.x;
+        mtx.elements[13] -= worldOrigin.y;
+        mtx.elements[14] -= worldOrigin.z;
+        bg.applyMatrix4(mtx);
         const c = pg.color;
         const key = `${c.x.toFixed(2)}_${c.y.toFixed(2)}_${c.z.toFixed(2)}_${c.w.toFixed(2)}`;
         if (!byMat.has(key)) byMat.set(key, []);
