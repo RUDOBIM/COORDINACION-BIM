@@ -30,6 +30,7 @@ import {
 import { generateClashSnapshotSvg } from '../utils/imageMatcher';
 import { downloadCsv, downloadExcel, downloadWord, printReport } from './reportExport';
 import { paginate } from './paginate';
+import { makeIsoView, type IsoView } from './isoSnapshot';
 import { FileText, ListChecks, Loader2, Printer, Download } from 'lucide-react';
 
 const PDF_STATUS: Record<string, { hex: string; bg: string; text: string; label: string }> = Object.fromEntries(
@@ -181,6 +182,33 @@ export function ReportsPanel() {
   }, [rounds.length]);
   const zoom = Math.min(1, (areaW - 32) / pageW);
 
+  // vista isométrica del modelo (reporte ejecutivo)
+  const [iso, setIso] = useState<IsoView | null>(null);
+  const [isoNote, setIsoNote] = useState('');
+  useEffect(() => {
+    setIso(null);
+    setIsoNote('');
+    if (type !== 'ejecutivo' || !tests || !round) return;
+    let alive = true;
+    let last = 0;
+    makeIsoView(round, tests, paperPx(paper) - 80, (m) => {
+      const now = Date.now();
+      if (alive && now - last > 1500) {
+        last = now;
+        setIsoNote(`Preparando la vista isométrica: ${m}`);
+      }
+    })
+      .then((v) => {
+        if (!alive) return;
+        setIso(v);
+        setIsoNote(v ? '' : 'Esta ronda no tiene modelos en la nube para generar la vista isométrica (agrégalos en Rondas → Modelos).');
+      })
+      .catch((e) => alive && setIsoNote(`No se pudo generar la vista isométrica: ${e?.message ?? e}`));
+    return () => {
+      alive = false;
+    };
+  }, [type, tests, roundId, paper]);
+
   const isLista = type === 'lista';
   const ready = type === 'ejecutivo' ? !!tests : !!model;
   const listAll = useMemo(() => (tests ?? []).flatMap((t) => t.results), [tests]);
@@ -211,7 +239,7 @@ export function ReportsPanel() {
       cancel = true;
       clearTimeout(t);
     };
-  }, [ready, type, model, tests, meta, paper, listCfg]);
+  }, [ready, type, model, tests, meta, paper, listCfg, iso, isoNote]);
   const needsBase = type === 'comparativa' && !base;
   const fileBase = `${REPORT_LABEL[type].replace(/\s+/g, '_')}_${(project.code || project.name).replace(/[^\w.-]+/g, '_')}_R${round?.number ?? ''}${type === 'comparativa' && base ? `_vs_R${base.number}` : ''}`;
 
@@ -378,7 +406,7 @@ export function ReportsPanel() {
               {narrow && <style>{`.rp-narrow .md\\:grid-cols-12{grid-template-columns:minmax(0,1fr)!important}.rp-narrow [class*="md:col-span"]{grid-column:auto!important}`}</style>}
               <div ref={docRef}>
                 {type === 'ejecutivo' && tests ? (
-                  <ExecutiveReportDocument {...meta} tests={tests} statusColors={PDF_STATUS} pageWidth={pageW} />
+                  <ExecutiveReportDocument {...meta} tests={tests} statusColors={PDF_STATUS} pageWidth={pageW} isoView={iso} isoNote={isoNote} />
                 ) : isLista && model ? (
                   <ListReportDocument model={model} meta={meta} pageWidth={pageW} list={filterList(listAll, listCfg)} cfg={listCfg} imgOf={(c) => c.imageUrl || generateClashSnapshotSvg(c)} />
                 ) : model ? (

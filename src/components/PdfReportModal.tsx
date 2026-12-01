@@ -285,6 +285,9 @@ export interface ExecutiveReportDocumentProps {
   statusColors: Record<string, { hex: string; bg: string; text: string; label: string }>;
   /** ancho de página en px (vista previa a tamaño de papel) */
   pageWidth?: number;
+  /** vista isométrica del modelo con esferas por estatus (antes del punto 1) */
+  isoView?: { src: string; legend: { key: string; label: string; color: string; count: number }[]; placed: number; total: number } | null;
+  isoNote?: string;
 }
 
 /** Documento del reporte ejecutivo (formato actual), reutilizable en la vista previa de Reportes. */
@@ -296,6 +299,8 @@ export const ExecutiveReportDocument: React.FC<ExecutiveReportDocumentProps> = (
   tests,
   statusColors,
   pageWidth,
+  isoView,
+  isoNote,
 }) => {
   const globalStats = computeGlobalProjectStats(tests);
 
@@ -380,6 +385,34 @@ export const ExecutiveReportDocument: React.FC<ExecutiveReportDocumentProps> = (
                 <span className="text-[10px] text-slate-500">Eficiencia global</span>
               </div>
             </div>
+
+            {/* VISTA ISOMÉTRICA DEL MODELO CON ESFERAS POR ESTATUS */}
+            {(isoView || isoNote) && (
+              <section className="flex flex-col gap-2">
+                <div className="flex items-center gap-2 border-b border-slate-300 pb-1.5">
+                  <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Vista isométrica del modelo · Interferencias por estatus</h2>
+                </div>
+                {isoView ? (
+                  <figure className="flex flex-col gap-2">
+                    <img src={isoView.src} alt="Vista isométrica del modelo con las interferencias por estatus" className="w-full rounded border border-slate-200" style={{ aspectRatio: "1 / 0.56", objectFit: "cover" }} />
+                    <figcaption className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-[11px] text-slate-700">
+                      {isoView.legend.map((l) => (
+                        <span key={l.key} className="flex items-center gap-1.5">
+                          <span className="inline-block w-3 h-3 rounded-full border border-white shadow" style={{ background: l.color }} />
+                          <span className="font-semibold">{l.label}</span>
+                          <span className="font-mono text-slate-500">{l.count}</span>
+                        </span>
+                      ))}
+                      <span className="w-full text-center text-[10px] text-slate-400">
+                        Código de colores por estatus de Navisworks · {isoView.placed} de {isoView.total} interferencias ubicadas en el modelo
+                      </span>
+                    </figcaption>
+                  </figure>
+                ) : (
+                  <p className="text-xs text-slate-500 italic">{isoNote}</p>
+                )}
+              </section>
+            )}
 
             {/* ============================================================ */}
             {/* SECCIÓN 1: TOTAL DE CONFLICTOS POR TEST EN TABLA Y PIE */}
