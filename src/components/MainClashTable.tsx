@@ -31,6 +31,15 @@ interface MainClashTableProps {
   testName?: string;
   /** plataforma: ocultar el botón LISTA PDF (la lista está en Reportes) */
   hideListPdf?: boolean;
+  /** plataforma: integrantes del equipo para Approved By / Assigned To */
+  members?: string[];
+  /** plataforma: permite editar Approved By, Approved Date y Assigned To */
+  canEditFields?: boolean;
+  onEditClash?: (clash: ClashResult, patch: Partial<Pick<ClashResult, 'approvedBy' | 'approvedDate' | 'assignedTo'>>) => void;
+  /** plataforma: comentarios editables desde la celda */
+  canEditComments?: boolean;
+  onAddCommentText?: (clash: ClashResult, body: string) => void;
+  onEditComment?: (clash: ClashResult, commentId: string, body: string) => void;
   projectName?: string;
 }
 
@@ -48,7 +57,15 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
   testName = 'Clash Detective Test',
   projectName = 'PROYECTO DE COORDINACIÓN BIM',
   hideListPdf,
+  members,
+  canEditFields,
+  onEditClash,
+  canEditComments,
+  onAddCommentText,
+  onEditComment,
 }) => {
+  const editable = !!onEditClash;
+  const [commentsFor, setCommentsFor] = useState<string | null>(null);
   // Sincronía bidireccional: si la interferencia se elige desde el modelo o las fichas,
   // la tabla desplaza su scroll interno hasta la fila (sin mover la página).
   const tableWrapRef = useRef<HTMLDivElement>(null);
@@ -283,10 +300,10 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
                     }`}
                   >
                     {/* Clash Name & Viewpoint Image Indicator */}
-                    <td className="py-2 px-3 font-medium border-r border-slate-100 truncate max-w-[170px]">
+                    <td className={`py-2 px-3 font-medium border-r border-slate-100 truncate ${editable ? 'max-w-[220px]' : 'max-w-[170px]'}`}>
                       <div className="flex items-center gap-2">
                         <div
-                          className="w-6 h-6 rounded overflow-hidden bg-slate-900 border border-slate-300 shrink-0 flex items-center justify-center shadow-2xs group"
+                          className={`${editable ? 'w-[84px] h-[62px]' : 'w-6 h-6'} rounded overflow-hidden bg-slate-900 border border-slate-300 shrink-0 flex items-center justify-center shadow-2xs group`}
                           title={`Interferencia: ${clash.name} | ${clash.imageName || 'Snapshot'}`}
                         >
                           <img
@@ -314,18 +331,36 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
                     </td>
 
                     {/* Approved By */}
-                    <td className="py-2 px-2.5 border-r border-slate-100 text-[11px] text-slate-600 truncate max-w-[110px]">
-                      {clash.approvedBy || '—'}
+                    <td className="py-2 px-2.5 border-r border-slate-100 text-[11px] text-slate-600 truncate max-w-[150px]">
+                      {editable ? (
+                        <MemberSelect value={clash.approvedBy} members={members ?? []} disabled={!canEditFields} onChange={(v) => onEditClash!(clash, { approvedBy: v })} />
+                      ) : (
+                        clash.approvedBy || '—'
+                      )}
                     </td>
 
                     {/* Approved Date */}
-                    <td className="py-2 px-2.5 border-r border-slate-100 text-[11px] text-slate-500 truncate max-w-[110px]">
-                      {clash.approvedDate || '—'}
+                    <td className="py-2 px-2.5 border-r border-slate-100 text-[11px] text-slate-500 truncate max-w-[150px]">
+                      {editable ? (
+                        <input
+                          type="date"
+                          value={toIsoDate(clash.approvedDate)}
+                          disabled={!canEditFields}
+                          title={clash.approvedDate ? `Del XML / guardada: ${clash.approvedDate}` : 'Elegir fecha de aprobación'}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => onEditClash!(clash, { approvedDate: e.target.value })}
+                          className="w-full bg-transparent border border-slate-200 hover:border-blue-400 rounded px-1 py-0.5 text-[11px] text-slate-700 disabled:opacity-60 disabled:hover:border-slate-200"
+                        />
+                      ) : (
+                        clash.approvedDate || '—'
+                      )}
                     </td>
 
                     {/* Assigned To */}
-                    <td className="py-2 px-2.5 border-r border-slate-100 text-[11px] text-slate-700 font-medium truncate max-w-[110px]">
-                      {clash.assignedTo ? (
+                    <td className="py-2 px-2.5 border-r border-slate-100 text-[11px] text-slate-700 font-medium truncate max-w-[150px]">
+                      {editable ? (
+                        <MemberSelect value={clash.assignedTo} members={members ?? []} disabled={!canEditFields} empty="Sin Asignar" onChange={(v) => onEditClash!(clash, { assignedTo: v })} />
+                      ) : clash.assignedTo ? (
                         <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded border border-indigo-100 text-[10px]">
                           {clash.assignedTo}
                         </span>
@@ -341,7 +376,8 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
                           onClick={(e) => {
                             e.stopPropagation();
                             onSelectClash(clash);
-                            setActiveViewTab('comments');
+                            if (onAddCommentText) setCommentsFor(clash.id);
+                            else setActiveViewTab('comments');
                           }}
                           className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition text-[10px] font-semibold truncate max-w-full text-left cursor-pointer group"
                           title={latestComment ? `${latestComment.author}: ${latestComment.body}` : `${commentsCount} comentarios`}
@@ -357,7 +393,8 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
                           onClick={(e) => {
                             e.stopPropagation();
                             onSelectClash(clash);
-                            setActiveViewTab('comments');
+                            if (onAddCommentText) setCommentsFor(clash.id);
+                            else setActiveViewTab('comments');
                           }}
                           className="text-slate-400 hover:text-blue-600 text-[10px] inline-flex items-center gap-1 transition cursor-pointer"
                           title="Añadir comentario"
@@ -455,7 +492,156 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
         projectName={projectName}
         statusColors={statusColors}
       />
+      {commentsFor && (() => {
+        const c = clashes.find((x) => x.id === commentsFor);
+        return c ? (
+          <CommentsEditor
+            clash={c}
+            canEdit={!!canEditComments}
+            onClose={() => setCommentsFor(null)}
+            onAdd={(body) => onAddCommentText?.(c, body)}
+            onEdit={(id, body) => onEditComment?.(c, id, body)}
+          />
+        ) : null;
+      })()}
     </div>
   );
 };
 
+
+
+// ---------------------------------------------------------------------------
+// Edición en celdas (plataforma)
+// ---------------------------------------------------------------------------
+/** Convierte la fecha del XML (o guardada) a AAAA-MM-DD para el calendario. */
+function toIsoDate(v?: string): string {
+  if (!v) return '';
+  const t = v.trim();
+  let m = t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
+  if (m) {
+    // Navisworks exporta M/D/AAAA (formato EE. UU.)
+    const a = +m[1], b = +m[2];
+    const [mm, dd] = a > 12 ? [b, a] : [a, b];
+    return `${m[3]}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+  }
+  const d = new Date(t);
+  return isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+}
+
+function MemberSelect({ value, members, onChange, disabled, empty = '—' }: { value?: string; members: string[]; onChange: (v: string) => void; disabled?: boolean; empty?: string }) {
+  const opts = value && !members.includes(value) ? [value, ...members] : members;
+  return (
+    <select
+      value={value ?? ''}
+      disabled={disabled}
+      title={value ? value : 'Elegir integrante del equipo'}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => onChange(e.target.value)}
+      className={`w-full max-w-[140px] truncate bg-transparent border rounded px-1 py-0.5 text-[11px] disabled:opacity-70 ${
+        value ? 'border-indigo-200 bg-indigo-50 text-indigo-700 font-semibold' : 'border-slate-200 text-slate-400 italic'
+      } hover:border-blue-400`}
+    >
+      <option value="">{empty}</option>
+      {opts.map((m) => (
+        <option key={m} value={m}>
+          {m}
+          {value === m && !members.includes(m) ? ' (XML)' : ''}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function CommentsEditor({
+  clash,
+  canEdit,
+  onClose,
+  onAdd,
+  onEdit,
+}: {
+  clash: ClashResult;
+  canEdit: boolean;
+  onClose: () => void;
+  onAdd: (body: string) => void;
+  onEdit: (id: string, body: string) => void;
+}) {
+  const [draft, setDraft] = useState('');
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const list = clash.comments ?? [];
+  return (
+    <div className="fixed inset-0 z-[200] bg-slate-900/60 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-xl max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+        <div className="px-4 py-3 border-b flex items-center justify-between">
+          <div>
+            <div className="font-bold text-slate-800 text-sm">Comentarios · {clash.name}</div>
+            <div className="text-[11px] text-slate-500">Se leen los del XML de Navisworks y los agregados en la plataforma.</div>
+          </div>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-700 text-lg leading-none">×</button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+          {list.length === 0 && <div className="text-xs text-slate-400 italic">Sin comentarios.</div>}
+          {list.map((cm) => {
+            const val = edits[cm.id] ?? cm.body;
+            const changed = edits[cm.id] !== undefined && edits[cm.id] !== cm.body;
+            return (
+              <div key={cm.id} className="rounded-lg border border-slate-200 p-2.5 flex flex-col gap-1.5">
+                <div className="flex items-center justify-between text-[10px] text-slate-500">
+                  <span><b className="text-slate-700">{cm.author}</b> · {cm.date}</span>
+                  <span className={`rounded px-1.5 py-0.5 font-semibold ${cm.id.startsWith('db-') ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700'}`}>
+                    {cm.id.startsWith('db-') ? 'Plataforma' : 'XML Navisworks'}
+                  </span>
+                </div>
+                <textarea
+                  value={val}
+                  disabled={!canEdit}
+                  onChange={(e) => setEdits({ ...edits, [cm.id]: e.target.value })}
+                  rows={Math.min(5, Math.max(2, Math.ceil(val.length / 70)))}
+                  className="w-full text-xs border border-slate-200 rounded p-1.5 focus:outline-blue-500 disabled:bg-slate-50"
+                />
+                {changed && (
+                  <div className="flex justify-end gap-2">
+                    <button className="text-xs text-slate-500" onClick={() => setEdits(({ [cm.id]: _, ...rest }) => rest)}>Descartar</button>
+                    <button
+                      className="text-xs bg-blue-600 hover:bg-blue-700 text-white rounded px-2.5 py-1 font-semibold"
+                      onClick={() => {
+                        onEdit(cm.id, val.trim());
+                        setEdits(({ [cm.id]: _, ...rest }) => rest);
+                      }}
+                    >
+                      Guardar cambio
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {canEdit ? (
+          <div className="border-t p-3 flex gap-2">
+            <textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Escribe un comentario…"
+              rows={2}
+              className="flex-1 text-xs border border-slate-300 rounded p-1.5 focus:outline-blue-500"
+            />
+            <button
+              disabled={!draft.trim()}
+              onClick={() => {
+                onAdd(draft.trim());
+                setDraft('');
+              }}
+              className="self-end text-xs bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded px-3 py-2 font-semibold"
+            >
+              Agregar
+            </button>
+          </div>
+        ) : (
+          <div className="border-t p-3 text-[11px] text-slate-500">Tu rol es de solo lectura: no puedes editar comentarios.</div>
+        )}
+      </div>
+    </div>
+  );
+}

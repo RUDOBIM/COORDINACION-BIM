@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { ClashComment, ClashResult, ClashStatus, ClashTest, FilterState } from './types';
+import { getCurrentUserName } from './platform/session';
 import { parseNavisworksXML } from './utils/xmlParser';
 import { buildImageMap, resolveClashImage, ImageMap } from './utils/imageMatcher';
 import { SAMPLE_HVAC_XML, SAMPLE_ARC_MEP_XML } from './data/defaultClashData';
@@ -81,13 +82,19 @@ export interface DetectiveWorkspaceProps {
   initialSelectedClashId?: string;
   /** Persistir comentario en la nube */
   onPersistComment?: (clash: ClashResult, comment: ClashComment) => void | Promise<void>;
+  /** plataforma: equipo y edición de celdas de la tabla */
+  teamMembers?: string[];
+  canEditFields?: boolean;
+  canEditComments?: boolean;
+  onPersistClashEdit?: (clash: ClashResult, patch: Partial<ClashResult>) => void | Promise<void>;
+  onPersistCommentEdit?: (clash: ClashResult, comment: ClashComment, body: string) => void | Promise<void>;
   /** Visor de los modelos de la ronda (IFC/GLB/FBX) provisto por la plataforma */
   /** Geometría real de la interferencia para la ventana «Intersección 3D» */
   renderClashGeometry?: (clash: ClashResult, snapRef: React.MutableRefObject<(() => void) | undefined>) => React.ReactNode | null;
   renderModelsViewer?: (p: { clashes: ClashResult[]; selectedClash: ClashResult | null; onSelectClash: (c: ClashResult) => void; units?: string; compact?: boolean; toolbarExtra?: React.ReactNode }) => React.ReactNode;
 }
 
-export default function App({ initialTests, initialSelectedClashId, onPersistComment, renderModelsViewer, renderClashGeometry }: DetectiveWorkspaceProps = {}) {
+export default function App({ initialTests, initialSelectedClashId, onPersistComment, renderModelsViewer, renderClashGeometry, teamMembers, canEditFields, canEditComments, onPersistClashEdit, onPersistCommentEdit }: DetectiveWorkspaceProps = {}) {
   // State: Loaded Tests from XML
   const [tests, setTests] = useState<ClashTest[]>(initialTests ?? []);
   const pendingFocusRef = useRef<string | undefined>(initialSelectedClashId);
@@ -414,6 +421,38 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
         }),
       }))
     );
+  };
+
+  // Edición de celdas (plataforma): actualiza la tabla al instante y guarda en la nube
+  const patchClash = (clashId: string, fn: (r: ClashResult) => ClashResult) =>
+    setTests((prev) =>
+      prev.map((t) => ({
+        ...t,
+        results: t.results.map((r) => {
+          if (r.id !== clashId) return r;
+          const u = fn(r);
+          if (selectedClash?.id === clashId) setSelectedClash(u);
+          return u;
+        }),
+      }))
+    );
+  const handleEditClash = (clash: ClashResult, patch: Partial<ClashResult>) => {
+    patchClash(clash.id, (r) => ({ ...r, ...patch }));
+    void onPersistClashEdit?.(clash, patch);
+  };
+  const handleAddCommentText = (clash: ClashResult, body: string) => {
+    handleAddComment(clash.id, {
+      id: `c-${Date.now()}`,
+      author: getCurrentUserName() || 'Coordinador BIM',
+      date: new Date().toLocaleString('es-MX'),
+      body,
+    });
+  };
+  const handleEditComment = (clash: ClashResult, commentId: string, body: string) => {
+    const cm = clash.comments?.find((c) => c.id === commentId);
+    if (!cm) return;
+    patchClash(clash.id, (r) => ({ ...r, comments: (r.comments ?? []).map((c) => (c.id === commentId ? { ...c, body } : c)) }));
+    void onPersistCommentEdit?.(clash, cm, body);
   };
 
   // CSV Export Handler
@@ -998,6 +1037,12 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
             {/* Main Clash Table */}
             <MainClashTable
               hideListPdf={!!renderModelsViewer}
+              members={teamMembers}
+              canEditFields={canEditFields}
+              canEditComments={canEditComments}
+              onEditClash={onPersistClashEdit ? handleEditClash : undefined}
+              onAddCommentText={onPersistClashEdit ? handleAddCommentText : undefined}
+              onEditComment={onPersistClashEdit ? handleEditComment : undefined}
               clashes={filteredClashes}
               selectedClash={selectedClash}
               onSelectClash={handleSelectClash}

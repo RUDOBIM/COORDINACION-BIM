@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useProject } from './ProjectShell';
-import { addComment, loadRoundTests } from './api';
+import { addComment, loadRoundTests, updateClashData, updateComment } from './api';
 import { clashMatchKey } from './clashKey';
 import type { ClashTest } from '../types';
 import DetectiveWorkspace from '../App';
@@ -13,7 +13,8 @@ import { clashGeometry } from './roundModelStore';
 
 /** arg = "<roundId>" o "<roundId>~<clashId>" */
 export function DetectiveTab({ arg }: { arg?: string }) {
-  const { project, rounds, userName, canEdit, toast } = useProject();
+  const { project, rounds, members, userName, canEdit, canCoordinate, toast } = useProject();
+  const team = [...new Set(members.map((m) => m.display_name || m.email))].sort();
   const [roundId, clashId] = (arg ?? '').split('~');
   const round = rounds.find((r) => r.id === roundId) ?? rounds[rounds.length - 1];
   const [tests, setTests] = useState<ClashTest[] | null>(null);
@@ -69,6 +70,29 @@ export function DetectiveTab({ arg }: { arg?: string }) {
           renderModelsViewer={(p) => (
             <RoundModelsViewer projectId={project.id} roundId={round.id} roundModels={round.models ?? []} {...p} />
           )}
+          teamMembers={team}
+          canEditFields={canCoordinate}
+          canEditComments={canEdit}
+          onPersistClashEdit={async (clash, patch) => {
+            if (!canCoordinate) return toast.err('Solo un coordinador puede editar estos campos.');
+            try {
+              await updateClashData(round.id, clashMatchKey(clash), clash.id, patch);
+            } catch (e) {
+              toast.err(e);
+            }
+          }}
+          onPersistCommentEdit={async (clash, comment, body) => {
+            try {
+              if (comment.id.startsWith('db-')) await updateComment(comment.id.slice(3), body);
+              else {
+                // comentario del XML: se guarda dentro de la interferencia
+                const xml = (clash.comments ?? []).filter((c) => !c.id.startsWith('db-')).map((c) => (c.id === comment.id ? { ...c, body } : c));
+                await updateClashData(round.id, clashMatchKey(clash), clash.id, { comments: xml });
+              }
+            } catch (e) {
+              toast.err(e);
+            }
+          }}
           onPersistComment={async (clash, comment) => {
             if (!canEdit) return toast.err('Tu rol es de solo lectura: el comentario no se guardó en la plataforma.');
             try {

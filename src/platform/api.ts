@@ -478,3 +478,20 @@ export async function setRoundModels(roundId: string, models: RoundModel[]) {
   const { error } = await supabase.from('rounds').update({ models }).eq('id', roundId);
   fail(error);
 }
+
+// ---------------- Edición de interferencias desde la tabla del Detective ----------------
+/** Actualiza campos de una interferencia guardada (Approved By, Assigned To, Approved Date, comentarios del XML). */
+export async function updateClashData(roundId: string, clashKey: string, clashId: string, patch: Record<string, unknown>) {
+  const { data: rows, error } = await supabase.from('clashes').select('id,data').eq('round_id', roundId).eq('clash_key', clashKey);
+  fail(error);
+  const row = (rows ?? []).find((r: any) => r.data?.id === clashId) ?? rows?.[0];
+  if (!row) throw new Error('No se encontró la interferencia en la ronda.');
+  const { error: e2 } = await supabase.from('clashes').update({ data: { ...(row as any).data, ...patch } }).eq('id', (row as any).id);
+  fail(e2);
+}
+
+/** Edita el texto de un comentario de la plataforma. */
+export async function updateComment(id: string, body: string) {
+  const { error } = await supabase.from('clash_comments').update({ body }).eq('id', id);
+  fail(error);
+}
