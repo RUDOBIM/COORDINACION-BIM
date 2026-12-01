@@ -62,7 +62,7 @@ export const publicLink = (t: Pick<Transmittal, 'public_token'>) =>
   `${window.location.origin}${window.location.pathname}#/t/${t.public_token}`;
 
 export const fmtSize = (b: number) =>
-  b >= 1024 * 1024 * 1024 ? `${(b / 1024 ** 3).toFixed(2)} GB` : b >= 1024 * 1024 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+  b >= 1024 * 1024 * 1024 ? `${(b / 1024 ** 3).toFixed(2)} GB` : b >= 1024 * 1024 ? `${(b / 1024 ** 2).toFixed(1)} MB` : b <= 0 ? "0 KB" : `${Math.max(1, Math.round(b / 1024))} KB`;
 
 export const initials = (s: string) =>
   s
@@ -129,7 +129,7 @@ export async function createTransmittal(
     let done = 0;
     for (const f of o.files) {
       onProgress(`Subiendo ${f.name}…`, 5 + (done / total) * 90);
-      const file: File = await f.handle.getFile();
+      const file: File = f.handle instanceof File ? f.handle : await f.handle.getFile();
       const safe = f.path.replace(/[^a-zA-Z0-9._/-]/g, '_');
       const storage_path = `${o.projectId}/${t.id}/${safe}`;
       const { error: up } = await supabase.storage.from('transmittals').upload(storage_path, file, { upsert: false, contentType: file.type || 'application/octet-stream' });

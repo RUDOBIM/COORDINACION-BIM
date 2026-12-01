@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from './ProjectShell';
 import { ensurePermission, roundFolderName } from './archive';
-import { useArchive, ArchiveCard } from './ArchiveCard';
+import { useArchive } from './ArchiveCard';
 import type { Round } from './types';
 import {
   companyFromEmail,
@@ -45,6 +45,36 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+
+/** Árbol de carpetas a partir de los archivos elegidos con «Elegir carpeta» (webkitRelativePath). */
+function treeFromFiles(fl: File[]): FsNode {
+  const top = (fl[0] as any).webkitRelativePath?.split('/')[0] || 'Carpeta';
+  const root: FsNode = { name: top, path: top, kind: 'directory', handle: null, children: [] };
+  const dirs = new Map<string, FsNode>([[top, root]]);
+  for (const f of fl) {
+    const rel: string = (f as any).webkitRelativePath || `${top}/${f.name}`;
+    if (/(^|\/)(\.|~\$)/.test(rel) || /desktop\.ini$/i.test(rel)) continue;
+    const parts = rel.split('/');
+    let parent = root;
+    for (let i = 1; i < parts.length - 1; i++) {
+      const p = parts.slice(0, i + 1).join('/');
+      let d = dirs.get(p);
+      if (!d) {
+        d = { name: parts[i], path: p, kind: 'directory', handle: null, children: [] };
+        dirs.set(p, d);
+        parent.children!.push(d);
+      }
+      parent = d;
+    }
+    parent.children!.push({ name: f.name, path: rel, kind: 'file', handle: f, size: f.size, modified: f.lastModified });
+  }
+  const sort = (n: FsNode) => {
+    n.children?.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name, 'es', { numeric: true }) : a.kind === 'directory' ? -1 : 1));
+    n.children?.forEach(sort);
+  };
+  sort(root);
+  return root;
+}
 
 const MAX_FILE = 50 * 1024 * 1024; // límite por archivo del almacenamiento en la nube
 const COLORS = ['#f59e8b', '#7dd3c0', '#a5b4fc', '#fcd34d', '#f9a8d4', '#93c5fd', '#bef264'];
@@ -262,6 +292,8 @@ function CreateTransmittal({ onClose, onCreated }: { onClose: () => void; onCrea
   const [message, setMessage] = useState('');
   const [files, setFiles] = useState<(TFile & { handle: any })[]>([]);
   const [picker, setPicker] = useState(false);
+  const [pickedTree, setPickedTree] = useState<FsNode | null>(null);
+  const dirInput = useRef<HTMLInputElement>(null);
   const [recPicker, setRecPicker] = useState(false);
   const [mail, setMail] = useState(true);
   const [progress, setProgress] = useState<{ msg: string; pct: number } | null>(null);
@@ -343,20 +375,38 @@ function CreateTransmittal({ onClose, onCreated }: { onClose: () => void; onCrea
 
         <section>
           <div className="text-xs font-bold text-slate-500 uppercase mb-2">Archivos del transmittal</div>
-          {!archive.handle && archive.ready ? (
-            <div className="flex flex-col gap-2">
-              <p className="text-xs text-amber-700">Vincula la carpeta de OneDrive del proyecto para elegir los archivos de la ronda.</p>
-              <ArchiveCard archive={archive} compact />
-            </div>
-          ) : (
-            <>
-              <div className="flex items-center gap-3">
+          <input
+            ref={dirInput}
+            type="file"
+            hidden
+            multiple
+            {...({ webkitdirectory: '', directory: '' } as any)}
+            onChange={(e) => {
+              const fl = Array.from(e.target.files ?? []);
+              e.target.value = '';
+              if (!fl.length) return;
+              setPickedTree(treeFromFiles(fl));
+              setPicker(true);
+            }}
+          />
+          <>
+              <div className="flex flex-wrap items-center gap-3">
                 <span>Total <b>{files.length} archivos</b> · {fmtSize(total)}</span>
-                <Button size="sm" variant="outline" disabled={!archive.handle || !round} onClick={() => setPicker(true)}>
-                  <FolderOpen className="w-4 h-4" /> Seleccionar archivos de OneDrive
+                {archive.handle ? (
+                  <Button size="sm" variant="outline" disabled={!round} onClick={() => { setPickedTree(null); setPicker(true); }}>
+                    <FolderOpen className="w-4 h-4" /> Seleccionar archivos de OneDrive
+                  </Button>
+                ) : null}
+                <Button size="sm" variant={archive.handle ? 'ghost' : 'outline'} disabled={!round} onClick={() => dirInput.current?.click()}>
+                  <FolderOpen className="w-4 h-4" /> {archive.handle ? 'Elegir otra carpeta…' : 'Elegir la carpeta de la ronda (OneDrive)'}
                 </Button>
-                {round && <span className="text-[11px] text-slate-500 truncate">Carpeta: {archive.handle?.name}\RONDAS\{roundFolderName(round)}</span>}
+                {round && archive.handle && <span className="text-[11px] text-slate-500 truncate">Carpeta: {archive.handle?.name}\RONDAS\{roundFolderName(round)}</span>}
               </div>
+              {!archive.handle && round && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  En la ventana de Windows ve a tu carpeta de OneDrive del proyecto → <b>RONDAS</b> → <b>{roundFolderName(round)}</b> (o la carpeta que quieras enviar) y pulsa <b>Cargar</b>. El navegador te pedirá confirmar: elige <b>Cargar</b> / <b>Subir</b>. No se sube nada hasta que pulses <b>Crear</b>.
+                </p>
+              )}
               {big.length > 0 && (
                 <p className="text-xs text-red-600 mt-1">{big.length} archivo(s) superan 50 MB, el límite por archivo de la nube: quítalos o compártelos por otro medio.</p>
               )}
@@ -380,7 +430,6 @@ function CreateTransmittal({ onClose, onCreated }: { onClose: () => void; onCrea
                 </table>
               </div>
             </>
-          )}
         </section>
 
         {progress && <Progress pct={progress.pct} label={progress.msg} />}
@@ -397,9 +446,10 @@ function CreateTransmittal({ onClose, onCreated }: { onClose: () => void; onCrea
       </div>
 
       {recPicker && <RecipientPicker value={recipients} onClose={() => setRecPicker(false)} onSave={(v) => { setRecipients(v); setRecPicker(false); }} members={members} />}
-      {picker && round && archive.handle && (
+      {picker && round && (pickedTree || archive.handle) && (
         <OneDrivePicker
           root={archive.handle}
+          rootNode={pickedTree}
           round={round}
           selected={files.map((f) => f.path)}
           onClose={() => setPicker(false)}
@@ -505,7 +555,7 @@ function RecipientPicker({ value, members, onClose, onSave }: { value: TRecipien
 }
 
 // ------------------------------------------------------------ Selector de archivos (OneDrive)
-function OneDrivePicker({ root, round, selected, onClose, onSave }: { root: any; round: Round; selected: string[]; onClose: () => void; onSave: (files: FsNode[]) => void }) {
+function OneDrivePicker({ root, rootNode, round, selected, onClose, onSave }: { root: any; rootNode?: FsNode | null; round: Round; selected: string[]; onClose: () => void; onSave: (files: FsNode[]) => void }) {
   const [base, setBase] = useState<FsNode | null>(null);
   const [err, setErr] = useState('');
   const [tree, setTree] = useState<Record<string, FsNode[]>>({});
@@ -519,6 +569,17 @@ function OneDrivePicker({ root, round, selected, onClose, onSave }: { root: any;
   useEffect(() => {
     (async () => {
       try {
+        if (rootNode) {
+          setBase(rootNode);
+          const t: Record<string, FsNode[]> = {};
+          const fill = (n: FsNode) => { if (n.children) { t[n.path] = n.children; n.children.forEach(fill); } };
+          fill(rootNode);
+          setTree(t);
+          setOpenDirs(new Set([rootNode.path]));
+          const all = await walkFiles(rootNode);
+          setSel(new Map(all.filter((f) => preselect.current.has(f.path)).map((f) => [f.path, f])));
+          return;
+        }
         if (!(await ensurePermission(root, false))) return setErr('No se concedió permiso para leer la carpeta de OneDrive.');
         const folder = roundFolderName(round);
         let h: any;
@@ -549,7 +610,7 @@ function OneDrivePicker({ root, round, selected, onClose, onSave }: { root: any;
     else {
       s.add(n.path);
       if (!tree[n.path]) {
-        const kids = await readDir(n.handle, n.path);
+        const kids = n.children ?? (await readDir(n.handle, n.path));
         setTree((t) => ({ ...t, [n.path]: kids }));
       }
     }
