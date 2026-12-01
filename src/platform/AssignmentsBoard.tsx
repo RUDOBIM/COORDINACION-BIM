@@ -167,6 +167,27 @@ export function AssignmentsBoard() {
 
   const tests = useMemo(() => [...new Set(rows?.map((r) => r.test_name) ?? [])], [rows]);
 
+  // cambio de seguimiento: actualiza al instante tabla, gráficos y panel; luego guarda en la nube
+  const [commentsVer, setCommentsVer] = useState(0);
+  const patchRows = async (keys: string[], patch: Partial<Tracking>) => {
+    if (!keys.length || !Object.keys(patch).length || !rows) return;
+    const ks = new Set(keys);
+    const prev = new Map(rows.filter((r) => ks.has(r.clash_key)).map((r) => [r.clash_key, r.t?.tracking_status ?? 'abierta']));
+    setRows((rs) => rs && rs.map((r) => (ks.has(r.clash_key) ? { ...r, t: { ...(r.t ?? ({ clash_key: r.clash_key } as Tracking)), ...patch } } : r)));
+    try {
+      await updateTracking(project.id, keys, patch);
+      if (patch.tracking_status) {
+        const ns = patch.tracking_status;
+        const changed = keys.filter((k) => prev.get(k) !== ns);
+        for (const k of changed) await addComment(project.id, k, `Estado de seguimiento: ${TRACKING_LABEL[prev.get(k) as TrackingStatus]} → ${TRACKING_LABEL[ns]}`, userName, round?.number, ns);
+        if (changed.length) setCommentsVer((v) => v + 1);
+      }
+    } catch (e) {
+      toast.err(e);
+      load();
+    }
+  };
+
   const applyBulk = async () => {
     const patch: Partial<Tracking> = {};
     if (bulk.responsible_email) patch.responsible_email = bulk.responsible_email === '-' ? null : bulk.responsible_email;
@@ -176,10 +197,10 @@ export function AssignmentsBoard() {
     if (bulk.tracking_status) patch.tracking_status = bulk.tracking_status as TrackingStatus;
     if (!Object.keys(patch).length) return;
     try {
-      await updateTracking(project.id, [...sel], patch);
-      toast.ok(`${sel.size} interferencia(s) actualizadas.`);
+      const n = sel.size;
+      await patchRows([...sel], patch);
+      toast.ok(`${n} interferencia(s) actualizadas.`);
       setSel(new Set());
-      load();
     } catch (e) {
       toast.err(e);
     }
@@ -331,17 +352,48 @@ export function AssignmentsBoard() {
                         <div className="truncate" title={r.item1 ?? ''}>{r.item1}</div>
                         <div className="truncate text-slate-400" title={r.item2 ?? ''}>{r.item2}</div>
                       </td>
-                      <td>
-                        <span className="px-1.5 py-0.5 rounded-full text-white font-semibold" style={{ background: TRACKING_COLOR[st] }}>{TRACKING_LABEL[st]}</span>
+                      <td onClick={(e) => canEdit && e.stopPropagation()}>
+                        {canEdit ? (
+                          <select
+                            className="px-1.5 py-0.5 rounded-full text-white font-semibold text-xs cursor-pointer outline-none appearance-none text-center"
+                            style={{ background: TRACKING_COLOR[st] }}
+                            value={st}
+                            title="Cambiar seguimiento"
+                            onChange={(e) => patchRows([r.clash_key], { tracking_status: e.target.value as TrackingStatus })}
+                          >
+                            {Object.entries(TRACKING_LABEL).map(([k, v]) => <option key={k} value={k} className="bg-white text-slate-800">{v}</option>)}
+                          </select>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded-full text-white font-semibold" style={{ background: TRACKING_COLOR[st] }}>{TRACKING_LABEL[st]}</span>
+                        )}
                       </td>
-                      <td>{PRIORITY_LABEL[r.t?.priority ?? 'media']}</td>
-                      <td className="whitespace-nowrap">
-                        {memberName(r.t?.responsible_email) || <span className="text-slate-400">—</span>}
+                      <td onClick={(e) => canEdit && e.stopPropagation()}>
+                        {canEdit ? (
+                          <select className="bg-transparent text-xs rounded hover:bg-white border border-transparent hover:border-slate-300 cursor-pointer" value={r.t?.priority ?? 'media'} title="Cambiar prioridad"
+                            onChange={(e) => patchRows([r.clash_key], { priority: e.target.value as Priority })}>
+                            {Object.entries(PRIORITY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                          </select>
+                        ) : PRIORITY_LABEL[r.t?.priority ?? 'media']}
+                      </td>
+                      <td className="whitespace-nowrap" onClick={(e) => canEdit && e.stopPropagation()}>
+                        {canEdit ? (
+                          <select className="bg-transparent text-xs rounded hover:bg-white border border-transparent hover:border-slate-300 cursor-pointer max-w-[130px]" value={r.t?.responsible_email ?? ''} title="Cambiar responsable"
+                            onChange={(e) => {
+                              const m = members.find((x) => memberKey(x) === e.target.value);
+                              patchRows([r.clash_key], { responsible_email: e.target.value || null, ...(m?.discipline ? { responsible_discipline: m.discipline } : {}) });
+                            }}>
+                            <option value="">—</option>
+                            {members.map((m) => <option key={m.id} value={memberKey(m)}>{memberLabel(m)}</option>)}
+                          </select>
+                        ) : (memberName(r.t?.responsible_email) || <span className="text-slate-400">—</span>)}
                         {r.t?.responsible_discipline && <span className="ml-1 text-[10px] bg-slate-100 rounded px-1">{r.t.responsible_discipline}</span>}
                       </td>
-                      <td className={cx('whitespace-nowrap', late && 'text-red-600 font-bold')}>
+                      <td className={cx('whitespace-nowrap', late && 'text-red-600 font-bold')} onClick={(e) => canEdit && e.stopPropagation()}>
                         {late && <AlertCircle className="w-3 h-3 inline mr-0.5" />}
-                        {r.t?.due_date ?? '—'}
+                        {canEdit ? (
+                          <input type="date" className="bg-transparent text-xs rounded hover:bg-white border border-transparent hover:border-slate-300 cursor-pointer w-[110px]" value={r.t?.due_date ?? ''} title="Cambiar fecha compromiso"
+                            onChange={(e) => patchRows([r.clash_key], { due_date: e.target.value || null })} />
+                        ) : (r.t?.due_date ?? '—')}
                       </td>
                       <td className="text-slate-500 whitespace-nowrap">R{r.t?.first_round ?? '?'}→R{r.t?.last_round ?? '?'}</td>
                     </tr>
@@ -365,6 +417,8 @@ export function AssignmentsBoard() {
             onClose={() => setPanelOpen(false)}
             onOpenDetective={() => navigate({ page: 'project', id: project.id, tab: 'detective', arg: `${round.id}~${detail.id}` })}
             onChanged={load}
+            onPatch={(p) => patchRows([detail.clash_key], p)}
+            commentsVer={commentsVer}
             canEdit={canEdit}
             canCoordinate={canCoordinate}
             userName={userName}
@@ -396,6 +450,8 @@ function ClashDrawer({
   onClose,
   onOpenDetective,
   onChanged,
+  onPatch,
+  commentsVer,
   canEdit,
   userName,
 }: {
@@ -406,6 +462,8 @@ function ClashDrawer({
   onClose: () => void;
   onOpenDetective: () => void;
   onChanged: () => void;
+  onPatch: (p: Partial<Tracking>) => Promise<void>;
+  commentsVer: number;
   canEdit: boolean;
   canCoordinate: boolean;
   userName: string;
@@ -443,6 +501,19 @@ function ClashDrawer({
   });
 
   useEffect(() => {
+    listComments(project.id, row.clash_key).then(setComments).catch(() => undefined);
+  }, [commentsVer]);
+  // si el seguimiento cambia desde la tabla o los gráficos, el panel se actualiza solo
+  useEffect(() => {
+    setStatus(row.t?.tracking_status ?? 'abierta');
+    setT({
+      responsible_email: row.t?.responsible_email ?? '',
+      responsible_discipline: row.t?.responsible_discipline ?? '',
+      due_date: row.t?.due_date ?? '',
+      priority: row.t?.priority ?? 'media',
+    });
+  }, [row.t?.tracking_status, row.t?.priority, row.t?.responsible_email, row.t?.responsible_discipline, row.t?.due_date]);
+  useEffect(() => {
     setComments(null);
     listComments(project.id, row.clash_key).then(setComments).catch(toast.err);
     setStatus(row.t?.tracking_status ?? 'abierta');
@@ -455,24 +526,16 @@ function ClashDrawer({
   }, [row.clash_key]);
 
   const save = async () => {
-    try {
-      await updateTracking(project.id, [row.clash_key], {
-        responsible_email: t.responsible_email || null,
-        responsible_discipline: t.responsible_discipline || null,
-        due_date: t.due_date || null,
-        priority: t.priority as Priority,
-        tracking_status: status,
-      });
-      if (status !== (row.t?.tracking_status ?? 'abierta')) {
-        await addComment(project.id, row.clash_key, `Estado de seguimiento: ${TRACKING_LABEL[row.t?.tracking_status ?? 'abierta']} → ${TRACKING_LABEL[status]}`, userName, roundNumber, status);
-      }
-      toast.ok('Seguimiento actualizado.');
-      onChanged();
-      listComments(project.id, row.clash_key).then(setComments);
-    } catch (e) {
-      toast.err(e);
-    }
+    await onPatch({
+      responsible_email: t.responsible_email || null,
+      responsible_discipline: t.responsible_discipline || null,
+      due_date: t.due_date || null,
+      priority: t.priority as Priority,
+      tracking_status: status,
+    });
+    toast.ok('Seguimiento actualizado.');
   };
+
 
   return (
     <div className="w-[400px] shrink-0 sticky top-4 h-[calc(100vh-150px)] min-h-[480px] bg-white shadow-sm rounded-xl border overflow-hidden flex flex-col">
@@ -548,24 +611,25 @@ function ClashDrawer({
         <div className="rounded-lg border p-3 flex flex-col gap-2">
           <div className="font-semibold text-slate-700 text-xs uppercase">Seguimiento</div>
           <div className="grid grid-cols-2 gap-2">
-            <select disabled={!canEdit} className={inputCls} value={status} onChange={(e) => setStatus(e.target.value as TrackingStatus)}>
+            <select disabled={!canEdit} className={inputCls} value={status} onChange={(e) => { setStatus(e.target.value as TrackingStatus); onPatch({ tracking_status: e.target.value as TrackingStatus }); }}>
               {Object.entries(TRACKING_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
-            <select disabled={!canEdit} className={inputCls} value={t.priority} onChange={(e) => setT({ ...t, priority: e.target.value as Priority })}>
+            <select disabled={!canEdit} className={inputCls} value={t.priority} onChange={(e) => { setT({ ...t, priority: e.target.value as Priority }); onPatch({ priority: e.target.value as Priority }); }}>
               {Object.entries(PRIORITY_LABEL).map(([k, v]) => <option key={k} value={k}>Prioridad {v}</option>)}
             </select>
             <select disabled={!canEdit} className={inputCls + ' col-span-2'} value={t.responsible_email} onChange={(e) => {
               const m = members.find((x) => memberKey(x) === e.target.value);
               setT({ ...t, responsible_email: e.target.value, responsible_discipline: m?.discipline ?? t.responsible_discipline });
+              onPatch({ responsible_email: e.target.value || null, responsible_discipline: (m?.discipline ?? t.responsible_discipline) || null });
             }}>
               <option value="">Sin responsable</option>
               {members.map((m) => <option key={m.id} value={memberKey(m)}>{memberLabel(m)}{m.discipline ? ` · ${m.discipline}` : ''}</option>)}
             </select>
-            <select disabled={!canEdit} className={inputCls} value={t.responsible_discipline} onChange={(e) => setT({ ...t, responsible_discipline: e.target.value })}>
+            <select disabled={!canEdit} className={inputCls} value={t.responsible_discipline} onChange={(e) => { setT({ ...t, responsible_discipline: e.target.value }); onPatch({ responsible_discipline: e.target.value || null }); }}>
               <option value="">Disciplina…</option>
               {project.disciplines.map((d) => <option key={d}>{d}</option>)}
             </select>
-            <input disabled={!canEdit} type="date" className={inputCls} value={t.due_date} onChange={(e) => setT({ ...t, due_date: e.target.value })} />
+            <input disabled={!canEdit} type="date" className={inputCls} value={t.due_date} onChange={(e) => { setT({ ...t, due_date: e.target.value }); onPatch({ due_date: e.target.value || null }); }} />
           </div>
           {canEdit && <Button size="sm" onClick={save}>Guardar seguimiento</Button>}
         </div>
