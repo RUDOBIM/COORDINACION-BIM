@@ -620,7 +620,18 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   };
 
   /** Vista general por: esferas, clashes (todos resaltados), mapa de calor o modelo sin atenuar. */
-  const viewBy = (k: 'esferas' | 'clashes' | 'calor' | 'general' | 'modeloClashes') => {
+  const viewBy = (k: 'esferas' | 'todos' | 'clashes' | 'calor' | 'general' | 'modeloClashes') => {
+    if (k === 'todos') {
+      setLevel('');
+      setStatus('');
+      setQ('');
+      setAttrFilter('');
+      setAllClashes(true);
+      goOverview(false);
+      setSpheres(false);
+      setGhost(true);
+      return;
+    }
     if (k === 'clashes' || k === 'modeloClashes') {
       setAllClashes(true);
       goOverview();
@@ -699,7 +710,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const segOff = 'border-slate-500 text-white hover:bg-slate-700';
   const viewOpts = [
                 ['esferas', <CircleDot className="w-3.5 h-3.5 text-cyan-300" />, 'Esferas', 'Modelo atenuado con las esferas de las interferencias'],
-                ['clashes', <Swords className="w-3.5 h-3.5 text-red-400" />, 'Clashes', 'Elementos de todas las interferencias en rojo y verde'],
+                ['todos', <Swords className="w-3.5 h-3.5 text-amber-300" />, 'Todos los clashes', 'Quita los filtros (nivel, estatus, búsqueda) y resalta los elementos de todas las interferencias del proyecto'],
+                ['clashes', <Swords className="w-3.5 h-3.5 text-red-400" />, 'Clashes', 'Elementos de las interferencias filtradas en rojo y verde'],
                 ['calor', <Flame className="w-3.5 h-3.5 text-orange-400" />, 'Mapa de calor', 'Esferas coloreadas por densidad de interferencias'],
                 ['general', <Box className="w-3.5 h-3.5 text-slate-300" />, 'General sin atenuar', 'Modelo completo con sus colores, sin esferas'],
                 ['modeloClashes', <Swords className="w-3.5 h-3.5 text-green-400" />, 'Modelo con clashes', 'Modelo completo sin atenuar con los elementos de todas las interferencias en rojo y verde'],
@@ -708,7 +720,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const viewKey: string | null = !overview
     ? null
     : allClashes
-      ? ghost ? 'clashes' : 'modeloClashes'
+      ? ghost ? (!level && !status && !q && !attrFilter ? 'todos' : 'clashes') : 'modeloClashes'
       : !spheres
         ? !ghost ? 'general' : null
         : mode === 'calor' ? 'calor' : ghost ? 'esferas' : null;
