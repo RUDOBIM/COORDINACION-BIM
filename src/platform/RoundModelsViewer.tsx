@@ -524,8 +524,10 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                 </div>
                 {models.map((m) => {
                   const off = hidden.has(m.id);
+                  // «Ver solo este»: aísla el modelo; si ya está aislado, vuelve a mostrar todos
+                  const isolated = !off && models.every((x) => x.id === m.id || hidden.has(x.id)) && models.length > 1;
                   const setOnly = () => {
-                    const h = new Set(models.filter((x) => x.id !== m.id).map((x) => x.id));
+                    const h = isolated ? new Set<string>() : new Set(models.filter((x) => x.id !== m.id).map((x) => x.id));
                     setHidden(h);
                     models.forEach((x) => viewerRef.current?.setModelVisible(x.id, !h.has(x.id)));
                   };
@@ -541,14 +543,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                       </button>
                       <Box className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
                       <span className="flex-1 min-w-0 truncate text-slate-100" title={m.name}>{m.name}</span>
-                      <span className="text-[9px] uppercase text-slate-500">{m.format}</span>
                       {m.format === 'fbx' && <ModelTransformControl dark model={m} onChange={() => { setModels((p) => [...p]); viewerRef.current?.fitAll(); }} />}
-                      <button title="Ver solo este modelo" className="text-slate-400 hover:text-white" onClick={setOnly}><Focus className="w-3.5 h-3.5" /></button>
-                      <button title="Quitar del visor" className="text-slate-500 hover:text-red-400 text-sm leading-none" onClick={() => {
-                        viewerRef.current?.removeModel(m.id);
-                        disposeModel(m);
-                        setModels((p) => p.filter((x) => x.id !== m.id));
-                      }}>×</button>
+                      <button title={isolated ? 'Mostrar todos los modelos' : 'Ver solo este modelo'} className={isolated ? 'text-cyan-300' : 'text-slate-400 hover:text-white'} onClick={setOnly}><Focus className="w-3.5 h-3.5" /></button>
                     </div>
                   );
                 })}
