@@ -30,6 +30,11 @@ export class Viewer3D {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.addEventListener('change', () => (this.dirty = true));
+    // Navegación (como Navisworks): rueda = acercar hacia el cursor · botón de la rueda = paneo ·
+    // botón derecho = orbitar alrededor del punto donde se presionó (pivote) · izquierdo = orbitar / seleccionar
+    this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: -1 as any };
+    this.controls.zoomToCursor = true;
+    this.installPivotOrbit();
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.6));
     const sun = new THREE.DirectionalLight(0xffffff, 1.4);
     sun.position.set(50, 100, 40);
@@ -41,6 +46,7 @@ export class Viewer3D {
     let down = { x: 0, y: 0 };
     this.renderer.domElement.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY }));
     this.renderer.domElement.addEventListener('pointerup', (e) => {
+      if (e.button !== 0) return;
       if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
       const mk = this.onMarkerPick ? this.pickMarker(e.clientX, e.clientY) : null;
       if (mk) return this.onMarkerPick!(mk);
@@ -55,6 +61,79 @@ export class Viewer3D {
       }
     };
     loop();
+  }
+
+  /** Órbita con el botón derecho alrededor del punto del modelo donde se presionó. */
+  private installPivotOrbit() {
+    const el = this.renderer.domElement;
+    const pivotMark = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xf97316, depthTest: false, transparent: true, opacity: 0.9 })
+    );
+    pivotMark.renderOrder = 1000;
+    pivotMark.visible = false;
+    this.scene.add(pivotMark);
+    let drag: { x: number; y: number; pivot: THREE.Vector3; id: number } | null = null;
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 2) return;
+      const pivot = this.pickPoint(e.clientX, e.clientY) ?? this.controls.target.clone();
+      drag = { x: e.clientX, y: e.clientY, pivot, id: e.pointerId };
+      el.setPointerCapture(e.pointerId);
+      const d = this.camera.position.distanceTo(pivot);
+      pivotMark.position.copy(pivot);
+      pivotMark.scale.setScalar(Math.max(0.02, d * 0.006));
+      pivotMark.visible = true;
+      this.dirty = true;
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      const k = 0.006;
+      const up = new THREE.Vector3(0, 1, 0);
+      const right = new THREE.Vector3().subVectors(this.controls.target, this.camera.position).cross(up).normalize();
+      const qYaw = new THREE.Quaternion().setFromAxisAngle(up, -dx * k);
+      const qPitch = new THREE.Quaternion().setFromAxisAngle(right, -dy * k);
+      const q = qYaw.clone().multiply(qPitch);
+      const rot = (v: THREE.Vector3, qq: THREE.Quaternion) => v.sub(drag!.pivot).applyQuaternion(qq).add(drag!.pivot);
+      const pos = rot(this.camera.position.clone(), q);
+      const tgt = rot(this.controls.target.clone(), q);
+      // no pasar por encima/debajo de la vertical (evita voltear la vista)
+      const fwd = new THREE.Vector3().subVectors(tgt, pos).normalize();
+      if (Math.abs(fwd.dot(up)) > 0.995) {
+        const pos2 = rot(this.camera.position.clone(), qYaw);
+        const tgt2 = rot(this.controls.target.clone(), qYaw);
+        this.camera.position.copy(pos2);
+        this.controls.target.copy(tgt2);
+      } else {
+        this.camera.position.copy(pos);
+        this.controls.target.copy(tgt);
+      }
+      this.controls.update();
+      this.dirty = true;
+    });
+    const end = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag = null;
+      pivotMark.visible = false;
+      this.dirty = true;
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+
+  /** Punto 3D del modelo (o de una esfera) bajo el cursor. */
+  pickPoint(cx: number, cy: number): THREE.Vector3 | null {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, this.camera);
+    const roots = [...this.models.values()].filter((m) => m.root.visible).map((m) => m.root);
+    const hit = rc.intersectObjects([...roots, this.markers], true).find((h) => (h.object as THREE.Mesh).isMesh && h.object.visible);
+    return hit ? hit.point.clone() : null;
   }
 
   resize() {
