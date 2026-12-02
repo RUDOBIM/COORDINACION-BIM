@@ -589,6 +589,11 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
             {mode === 'niveles' ? (
               <>
                 <div className="font-bold mb-1 flex items-center gap-1"><Building className="w-3 h-3" /> Interferencias por nivel</div>
+                <button onClick={() => setLevel('')} className={`flex items-center gap-1.5 w-full text-left rounded px-1 ${!level ? 'bg-slate-700' : ''}`}>
+                  <Eye className="w-3 h-3 text-cyan-300" />
+                  <span className="flex-1 font-semibold">Ver todo</span>
+                  <span className="text-slate-400">{clashes.length}</span>
+                </button>
                 {[...colors.entries()].map(([name, c]) => (
                   <button key={name} onClick={() => setLevel(level === name ? '' : name)} className={`flex items-center gap-1.5 w-full text-left rounded px-1 ${level === name ? 'bg-slate-700' : ''}`}>
                     <span className="inline-block w-3 h-3 rounded-full border border-white/40" style={{ background: hex(c) }} />
@@ -600,6 +605,11 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
             ) : mode === 'estatus' ? (
               <>
                 <div className="font-bold mb-1 flex items-center gap-1"><CircleDot className="w-3 h-3" /> Interferencias por estatus</div>
+                <button onClick={() => setStatus('')} className={`flex items-center gap-1.5 w-full text-left rounded px-1 ${!status ? 'bg-slate-700' : ''}`}>
+                  <Eye className="w-3 h-3 text-cyan-300" />
+                  <span className="flex-1 font-semibold">Ver todo</span>
+                  <span className="text-slate-400 ml-3">{clashes.length}</span>
+                </button>
                 {Object.entries(STATUS).map(([k, st]) => (
                   <button key={k} onClick={() => setStatus(status === k ? '' : k)} className={`flex items-center gap-1.5 w-full text-left rounded px-1 ${status === k ? 'bg-slate-700' : ''}`}>
                     <span className="inline-block w-3 h-3 rounded-full border border-white/40" style={{ background: st.color }} />
