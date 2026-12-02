@@ -90,8 +90,17 @@ const pick = (o: Record<string, any> | undefined, keys: string[]) => {
 };
 
 export async function fetchWithProgress(url: string, onProgress?: ProgressFn): Promise<ArrayBuffer> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`No se pudo descargar el modelo (HTTP ${res.status}).`);
+  // Supabase Storage responde 429 (demasiadas solicitudes) si se piden muchas imágenes/modelos a la vez:
+  // se reintenta con espera creciente antes de dar el error
+  let res: Response | null = null;
+  for (let i = 0; i < 6; i++) {
+    res = await fetch(url);
+    if (res.ok || ![429, 500, 502, 503, 504].includes(res.status)) break;
+    const wait = Number(res.headers.get('retry-after')) * 1000 || 1000 * 2 ** i;
+    onProgress?.('Servidor ocupado, reintentando descarga…');
+    await new Promise((r) => setTimeout(r, Math.min(wait, 15000)));
+  }
+  if (!res || !res.ok) throw new Error(`No se pudo descargar el modelo (HTTP ${res?.status}).`);
   const total = Number(res.headers.get('content-length')) || 0;
   if (!res.body || !total) return res.arrayBuffer();
   const reader = res.body.getReader();

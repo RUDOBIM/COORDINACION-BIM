@@ -1805,7 +1805,7 @@ export function VersionComparePanel({
                       >
                         <div className="w-full h-16 bg-slate-950 rounded overflow-hidden mb-1 flex items-center justify-center relative">
                           {thumbUrl ? (
-                            <img src={thumbUrl} onError={onImgError(thumbClash)} alt={c.name} className="w-full h-full object-cover" />
+                            <img src={thumbUrl} loading="lazy" onError={onImgError(thumbClash)} alt={c.name} className="w-full h-full object-cover" />
                           ) : (
                             <span className="text-[10px] text-slate-400">Sin foto</span>
                           )}

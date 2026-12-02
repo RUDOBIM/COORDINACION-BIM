@@ -180,7 +180,7 @@ export function ExtraordinariosBoard() {
                         <td className="p-2 font-mono font-bold text-slate-800 whitespace-nowrap">{extCode(r.number)}</td>
                         <td className="py-1.5">
                           <div className="w-[84px] h-[56px] rounded border bg-slate-200 overflow-hidden">
-                            {r.image_path && imgs.get(r.image_path) && <img src={imgs.get(r.image_path)} alt="" className="w-full h-full object-cover" />}
+                            {r.image_path && imgs.get(r.image_path) && <img src={imgs.get(r.image_path)} loading="lazy" alt="" className="w-full h-full object-cover" />}
                           </div>
                         </td>
                         <td className="px-2 min-w-[140px]">
