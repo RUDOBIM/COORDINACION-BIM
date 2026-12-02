@@ -645,7 +645,6 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         >
           {Object.entries(PALETTES).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
         </select>
-        <button onClick={() => setMode('calor')} className={`${seg} ${mode === 'calor' ? segOn : segOff}`} title="Color de esferas por densidad de interferencias (mapa de calor)"><Flame className="w-3.5 h-3.5" />{compact ? ' Calor' : ' Mapa de calor'}</button>
         {mode !== 'calor' && (
         <div className="relative" ref={legendMenuRef}>
           <button onClick={() => setLegendMenu(!legendMenu)} className={`${seg} ${legendMenu ? segOn : segOff}`} title="Leyenda de las esferas: interferencias por nivel, por estatus o densidad">
