@@ -10,7 +10,7 @@ export const LEVEL_BASE = {
 export type PaletteId = 'bimloading' | 'viridis' | 'arcoiris' | 'termico' | 'oceano';
 
 export const PALETTES: Record<PaletteId, { label: string; stops: string[] }> = {
-  bimloading: { label: 'BIM Loading (cian → aqua → rosa)', stops: ['#00ffff', '#7fffd4', '#ff69b4'] },
+  bimloading: { label: 'Color de esferas', stops: ['#00ffff', '#7fffd4', '#ff69b4'] },
   viridis: { label: 'Viridis', stops: ['#440154', '#3b528b', '#21918c', '#5ec962', '#fde725'] },
   arcoiris: { label: 'Arcoíris', stops: ['#3b82f6', '#06b6d4', '#22c55e', '#eab308', '#f97316', '#ef4444'] },
   termico: { label: 'Térmico', stops: ['#1e3a8a', '#0ea5e9', '#fde047', '#f97316', '#dc2626'] },
