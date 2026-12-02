@@ -100,6 +100,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [modelsMenu, setModelsMenu] = useState(false);
   const [allClashes, setAllClashes] = useState(false); // resaltar los elementos de todas las interferencias
   type ViewSel = 'esferas' | 'todos' | 'clashes' | 'calor' | 'general' | 'modeloClashes';
+  const [heatBy, setHeatBy] = useState<'todos' | 'nivel'>('todos'); // mapa de calor: de todos los clashes o de un nivel
   const [viewSel, setViewSel] = useState<ViewSel>('esferas'); // última vista general elegida en el menú
   const [sec, setSec] = useState<SectionState>(SECTION_INITIAL); // herramienta de sección
   const secBoxRef = useRef<{ key: string; box: THREE.Box3; rot: number }>({ key: '', box: new THREE.Box3(), rot: 0 });
@@ -671,6 +672,9 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     } else if (k === 'calor') {
       setGhost(true);
       setModeRaw('calor');
+      setHeatBy('todos');
+      setLevel('');
+      setStatus('');
       setAttrFilter('');
     } else {
       setGhost(false);
@@ -791,14 +795,19 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         </button>
         <div className="relative" ref={colorMenuRef}>
           <button onClick={() => setColorMenu(!colorMenu)} className={`${seg} ${colorMenu ? segOn : segOff}`} title="Color de esferas por: nivel, estatus, responsable, asignado, aprobó, prioridad, seguimiento o compromiso">
-            {COLOR_MODES.find((o) => o.k === mode)?.icon ?? <Building className="w-3.5 h-3.5" />}
-            <span>Por: <b>{COLOR_MODES.find((o) => o.k === mode)?.label ?? 'Mapa de calor'}</b></span>
+            {mode === 'calor' ? (heatBy === 'nivel' ? <Building className="w-3.5 h-3.5" /> : <Swords className="w-3.5 h-3.5" />) : COLOR_MODES.find((o) => o.k === mode)?.icon ?? <Building className="w-3.5 h-3.5" />}
+            <span>Por: <b>{mode === 'calor' ? (heatBy === 'nivel' ? 'Nivel' : 'Todos los clashes') : COLOR_MODES.find((o) => o.k === mode)?.label}</b></span>
             <ChevronDown className={`w-3.5 h-3.5 transition ${colorMenu ? 'rotate-180' : ''}`} />
           </button>
           {colorMenu && (
             <div className="absolute left-0 top-full mt-1 w-[200px] bg-slate-900 border border-slate-700 rounded-lg shadow-2xl z-50 text-white text-[11px] py-1">
-              <div className="px-3 py-1 text-slate-400 font-semibold">Color de esferas por:</div>
-              {COLOR_MODES.filter((o) => o.k !== 'elementos' || allClashes).map((o) => (
+              <div className="px-3 py-1 text-slate-400 font-semibold">{mode === 'calor' ? 'Distribución de:' : 'Color de esferas por:'}</div>
+              {mode === 'calor' && ([['todos', <Swords className="w-3.5 h-3.5" />, 'Todos los clashes'], ['nivel', <Building className="w-3.5 h-3.5" />, 'Nivel']] as const).map(([k, icon, label]) => (
+                <button key={k} onClick={() => { setColorMenu(false); setHeatBy(k); if (k === 'todos') { setLevel(''); setStatus(''); setAttrFilter(''); } }} className={`flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-slate-800 ${heatBy === k ? 'bg-slate-700' : ''}`}>
+                  {icon}<span className="flex-1">{label}</span>
+                </button>
+              ))}
+              {mode !== 'calor' && COLOR_MODES.filter((o) => o.k !== 'elementos' || allClashes).map((o) => (
                 <button key={o.k} onClick={() => { setColorMenu(false); setMode(o.k); if (viewSel === 'calor' && overview) setViewSel('esferas'); }} className={`flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-slate-800 ${mode === o.k ? 'bg-slate-700' : ''}`}>
                   {o.icon}<span className="flex-1">{o.label}</span>
                 </button>
@@ -817,16 +826,16 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
           {Object.entries(PALETTES).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
         </select>
         )}
-        {mode !== 'calor' && (
+        {(mode !== 'calor' || heatBy === 'nivel') && (
         <div className="relative" ref={legendMenuRef}>
           <button onClick={() => setLegendMenu(!legendMenu)} className={`${seg} ${legendMenu ? segOn : segOff}`} title="Leyenda de las esferas: interferencias por nivel, por estatus o densidad">
             {COLOR_MODES.find((o) => o.k === mode)?.icon ?? <Flame className="w-3.5 h-3.5" />}
-            {compact ? ' Leyenda' : mode === 'elementos' ? ' Elementos en conflicto' : ` Interferencias por ${(COLOR_MODES.find((o) => o.k === mode)?.label ?? 'densidad').toLowerCase()}`}
+            {compact ? ' Leyenda' : mode === 'calor' ? ' Interferencias por nivel' : mode === 'elementos' ? ' Elementos en conflicto' : ` Interferencias por ${(COLOR_MODES.find((o) => o.k === mode)?.label ?? 'densidad').toLowerCase()}`}
             <ChevronDown className={`w-3.5 h-3.5 transition ${legendMenu ? 'rotate-180' : ''}`} />
           </button>
           {legendMenu && (
             <div className="absolute left-0 top-full mt-1 min-w-[240px] max-w-[300px] max-h-[60vh] overflow-auto bg-slate-900 border border-slate-700 rounded-lg shadow-2xl z-50 text-white text-[11px] px-2.5 py-2">
-            {mode === 'niveles' ? (
+            {mode === 'niveles' || mode === 'calor' ? (
               <>
                 <div className="font-bold mb-1 flex items-center gap-1"><Building className="w-3 h-3" /> Interferencias por nivel</div>
                 <button onClick={() => setLevel('')} className={`flex items-center gap-1.5 w-full text-left rounded px-1 ${!level ? 'bg-slate-700' : ''}`}>
