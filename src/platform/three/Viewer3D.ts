@@ -148,9 +148,15 @@ export class Viewer3D {
         })
       );
     }
+    // un material por color (compartido): con «todos los clashes» pueden ser miles de elementos
+    const mats = new Map<string, THREE.Material>();
     groups.forEach(({ el, color }) =>
       el.meshes.forEach((mesh) => {
-        mesh.material = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35, side: THREE.DoubleSide, flatShading: !mesh.geometry.getAttribute('normal') });
+        const flat = !mesh.geometry.getAttribute('normal');
+        const k = color + (flat ? 'f' : '');
+        let mat = mats.get(k);
+        if (!mat) mats.set(k, (mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35, side: THREE.DoubleSide, flatShading: flat })));
+        mesh.material = mat;
         this.highlighted.push(mesh);
       })
     );
@@ -158,7 +164,7 @@ export class Viewer3D {
   }
 
   clearHighlight() {
-    this.highlighted.forEach((m) => (m.material as THREE.Material).dispose());
+    new Set(this.highlighted.map((m) => m.material as THREE.Material)).forEach((m) => m.dispose());
     this.highlighted = [];
     {
       this.models.forEach((m) =>

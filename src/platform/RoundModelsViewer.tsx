@@ -33,6 +33,7 @@ import {
   Search,
   MessageSquare,
   ChevronDown,
+  Swords,
 } from 'lucide-react';
 
 export interface ModelsViewerProps {
@@ -70,6 +71,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [models, setModels] = useState<LoadedModel[]>(() => sessionCache.get(roundId) ?? []);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [modelsMenu, setModelsMenu] = useState(false);
+  const [allClashes, setAllClashes] = useState(false); // resaltar los elementos de todas las interferencias
   const modelsMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!modelsMenu) return;
@@ -384,7 +386,21 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     if (!v) return;
     if (overview || !selectedClash) {
       setNotFound('');
-      v.highlight([], models.length > 0 && ghost);
+      if (allClashes && models.length) {
+        // todos los clashes (los filtrados): elemento 1 en rojo y elemento 2 en verde
+        const g: { el: LoadedElement; color: number }[] = [];
+        const seen = new Set<LoadedElement>();
+        let miss = 0;
+        filtered.forEach((c) => {
+          const a = find(c.item1);
+          const b = find(c.item2);
+          if (!a && !b) miss++;
+          if (a && !seen.has(a)) { seen.add(a); g.push({ el: a, color: 0xef4444 }); }
+          if (b && !seen.has(b)) { seen.add(b); g.push({ el: b, color: 0x22c55e }); }
+        });
+        v.highlight(g, ghost);
+        if (miss) setNotFound(`${miss} de ${filtered.length} interferencias no tienen sus elementos en los modelos cargados (se muestran solo con su esfera).`);
+      } else v.highlight([], models.length > 0 && ghost);
       v.setMarkers(spheres ? markerList() : []);
       return;
     }
@@ -406,7 +422,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
       if (p && doFit) v.fitBox(new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(4, 4, 4)), 1.25);
     }
     fittedFor.current = fitKey;
-  }, [selectedClash?.id, overview, models, index, ghost, mode, filtered, colors, posOf, density, spheres]);
+  }, [selectedClash?.id, overview, models, index, ghost, mode, filtered, colors, posOf, density, spheres, allClashes]);
 
   /** Caja de enfoque del clash: la zona donde se cruzan los dos elementos (no los elementos completos). */
   const focusBox = (c: ClashResult, a?: LoadedElement | null, b?: LoadedElement | null) => {
@@ -505,6 +521,13 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
           {Object.entries(PALETTES).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
         </select>
         <button onClick={() => setMode('calor')} className={`${seg} ${mode === 'calor' ? segOn : segOff}`} title="Color de esferas por densidad de interferencias (mapa de calor)"><Flame className="w-3.5 h-3.5" />{compact ? ' Calor' : ' Mapa de calor'}</button>
+        <button
+          onClick={() => { const on = !allClashes; setAllClashes(on); if (on) goOverview(); }}
+          className={`${seg} ${allClashes ? 'bg-red-500 text-white border-red-400' : segOff}`}
+          title="Resaltar en el modelo los elementos de todas las interferencias (los filtrados): elemento 1 en rojo, elemento 2 en verde"
+        >
+          <Swords className="w-3.5 h-3.5" />{compact ? ' Todos' : ' Todos los clashes'}
+        </button>
         {!compact && <span className="mx-1 h-5 w-px bg-slate-700" />}
         <button onClick={() => viewerRef.current?.fitAll()} className={`${btn} hover:bg-slate-700`} title="Ajustar a todo el modelo"><Maximize className="w-3.5 h-3.5" />{!compact && ' Ajustar'}</button>
         <label className="flex items-center gap-1" title="Atenuar modelo"><input type="checkbox" checked={ghost} onChange={(e) => setGhost(e.target.checked)} /> {compact ? 'Atenuar' : 'Atenuar modelo'}</label>
