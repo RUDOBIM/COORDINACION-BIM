@@ -778,6 +778,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
             </div>
           )}
         </div>
+        {!['todos', 'clashes', 'general', 'modeloClashes'].includes(viewKey ?? '') && (
         <select
           className={`bg-slate-800 border border-slate-600 rounded px-1.5 py-1 disabled:opacity-40 ${compact ? 'max-w-[110px]' : ''}`}
           value={palette}
@@ -787,6 +788,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         >
           {Object.entries(PALETTES).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
         </select>
+        )}
         {mode !== 'calor' && (
         <div className="relative" ref={legendMenuRef}>
           <button onClick={() => setLegendMenu(!legendMenu)} className={`${seg} ${legendMenu ? segOn : segOff}`} title="Leyenda de las esferas: interferencias por nivel, por estatus o densidad">
