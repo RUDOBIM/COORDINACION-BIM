@@ -677,8 +677,13 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
       setStatus('');
       setAttrFilter('');
     } else {
+      // general sin atenuar: sin esferas, sin colores por categoría y sin filtros ocultos
       setGhost(false);
       setSpheres(false);
+      if (mode === 'calor') setModeRaw('niveles');
+      setLevel('');
+      setStatus('');
+      setAttrFilter('');
     }
   };
 
@@ -789,6 +794,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         <input ref={fileRef} type="file" multiple accept={MODEL_ACCEPT} className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; loadFiles(fl); }} />
         <input ref={dirRef} type="file" multiple className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; loadFiles(fl); }} />
         {!compact && <span className="mx-1 h-5 w-px bg-slate-700" />}
+        {viewKey !== 'general' && (
+        <>
         <span className="font-semibold text-slate-300">Esferas</span>
         <button onClick={() => setSpheres(!spheres)} className={`${seg} ${spheres ? segOn : segOff}`} title="Mostrar u ocultar las esferas">
           {spheres ? 'On' : 'Off'}
@@ -815,6 +822,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
             </div>
           )}
         </div>
+        </>
+        )}
         {!['todos', 'clashes', 'general', 'modeloClashes'].includes(viewKey ?? '') && mode !== 'calor' && (
         <select
           className={`bg-slate-800 border border-slate-600 rounded px-1.5 py-1 disabled:opacity-40 ${compact ? 'max-w-[110px]' : ''}`}
@@ -826,7 +835,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
           {Object.entries(PALETTES).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
         </select>
         )}
-        {(mode !== 'calor' || heatBy === 'nivel') && (
+        {viewKey !== 'general' && (mode !== 'calor' || heatBy === 'nivel') && (
         <div className="relative" ref={legendMenuRef}>
           <button onClick={() => setLegendMenu(!legendMenu)} className={`${seg} ${legendMenu ? segOn : segOff}`} title="Leyenda de las esferas: interferencias por nivel, por estatus o densidad">
             {COLOR_MODES.find((o) => o.k === mode)?.icon ?? <Flame className="w-3.5 h-3.5" />}
