@@ -77,10 +77,11 @@ const STATUS: Record<string, { label: string; color: string }> = {
 const hex = (c: THREE.Color) => `#${c.getHexString()}`;
 
 type AttrMode = 'responsable' | 'asignado' | 'aprobo' | 'prioridad' | 'seguimiento' | 'compromiso';
-type ColorMode = 'niveles' | 'estatus' | 'calor' | AttrMode;
+type ColorMode = 'niveles' | 'estatus' | 'calor' | 'elementos' | AttrMode;
 const ATTR_MODES: AttrMode[] = ['responsable', 'asignado', 'aprobo', 'prioridad', 'seguimiento', 'compromiso'];
 const ATTR_PALETTE = ['#2563eb', '#f97316', '#16a34a', '#a855f7', '#0ea5e9', '#e11d48', '#ca8a04', '#14b8a6', '#7c3aed', '#db2777'];
 const COLOR_MODES: { k: Exclude<ColorMode, 'calor'>; label: string; icon: React.ReactNode }[] = [
+  { k: 'elementos', label: 'Elemento 1 / 2', icon: <Swords className="w-3.5 h-3.5" /> },
   { k: 'niveles', label: 'Nivel', icon: <Building className="w-3.5 h-3.5" /> },
   { k: 'estatus', label: 'Estatus', icon: <CircleDot className="w-3.5 h-3.5" /> },
   { k: 'responsable', label: 'Responsable', icon: <UserCheck className="w-3.5 h-3.5" /> },
@@ -98,7 +99,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [modelsMenu, setModelsMenu] = useState(false);
   const [allClashes, setAllClashes] = useState(false); // resaltar los elementos de todas las interferencias
-  const [catOnClashes, setCatOnClashes] = useState(false); // en las vistas de clashes, colorear los elementos según «Por:»
+  type ViewSel = 'esferas' | 'todos' | 'clashes' | 'calor' | 'general' | 'modeloClashes';
+  const [viewSel, setViewSel] = useState<ViewSel>('esferas'); // última vista general elegida en el menú
   const [sec, setSec] = useState<SectionState>(SECTION_INITIAL); // herramienta de sección
   const secBoxRef = useRef<{ key: string; box: THREE.Box3; rot: number }>({ key: '', box: new THREE.Box3(), rot: 0 });
   /** Marco de la sección (giro del edificio y su caja en ese marco), recalculado solo si cambian los modelos. */
@@ -160,8 +162,12 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [mode, setModeRaw] = useState<ColorMode>('niveles');
   const [attrFilter, setAttrFilter] = useState(''); // filtro por categoría del atributo (Responsable, Prioridad, …)
   const setMode = (m: ColorMode) => {
-    setModeRaw(m);
+    if (m === mode) return;
+    // al cambiar «Por:», se quita el filtro de la leyenda anterior (para no dejar filtros ocultos)
+    if (mode === 'niveles') setLevel('');
+    else if (mode === 'estatus') setStatus('');
     setAttrFilter('');
+    setModeRaw(m);
   };
   const proj = useProject();
   const [tracking, setTracking] = useState<Map<string, Tracking>>(new Map());
@@ -542,8 +548,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
           const b = find(c.item2);
           if (!a && !b) miss++;
           // con «Por:» elegido en esta vista, ambos elementos toman el color de la categoría de la interferencia
-          const ca = catOnClashes ? catColor(c) : 0xef4444;
-          const cb = catOnClashes ? catColor(c) : 0x22c55e;
+          const ca = mode === 'elementos' ? 0xef4444 : catColor(c);
+          const cb = mode === 'elementos' ? 0x22c55e : catColor(c);
           if (a && !seen.has(a)) { seen.add(a); g.push({ el: a, color: ca }); }
           if (b && !seen.has(b)) { seen.add(b); g.push({ el: b, color: cb }); }
         });
@@ -572,7 +578,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
       if (p && doFit) v.fitBox(new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(4, 4, 4)), 1.25);
     }
     fittedFor.current = fitKey;
-  }, [selectedClash?.id, overview, models, index, ghost, mode, filtered, colors, posOf, density, spheres, allClashes, catOnClashes, attrOf]);
+  }, [selectedClash?.id, overview, models, index, ghost, mode, filtered, colors, posOf, density, spheres, allClashes, attrOf]);
 
   // sección: aplicar planos / caja
   useEffect(() => {
@@ -635,7 +641,10 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
 
   /** Vista general por: esferas, clashes (todos resaltados), mapa de calor o modelo sin atenuar. */
   const viewBy = (k: 'esferas' | 'todos' | 'clashes' | 'calor' | 'general' | 'modeloClashes') => {
-    setCatOnClashes(false);
+    setViewSel(k);
+    const clashView = k === 'todos' || k === 'clashes' || k === 'modeloClashes';
+    if (clashView) setModeRaw('elementos'); // rojo / verde hasta que se elija otro «Por:»
+    else if (mode === 'elementos') setModeRaw('niveles');
     if (k === 'todos') {
       setLevel('');
       setStatus('');
@@ -658,20 +667,21 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     goOverview();
     if (k === 'esferas') {
       setGhost(true);
-      if (mode === 'calor') setMode('niveles');
+      if (mode === 'calor') setModeRaw('niveles');
     } else if (k === 'calor') {
       setGhost(true);
-      setMode('calor');
+      setModeRaw('calor');
+      setAttrFilter('');
     } else {
       setGhost(false);
       setSpheres(false);
     }
   };
 
-  const goOverview = (onlyPoints = !!(level || status || q)) => {
+  const goOverview = (onlyPoints = !!(level || status || q || attrFilter), keepView = false) => {
     fittedFor.current = undefined;
     setOverview(true);
-    setSpheres(true);
+    if (!keepView) setSpheres(true);
     const v = viewerRef.current;
     if (!v) return;
     const box = new THREE.Box3();
@@ -688,8 +698,9 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
       firstFilter.current = false;
       return;
     }
-    goOverview(!!(level || status || q));
-  }, [level, status]);
+    // conserva el tipo de vista (clashes, general…): solo encuadra lo filtrado
+    goOverview(!!(level || status || q || attrFilter), true);
+  }, [level, status, attrFilter]);
 
   // encuadre inicial en vista general cuando ya hay modelos
   useEffect(() => {
@@ -732,13 +743,15 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                 ['modeloClashes', <Swords className="w-3.5 h-3.5 text-green-400" />, 'Modelo con clashes', 'Modelo completo sin atenuar con los elementos de todas las interferencias en rojo y verde'],
               ] as const;
   /** Tipo de vista general activo (se muestra en el botón principal). */
-  const viewKey: string | null = !overview
-    ? null
-    : allClashes
-      ? ghost ? (!level && !status && !q && !attrFilter ? 'todos' : 'clashes') : 'modeloClashes'
-      : !spheres
-        ? !ghost ? 'general' : null
-        : mode === 'calor' ? 'calor' : ghost ? 'esferas' : null;
+  const viewOk: Record<string, boolean> = {
+    todos: allClashes && ghost,
+    clashes: allClashes && ghost,
+    modeloClashes: allClashes && !ghost,
+    general: !allClashes && !spheres && !ghost,
+    calor: !allClashes && spheres && mode === 'calor',
+    esferas: !allClashes && spheres && mode !== 'calor',
+  };
+  const viewKey: string | null = overview && viewOk[viewSel] ? viewSel : null;
   const viewCur = viewOpts.find((o) => o[0] === viewKey);
   return (
     <div className="h-full w-full flex flex-col rounded-lg overflow-hidden border border-slate-800 bg-slate-900">
@@ -785,8 +798,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
           {colorMenu && (
             <div className="absolute left-0 top-full mt-1 w-[200px] bg-slate-900 border border-slate-700 rounded-lg shadow-2xl z-50 text-white text-[11px] py-1">
               <div className="px-3 py-1 text-slate-400 font-semibold">Color de esferas por:</div>
-              {COLOR_MODES.map((o) => (
-                <button key={o.k} onClick={() => { setColorMenu(false); setMode(o.k); if (allClashes) setCatOnClashes(true); }} className={`flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-slate-800 ${mode === o.k ? 'bg-slate-700' : ''}`}>
+              {COLOR_MODES.filter((o) => o.k !== 'elementos' || allClashes).map((o) => (
+                <button key={o.k} onClick={() => { setColorMenu(false); setMode(o.k); if (viewSel === 'calor' && overview) setViewSel('esferas'); }} className={`flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-slate-800 ${mode === o.k ? 'bg-slate-700' : ''}`}>
                   {o.icon}<span className="flex-1">{o.label}</span>
                 </button>
               ))}
@@ -808,7 +821,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         <div className="relative" ref={legendMenuRef}>
           <button onClick={() => setLegendMenu(!legendMenu)} className={`${seg} ${legendMenu ? segOn : segOff}`} title="Leyenda de las esferas: interferencias por nivel, por estatus o densidad">
             {COLOR_MODES.find((o) => o.k === mode)?.icon ?? <Flame className="w-3.5 h-3.5" />}
-            {compact ? ' Leyenda' : ` Interferencias por ${(COLOR_MODES.find((o) => o.k === mode)?.label ?? 'densidad').toLowerCase()}`}
+            {compact ? ' Leyenda' : mode === 'elementos' ? ' Elementos en conflicto' : ` Interferencias por ${(COLOR_MODES.find((o) => o.k === mode)?.label ?? 'densidad').toLowerCase()}`}
             <ChevronDown className={`w-3.5 h-3.5 transition ${legendMenu ? 'rotate-180' : ''}`} />
           </button>
           {legendMenu && (
@@ -844,6 +857,13 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                     <span className="text-slate-400 ml-3">{statusCounts[k] ?? 0}</span>
                   </button>
                 ))}
+              </>
+            ) : mode === 'elementos' ? (
+              <>
+                <div className="font-bold mb-1 flex items-center gap-1"><Swords className="w-3 h-3" /> Elementos en conflicto</div>
+                <div className="flex items-center gap-1.5 px-1"><span className="inline-block w-3 h-3 rounded-full border border-white/40 bg-red-500" /> Elemento 1</div>
+                <div className="flex items-center gap-1.5 px-1"><span className="inline-block w-3 h-3 rounded-full border border-white/40 bg-green-500" /> Elemento 2</div>
+                <div className="text-slate-400 mt-1 leading-snug">Elige otra opción en «Por:» para colorear y filtrar los elementos por nivel, estatus, responsable…</div>
               </>
             ) : attrOf ? (
               <>
