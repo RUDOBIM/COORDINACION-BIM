@@ -78,7 +78,17 @@ export function downloadWord(model: ReportModel, meta: ReportMeta, paper: PaperI
       const legend = s.pie
         ? `<p style="font-size:8pt;color:#475569;">${s.pie.data.map((d) => `<span style="color:${d.color};">■</span> ${esc(d.name)}: <b>${d.value}</b>`).join(' &nbsp; ')}</p>`
         : '';
-      return `<h2 style="font-size:11pt;color:#0f172a;border-bottom:1px solid #cbd5e1;text-transform:uppercase;margin-top:14pt;">${i + 1}. ${esc(s.title)}</h2>${legend}${s.table ? wordTable(s.table) : ''}`;
+      const gallery = s.gallery
+        ? s.gallery
+            .map(
+              (g) =>
+                `<table style="width:100%;border-collapse:collapse;margin:6pt 0;border:1px solid #cbd5e1;"><tr><td style="background:#0f172a;color:#fff;font-size:9pt;font-weight:bold;padding:4px 6px;">${esc(g.title)}${g.badge ? ` &nbsp; <span style="color:${g.badge.color};">● ${esc(g.badge.text)}</span>` : ''}</td></tr>` +
+                (g.img ? `<tr><td style="padding:4px;text-align:center;"><img src="${g.img}" width="560" style="width:5.8in;"></td></tr>` : '') +
+                `<tr><td style="font-size:8.5pt;padding:4px 6px;">${g.lines.map((l, j) => (j === 0 ? `<b>${esc(l)}</b>` : esc(l))).join('<br>')}</td></tr></table>`
+            )
+            .join('')
+        : '';
+      return `<h2 style="font-size:11pt;color:#0f172a;border-bottom:1px solid #cbd5e1;text-transform:uppercase;margin-top:14pt;">${i + 1}. ${esc(s.title)}</h2>${legend}${s.table ? wordTable(s.table) : ''}${gallery}`;
     })
     .join('');
   const html = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>

@@ -50,6 +50,8 @@ export interface ReportSection {
   donuts?: { title: string; data: { name: string; value: number; color: string }[] }[];
   table?: ReportTable;
   note?: string;
+  /** fichas con imagen (p. ej. snapshots de Extraordinarios); en Excel/CSV va la tabla */
+  gallery?: { img?: string; title: string; badge?: { text: string; color: string }; lines: string[] }[];
 }
 export interface ReportModel {
   kicker: string;
@@ -63,6 +65,7 @@ export interface ReportModel {
 }
 
 const PIE_COLORS = ['#2563eb', '#8b5cf6', '#06b6d4', '#10b981', '#f59e0b', '#ec4899', '#6366f1', '#14b8a6', '#f97316', '#64748b'];
+const chunk = <T,>(l: T[], n: number): T[][] => Array.from({ length: Math.ceil(l.length / n) }, (_, i) => l.slice(i * n, i * n + n));
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : 0);
 
 // ---------------------------------------------------------------------------
@@ -268,6 +271,148 @@ export function buildAssignmentsModel(round: Round, rows: AssignRow[], memberNam
         },
       },
       { title: 'Detalle de asignaciones', table: { head: detailHead, rows: detailRows } },
+    ],
+    csv: { head: csvHead, rows: csvRows },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 3b. Extraordinarios (mismo esquema que Asignaciones + fichas con el snapshot anotado)
+// ---------------------------------------------------------------------------
+export interface ExtraRow {
+  code: string;
+  number: number;
+  round_number: number | null;
+  clash_name: string | null;
+  test_name: string | null;
+  img?: string;
+  status?: string;
+  grid?: string;
+  distance?: number;
+  e1?: string;
+  n1?: string;
+  e2?: string;
+  n2?: string;
+  annotations: { n: number; status: string; comment: string; author: string }[];
+  tracking_status: TrackingStatus;
+  priority: 'alta' | 'media' | 'baja';
+  responsible_email: string | null;
+  responsible_discipline: string | null;
+  due_date: string | null;
+  created_by_name: string | null;
+  created_at: string;
+}
+const ANN_LABEL: Record<string, string> = { corregir: 'Corregir', aclarar: 'Aclarar', aprobado: 'Aprobado', comentario: 'Comentario' };
+
+export function buildExtraordinariosModel(scope: string, rows: ExtraRow[], memberName: (e?: string | null) => string, withImages = true): ReportModel {
+  const today = new Date().toISOString().slice(0, 10);
+  const st = (r: ExtraRow) => r.tracking_status ?? 'abierta';
+  const pending = (r: ExtraRow) => st(r) === 'abierta' || st(r) === 'en_proceso';
+  const late = (r: ExtraRow) => !!(r.due_date && r.due_date < today && pending(r));
+  const who = (r: ExtraRow) => memberName(r.responsible_email) || (r.responsible_discipline ? `(${r.responsible_discipline})` : 'Sin responsable');
+  const groups = new Map<string, ExtraRow[]>();
+  rows.forEach((r) => groups.set(who(r), [...(groups.get(who(r)) ?? []), r]));
+  const resp = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+  const count = (l: ExtraRow[], s: TrackingStatus) => l.filter((r) => st(r) === s).length;
+  const assigned = rows.filter((r) => r.responsible_email || r.responsible_discipline).length;
+  const in7 = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+  const comp = (r: ExtraRow) => (!pending(r) ? 'cerrada' : !r.due_date ? 'sin_fecha' : r.due_date < today ? 'vencida' : r.due_date <= in7 ? 'semana' : 'posterior');
+  const byResp = new Map<string, number>();
+  rows.forEach((r) => {
+    const k = memberName(r.responsible_email) || 'Sin responsable';
+    byResp.set(k, (byResp.get(k) ?? 0) + 1);
+  });
+  const respSorted = [...byResp.entries()].filter(([k]) => k !== 'Sin responsable').sort((a, b) => b[1] - a[1]);
+  const RESP_COLORS = ['#2563eb', '#7c3aed', '#0891b2', '#db2777', '#ea580c', '#65a30d', '#0d9488', '#9333ea'];
+  const charts = [
+    { title: 'Seguimiento', data: (Object.keys(TRACKING_LABEL) as TrackingStatus[]).map((k) => ({ name: TRACKING_LABEL[k], value: count(rows, k), color: TRACKING_COLOR[k] })) },
+    {
+      title: 'Prioridad',
+      data: [
+        { name: 'Alta', value: rows.filter((r) => r.priority === 'alta').length, color: '#dc2626' },
+        { name: 'Media', value: rows.filter((r) => (r.priority ?? 'media') === 'media').length, color: '#f59e0b' },
+        { name: 'Baja', value: rows.filter((r) => r.priority === 'baja').length, color: '#22c55e' },
+      ],
+    },
+    {
+      title: 'Responsable',
+      data: [...respSorted.map(([n, v], i) => ({ name: n, value: v, color: RESP_COLORS[i % RESP_COLORS.length] })), { name: 'Sin responsable', value: byResp.get('Sin responsable') ?? 0, color: '#cbd5e1' }],
+    },
+    {
+      title: 'Compromiso',
+      data: [
+        { name: 'Vencida', value: rows.filter((r) => comp(r) === 'vencida').length, color: '#dc2626' },
+        { name: 'Próximos 7 días', value: rows.filter((r) => comp(r) === 'semana').length, color: '#f59e0b' },
+        { name: 'En plazo', value: rows.filter((r) => comp(r) === 'posterior').length, color: '#16a34a' },
+        { name: 'Sin fecha', value: rows.filter((r) => comp(r) === 'sin_fecha').length, color: '#94a3b8' },
+        { name: 'Cerrada', value: rows.filter((r) => comp(r) === 'cerrada').length, color: '#0ea5e9' },
+      ],
+    },
+  ];
+  const annText = (r: ExtraRow) => r.annotations.map((a) => `${a.n}. [${ANN_LABEL[a.status] ?? a.status}] ${a.comment}`).join(' · ');
+  const fmtD = (d: string) => new Date(d).toLocaleDateString('es-MX');
+  const detailHead = ['ID', 'Ronda', 'Interferencia', 'Element ID 1', 'Element ID 2', 'Seguimiento', 'Prioridad', 'Responsable', 'Compromiso', 'Anotaciones', 'Creado'];
+  const detailRows = rows.map((r) => [
+    r.code,
+    r.round_number ? `R${r.round_number}` : '—',
+    r.clash_name ?? '',
+    r.e1 ?? '—',
+    r.e2 ?? '—',
+    TRACKING_LABEL[st(r)],
+    PRIORITY_LABEL[r.priority ?? 'media'],
+    who(r),
+    (r.due_date ?? '—') + (late(r) ? ' (vencida)' : ''),
+    r.annotations.length,
+    `${r.created_by_name ?? ''} ${fmtD(r.created_at)}`.trim(),
+  ]);
+  const csvHead = ['ID', 'Ronda', 'Test', 'Interferencia', 'Element ID 1', 'Elemento 1', 'Element ID 2', 'Elemento 2', 'Ubicación', 'Distancia (m)', 'Estatus Navisworks', 'Seguimiento', 'Prioridad', 'Responsable', 'Disciplina resp.', 'Fecha compromiso', 'Anotaciones', 'Creado por', 'Creado el'];
+  const csvRows = rows.map((r) => [
+    r.code, r.round_number ? `R${r.round_number}` : '', r.test_name ?? '', r.clash_name ?? '', r.e1 ?? '', r.n1 ?? '', r.e2 ?? '', r.n2 ?? '', r.grid ?? '',
+    r.distance != null ? r.distance : '', r.status ?? '', TRACKING_LABEL[st(r)], PRIORITY_LABEL[r.priority ?? 'media'], memberName(r.responsible_email) || '', r.responsible_discipline ?? '',
+    r.due_date ?? '', annText(r), r.created_by_name ?? '', r.created_at.slice(0, 10),
+  ]);
+  const gallery = rows.map((r) => ({
+    img: withImages ? r.img : undefined,
+    title: `${r.code} · ${r.clash_name ?? ''}${r.round_number ? ` · R${r.round_number}` : ''}`,
+    badge: { text: TRACKING_LABEL[st(r)], color: TRACKING_COLOR[st(r)] },
+    lines: [
+      `${r.test_name ?? ''}${r.grid ? ' · ' + r.grid : ''}${r.distance != null ? ` · ${r.distance.toFixed(3)} m` : ''}`,
+      `● ${r.e1 ?? '—'} ${r.n1 ?? ''}`,
+      `● ${r.e2 ?? '—'} ${r.n2 ?? ''}`,
+      `Prioridad ${PRIORITY_LABEL[r.priority ?? 'media']} · ${who(r)} · Compromiso ${r.due_date ?? '—'}${late(r) ? ' (vencida)' : ''}`,
+      ...r.annotations.map((a) => `${a.n}. [${ANN_LABEL[a.status] ?? a.status}] ${a.comment}${a.author ? ` — ${a.author}` : ''}`),
+    ],
+  }));
+  return {
+    kicker: 'Reporte de extraordinarios',
+    title: `Extraordinarios · ${scope}`,
+    subtitle: 'Snapshots anotados en «Intersección 3D» con su seguimiento',
+    metaExtra: [{ label: 'Alcance', value: scope }],
+    kpis: [
+      { label: 'Extraordinarios', value: rows.length },
+      { label: 'Asignados', value: assigned, sub: `${pct(assigned, rows.length)}%`, color: '#2563eb' },
+      { label: 'Sin responsable', value: rows.length - assigned, color: '#64748b' },
+      { label: 'Pendientes', value: rows.filter(pending).length, color: '#dc2626' },
+      { label: 'Vencidos', value: rows.filter(late).length, color: '#b91c1c' },
+      { label: 'Prioridad alta', value: rows.filter((r) => r.priority === 'alta').length, color: '#d97706' },
+    ],
+    sections: [
+      {
+        title: 'Resumen gráfico',
+        donuts: charts,
+        table: { head: ['Gráfico', 'Categoría', 'Cantidad', '%'], rows: charts.flatMap((c) => c.data.map((d) => [c.title, d.name, d.value, pct(d.value, rows.length)])) },
+      },
+      {
+        title: 'Extraordinarios por responsable',
+        pie: { title: 'Distribución por responsable', data: resp.map(([n, l], i) => ({ name: n, value: l.length, color: n === 'Sin responsable' ? '#94a3b8' : PIE_COLORS[i % PIE_COLORS.length] })) },
+        table: {
+          head: ['Responsable', 'Total', 'Abiertos', 'En proceso', 'Resueltos', 'Validados', 'Vencidos', '%'],
+          rows: resp.map(([n, l]) => [n, l.length, count(l, 'abierta'), count(l, 'en_proceso'), count(l, 'resuelta'), count(l, 'validada'), l.filter(late).length, pct(l.length, rows.length)]),
+          foot: ['TOTAL', rows.length, count(rows, 'abierta'), count(rows, 'en_proceso'), count(rows, 'resuelta'), count(rows, 'validada'), rows.filter(late).length, 100],
+        },
+      },
+      { title: 'Detalle de extraordinarios', table: { head: detailHead, rows: detailRows } },
+      ...(rows.length && withImages ? [{ title: 'Fichas con snapshot', gallery }] : []),
     ],
     csv: { head: csvHead, rows: csvRows },
   };
@@ -484,6 +629,33 @@ export function ReportDocument({ model, meta, pageWidth }: { model: ReportModel;
               </div>
             )}
           </div>
+          )}
+          {s.gallery && (
+            // filas apiladas (de 2 fichas en hoja horizontal) para que la paginación las reparta entre hojas
+            <div className="flex flex-col gap-3">
+              {chunk(s.gallery, wide ? 2 : 1).map((row, ri) => (
+                <div key={ri} className="grid gap-3" style={{ gridTemplateColumns: `repeat(${wide ? 2 : 1}, minmax(0, 1fr))` }}>
+                  {row.map((g) => (
+                    <div key={g.title} className="bg-white rounded-lg border border-slate-300 overflow-hidden flex flex-col" style={{ breakInside: 'avoid' }}>
+                      <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-900 text-white">
+                        <b className="text-[11px] font-mono">{g.title}</b>
+                        {g.badge && <span className="ml-auto text-[9px] font-bold px-2 py-0.5 rounded-full" style={{ background: g.badge.color }}>{g.badge.text}</span>}
+                      </div>
+                      {g.img ? (
+                        <img src={g.img} alt="" className="w-full object-contain bg-slate-100" style={{ aspectRatio: '16 / 10' }} />
+                      ) : (
+                        <div className="w-full bg-slate-100 flex items-center justify-center text-[10px] text-slate-400" style={{ aspectRatio: wide ? '16 / 10' : '16 / 3' }}>Sin imagen</div>
+                      )}
+                      <div className="px-3 py-2 flex flex-col gap-0.5">
+                        {g.lines.map((l, j) => (
+                          <span key={j} className={`text-[10px] ${j === 0 ? 'font-bold text-slate-800' : 'text-slate-600'}`}>{l}</span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
           )}
           {s.note && <p className="text-xs text-slate-500">{s.note}</p>}
         </section>

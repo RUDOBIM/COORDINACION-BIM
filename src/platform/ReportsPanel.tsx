@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { useProject } from './ProjectShell';
 import { fetchAll, listComments, listTracking, loadProjectClashes, loadRoundTests, loadRoundXmlSources, saveRoundXmlSources } from './api';
 import { buildWebToXml } from './webToXml';
+import { extCode, listExtras, signedImages } from './extraordinaries';
 import { WebToXmlPreview, type WebXmlData } from './WebToXmlPreview';
 import { clashMatchKey } from './clashKey';
 import { supabase } from './supabase';
@@ -22,6 +23,8 @@ import {
   type ReportModel,
   type AssignRow,
   buildAssignmentsModel,
+  buildExtraordinariosModel,
+  type ExtraRow,
   buildComparisonModel,
   buildExecutiveModel,
   buildTrackingModel,
@@ -41,12 +44,13 @@ const PDF_STATUS: Record<string, { hex: string; bg: string; text: string; label:
   Object.entries(STATUS_COLORS).map(([k, v]) => [k, { hex: v.hex, bg: v.bg, text: v.text, label: k.charAt(0).toUpperCase() + k.slice(1) }])
 );
 
-type ReportType = 'ejecutivo' | 'comparativa' | 'asignaciones' | 'seguimiento' | 'lista' | 'webxml';
+type ReportType = 'ejecutivo' | 'comparativa' | 'asignaciones' | 'extraordinarios' | 'seguimiento' | 'lista' | 'webxml';
 type FileType = 'pdf' | 'word' | 'excel' | 'csv';
 const REPORT_LABEL: Record<ReportType, string> = {
   ejecutivo: 'Reporte ejecutivo',
   comparativa: 'Comparativa de versiones',
   asignaciones: 'Asignaciones',
+  extraordinarios: 'Extraordinarios',
   seguimiento: 'Seguimiento',
   lista: 'Lista de Reporte',
   webxml: 'Web to XML',
@@ -91,6 +95,9 @@ export function ReportsPanel() {
   const [tests, setTests] = useState<ClashTest[] | null>(null);
   const [baseTests, setBaseTests] = useState<ClashTest[] | null>(null);
   const [assign, setAssign] = useState<AssignRow[] | null>(null);
+  const [extras, setExtras] = useState<ExtraRow[] | null>(null);
+  const [extAll, setExtAll] = useState(false); // false = solo la ronda elegida
+  const [extImgs, setExtImgs] = useState(true);
   const [trk, setTrk] = useState<{ clashes: ClashLite[]; tracking: Tracking[] } | null>(null);
   const [loadErr, setLoadErr] = useState('');
   const [web, setWeb] = useState<WebXmlData | null>(null);
@@ -137,6 +144,38 @@ export function ReportsPanel() {
           const tm = new Map(tr.map((x) => [x.clash_key, x]));
           if (alive) setAssign((data as any[]).map((r) => ({ ...r, t: tm.get(r.clash_key) })));
         }
+        if (type === 'extraordinarios') {
+          setExtras(null);
+          const all = await listExtras(project.id);
+          const sel = extAll ? all : all.filter((x) => x.round_id === round.id);
+          const imgs = await signedImages(sel.map((x) => x.image_path!).filter(Boolean));
+          if (alive)
+            setExtras(
+              sel.map((x) => ({
+                code: extCode(x.number),
+                number: x.number,
+                round_number: x.round_number,
+                clash_name: x.clash_name,
+                test_name: x.test_name,
+                img: x.image_path ? imgs.get(x.image_path) : undefined,
+                status: x.clash_data?.status,
+                grid: x.clash_data?.gridLocation,
+                distance: x.clash_data?.distance,
+                e1: x.clash_data?.item1?.elementId,
+                n1: x.clash_data?.item1?.itemName,
+                e2: x.clash_data?.item2?.elementId,
+                n2: x.clash_data?.item2?.itemName,
+                annotations: (x.annotations ?? []).map((a) => ({ n: a.n, status: a.status, comment: a.comment, author: a.author })),
+                tracking_status: x.tracking_status,
+                priority: x.priority,
+                responsible_email: x.responsible_email,
+                responsible_discipline: x.responsible_discipline,
+                due_date: x.due_date,
+                created_by_name: x.created_by_name,
+                created_at: x.created_at,
+              }))
+            );
+        }
         if (type === 'webxml') {
           setWeb(null);
           // siempre datos frescos: incluye lo editado en Asignaciones y Clash Detective
@@ -158,7 +197,7 @@ export function ReportsPanel() {
     return () => {
       alive = false;
     };
-  }, [type, roundId, baseId, rounds.length, webVer]);
+  }, [type, roundId, baseId, rounds.length, webVer, extAll]);
 
   const memberName = (email?: string | null) => {
     if (!email) return '';
@@ -172,6 +211,7 @@ export function ReportsPanel() {
       if (type === 'ejecutivo') return tests ? buildExecutiveModel(tests, round) : null;
       if (type === 'comparativa') return tests && baseTests && base ? buildComparisonModel({ round: base, tests: baseTests }, { round, tests }) : null;
       if (type === 'asignaciones') return assign ? buildAssignmentsModel(round, assign, memberName) : null;
+      if (type === 'extraordinarios') return extras ? buildExtraordinariosModel(extAll ? 'Todas las rondas' : `R${round.number} · ${round.name}`, extras, memberName, extImgs) : null;
       if (type === 'lista') return tests ? buildListModel(round, tests.length === 1 ? tests[0].name : `${tests.length} tests`, filterList(tests.flatMap((t) => t.results), listCfg), listCfg) : null;
       if (type === 'seguimiento') {
         if (!trk) return null;
@@ -183,7 +223,7 @@ export function ReportsPanel() {
       console.error(e);
     }
     return null;
-  }, [type, round, base, tests, baseTests, assign, trk, members, listCfg]);
+  }, [type, round, base, tests, baseTests, assign, extras, extImgs, extAll, trk, members, listCfg]);
 
   // ------------------------------------------------ vista previa a escala
   const pageW = paperPx(paper);
@@ -376,6 +416,21 @@ export function ReportsPanel() {
           {type === 'webxml' ? 'Generar XML' : file === 'pdf' ? 'Imprimir' : `Generar ${FILE_LABEL[file]}`}
         </button>
       </div>
+
+      {type === 'extraordinarios' && (
+        <div className={`${box} flex flex-wrap items-center gap-5 text-xs`}>
+          <label className="flex items-center gap-2 font-semibold text-slate-700">
+            <input type="radio" checked={!extAll} onChange={() => setExtAll(false)} /> Solo la ronda elegida
+          </label>
+          <label className="flex items-center gap-2 font-semibold text-slate-700">
+            <input type="radio" checked={extAll} onChange={() => setExtAll(true)} /> Todas las rondas
+          </label>
+          <label className="flex items-center gap-2 font-semibold text-slate-700">
+            <input type="checkbox" checked={extImgs} onChange={(e) => setExtImgs(e.target.checked)} /> Incluir fichas con snapshot
+          </label>
+          {extras && <span className="text-slate-500">{extras.length} extraordinario(s)</span>}
+        </div>
+      )}
 
       {isLista && (
         <div className={`${box} flex flex-wrap items-end gap-4 text-xs`}>
