@@ -544,7 +544,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
         title="Modelos de la ronda (IFC, GLB, FBX) con los elementos de cada interferencia resaltados"
       >
         <Box className="w-3.5 h-3.5" />
-        {!compact && <span>Modelos (IFC/GLB/FBX)</span>}
+        {!compact && <span>Modelo</span>}
       </button>
       <button
         onClick={() => setVisualMode('split')}
@@ -913,7 +913,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                     title="Modelos de la ronda (IFC, GLB, FBX) con los elementos de cada interferencia resaltados"
                   >
                     <Box className="w-3.5 h-3.5" />
-                    <span>Modelos (IFC/GLB/FBX)</span>
+                    <span>Modelo</span>
                   </button>
                 )}
                 {!renderModelsViewer && (
