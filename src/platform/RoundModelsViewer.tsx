@@ -32,6 +32,8 @@ import {
   Plus,
   Search,
   MessageSquare,
+  ChevronDown,
+  Focus,
 } from 'lucide-react';
 
 export interface ModelsViewerProps {
@@ -68,6 +70,16 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const viewerRef = useRef<Viewer3D | null>(null);
   const [models, setModels] = useState<LoadedModel[]>(() => sessionCache.get(roundId) ?? []);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [modelsMenu, setModelsMenu] = useState(false);
+  const modelsMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!modelsMenu) return;
+    const close = (e: MouseEvent) => {
+      if (modelsMenuRef.current && !modelsMenuRef.current.contains(e.target as Node)) setModelsMenu(false);
+    };
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [modelsMenu]);
   const [loading, setLoading] = useState<{ msg: string; pct: number } | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [ghost, setGhost] = useState(true);
@@ -497,37 +509,60 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         {!compact && <span className="mx-1 h-5 w-px bg-slate-700" />}
         <button onClick={() => viewerRef.current?.fitAll()} className={`${btn} hover:bg-slate-700`} title="Ajustar a todo el modelo"><Maximize className="w-3.5 h-3.5" />{!compact && ' Ajustar'}</button>
         <label className="flex items-center gap-1" title="Atenuar modelo"><input type="checkbox" checked={ghost} onChange={(e) => setGhost(e.target.checked)} /> {compact ? 'Atenuar' : 'Atenuar modelo'}</label>
-        {toolbarExtra && <div className="ml-auto">{toolbarExtra}</div>}
-        <button onClick={() => setPanel(!panel)} className={`${btn} hover:bg-slate-700 ${toolbarExtra ? '' : 'ml-auto'}`} title="Lista de conflictos">
+        {models.length > 0 && (
+          <div className="relative ml-auto" ref={modelsMenuRef}>
+            <button onClick={() => setModelsMenu(!modelsMenu)} className={`${seg} ${modelsMenu ? segOn : segOff}`} title="Modelos que integran el proyecto (mostrar, ocultar o quitar)">
+              <Layers className="w-3.5 h-3.5" /> {compact ? 'Modelos' : 'Modelos del proyecto'} ({models.length - hidden.size}/{models.length})
+              <ChevronDown className={`w-3.5 h-3.5 transition ${modelsMenu ? 'rotate-180' : ''}`} />
+            </button>
+            {modelsMenu && (
+              <div className="absolute right-0 top-full mt-1 w-[360px] max-h-[60vh] overflow-auto bg-slate-900 border border-slate-700 rounded-lg shadow-2xl z-50 text-[11px]">
+                <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-700 sticky top-0 bg-slate-900">
+                  <span className="font-bold text-slate-200 flex-1">Modelos cargados</span>
+                  <button className="text-cyan-300 hover:underline" onClick={() => { setHidden(new Set()); models.forEach((m) => viewerRef.current?.setModelVisible(m.id, true)); }}>Mostrar todos</button>
+                  <button className="text-slate-400 hover:underline" onClick={() => { setHidden(new Set(models.map((m) => m.id))); models.forEach((m) => viewerRef.current?.setModelVisible(m.id, false)); }}>Ocultar todos</button>
+                </div>
+                {models.map((m) => {
+                  const off = hidden.has(m.id);
+                  const setOnly = () => {
+                    const h = new Set(models.filter((x) => x.id !== m.id).map((x) => x.id));
+                    setHidden(h);
+                    models.forEach((x) => viewerRef.current?.setModelVisible(x.id, !h.has(x.id)));
+                  };
+                  return (
+                    <div key={m.id} className={`flex items-center gap-2 px-3 py-1.5 border-b border-slate-800 hover:bg-slate-800 ${off ? 'opacity-60' : ''}`}>
+                      <button title={off ? 'Mostrar' : 'Ocultar'} onClick={() => {
+                        const h = new Set(hidden);
+                        h.has(m.id) ? h.delete(m.id) : h.add(m.id);
+                        setHidden(h);
+                        viewerRef.current?.setModelVisible(m.id, !h.has(m.id));
+                      }}>
+                        {off ? <EyeOff className="w-3.5 h-3.5 text-slate-500" /> : <Eye className="w-3.5 h-3.5 text-cyan-300" />}
+                      </button>
+                      <Box className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                      <span className="flex-1 min-w-0 truncate text-slate-100" title={m.name}>{m.name}</span>
+                      <span className="text-[9px] uppercase text-slate-500">{m.format}</span>
+                      {m.format === 'fbx' && <ModelTransformControl dark model={m} onChange={() => { setModels((p) => [...p]); viewerRef.current?.fitAll(); }} />}
+                      <button title="Ver solo este modelo" className="text-slate-400 hover:text-white" onClick={setOnly}><Focus className="w-3.5 h-3.5" /></button>
+                      <button title="Quitar del visor" className="text-slate-500 hover:text-red-400 text-sm leading-none" onClick={() => {
+                        viewerRef.current?.removeModel(m.id);
+                        disposeModel(m);
+                        setModels((p) => p.filter((x) => x.id !== m.id));
+                      }}>×</button>
+                    </div>
+                  );
+                })}
+                {calibration.length() > 0 && <div className="px-3 py-1.5 text-cyan-300">Esferas alineadas automáticamente a los modelos</div>}
+              </div>
+            )}
+          </div>
+        )}
+        {toolbarExtra && <div className={models.length > 0 ? '' : 'ml-auto'}>{toolbarExtra}</div>}
+        <button onClick={() => setPanel(!panel)} className={`${btn} hover:bg-slate-700 ${toolbarExtra || models.length ? '' : 'ml-auto'}`} title="Lista de conflictos">
           {panel ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
         </button>
       </div>
 
-      {/* Modelos cargados */}
-      {models.length > 0 && (
-        <div className="flex flex-wrap gap-1 px-3 py-1 bg-slate-900 border-b border-slate-800 text-[11px] text-white">
-          {models.map((m) => (
-            <span key={m.id} className="flex items-center gap-1 bg-slate-800 rounded px-1.5 py-0.5">
-              <button title="Mostrar/ocultar" onClick={() => {
-                const h = new Set(hidden);
-                h.has(m.id) ? h.delete(m.id) : h.add(m.id);
-                setHidden(h);
-                viewerRef.current?.setModelVisible(m.id, !h.has(m.id));
-              }}>
-                {hidden.has(m.id) ? <EyeOff className="w-3 h-3 text-slate-500" /> : <Eye className="w-3 h-3" />}
-              </button>
-              <Box className="w-3 h-3 text-cyan-300" /> {m.name}
-              {m.format === 'fbx' && <ModelTransformControl dark model={m} onChange={() => { setModels((p) => [...p]); viewerRef.current?.fitAll(); }} />}
-              <button title="Quitar" className="text-slate-500 hover:text-red-400" onClick={() => {
-                viewerRef.current?.removeModel(m.id);
-                disposeModel(m);
-                setModels((p) => p.filter((x) => x.id !== m.id));
-              }}>×</button>
-            </span>
-          ))}
-          {calibration.length() > 0 && <span className="text-cyan-300 ml-auto">Esferas alineadas automáticamente a los modelos</span>}
-        </div>
-      )}
       {(errors.length > 0 || (notFound && models.length > 0)) && (
         <div className="px-3 py-1.5 bg-amber-950/60 text-amber-200 text-[11px] flex flex-col gap-0.5 border-b border-amber-900">
           {notFound && models.length > 0 && <span className="flex items-center gap-1"><AlertTriangle className="w-3 h-3" /> {notFound}</span>}
