@@ -99,35 +99,46 @@ export function VersionComparePanel({
 }: VersionComparePanelProps) {
   // Version 1 (Base / Milestone A) State
   const [v1ImageMap, setV1ImageMap] = useState<ImageMap>({});
+  // En la plataforma se empieza vacío (sin el caso de ejemplo): se llena con las rondas del proyecto
   const [v1Tests, setV1Tests] = useState<ClashTest[]>(() => {
+    if (hideSourceControls) return [];
     const res = parseNavisworksXML(SAMPLE_VERSION_1_XML);
     return res.tests.length > 0 ? applyImagesToTests(res.tests, {}) : currentTests;
   });
 
-  const [v1Meta, setV1Meta] = useState<VersionMetadata>({
-    id: 'v1',
-    name: 'Hito 1 - Línea Base Inicial (Rev A)',
-    versionTag: 'Revisión A',
-    date: '2026-02-22',
-    author: 'Coord. BIM R. Jordan',
-    fileName: 'Navisworks_RevA_Baseline.xml',
-  });
+  const [v1Meta, setV1Meta] = useState<VersionMetadata>(() =>
+    hideSourceControls
+      ? { id: 'v1', name: 'Versión 1 · sin cargar', versionTag: 'V1', date: '', author: '', fileName: '' }
+      : {
+          id: 'v1',
+          name: 'Hito 1 - Línea Base Inicial (Rev A)',
+          versionTag: 'Revisión A',
+          date: '2026-02-22',
+          author: 'Coord. BIM R. Jordan',
+          fileName: 'Navisworks_RevA_Baseline.xml',
+        }
+  );
 
   // Version 2 (Revised / Milestone B) State
   const [v2ImageMap, setV2ImageMap] = useState<ImageMap>({});
   const [v2Tests, setV2Tests] = useState<ClashTest[]>(() => {
+    if (hideSourceControls) return [];
     const res = parseNavisworksXML(SAMPLE_VERSION_2_XML);
     return res.tests.length > 0 ? applyImagesToTests(res.tests, {}) : currentTests;
   });
 
-  const [v2Meta, setV2Meta] = useState<VersionMetadata>({
-    id: 'v2',
-    name: 'Hito 2 - Coordinación Avanzada (Rev B)',
-    versionTag: 'Revisión B',
-    date: '2026-02-28',
-    author: 'Ing. M. Torres / Coord. BIM',
-    fileName: 'Navisworks_RevB_Coordination.xml',
-  });
+  const [v2Meta, setV2Meta] = useState<VersionMetadata>(() =>
+    hideSourceControls
+      ? { id: 'v2', name: 'Versión 2 · sin cargar', versionTag: 'V2', date: '', author: '', fileName: '' }
+      : {
+          id: 'v2',
+          name: 'Hito 2 - Coordinación Avanzada (Rev B)',
+          versionTag: 'Revisión B',
+          date: '2026-02-28',
+          author: 'Ing. M. Torres / Coord. BIM',
+          fileName: 'Navisworks_RevB_Coordination.xml',
+        }
+  );
 
   // Precarga desde rondas de la plataforma
   useEffect(() => {
