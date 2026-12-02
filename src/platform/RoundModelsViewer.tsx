@@ -11,6 +11,10 @@ import { ensurePermission, getLinkedFolder } from './archive';
 import { supabase } from './supabase';
 import { ModelTransformControl } from './ModelTransformControl';
 import { getClashLevel } from '../components/IFCViewerPanel';
+import { useProject } from './ProjectShell';
+import { listTracking } from './api';
+import { clashMatchKey } from './clashKey';
+import { memberKey, memberLabel, PRIORITY_LABEL, TRACKING_COLOR, TRACKING_LABEL, type Tracking, type TrackingStatus } from './types';
 import { densities, levelColorMap, PALETTES, samplePalette, type PaletteId } from './levelColors';
 import {
   AlertTriangle,
@@ -35,6 +39,12 @@ import {
   MessageSquare,
   ChevronDown,
   Swords,
+  UserCheck,
+  UserPlus,
+  BadgeCheck,
+  Flag,
+  ListChecks,
+  CalendarClock,
 } from 'lucide-react';
 
 export interface ModelsViewerProps {
@@ -66,6 +76,21 @@ const STATUS: Record<string, { label: string; color: string }> = {
 
 const hex = (c: THREE.Color) => `#${c.getHexString()}`;
 
+type AttrMode = 'responsable' | 'asignado' | 'aprobo' | 'prioridad' | 'seguimiento' | 'compromiso';
+type ColorMode = 'niveles' | 'estatus' | 'calor' | AttrMode;
+const ATTR_MODES: AttrMode[] = ['responsable', 'asignado', 'aprobo', 'prioridad', 'seguimiento', 'compromiso'];
+const ATTR_PALETTE = ['#2563eb', '#f97316', '#16a34a', '#a855f7', '#0ea5e9', '#e11d48', '#ca8a04', '#14b8a6', '#7c3aed', '#db2777'];
+const COLOR_MODES: { k: Exclude<ColorMode, 'calor'>; label: string; icon: React.ReactNode }[] = [
+  { k: 'niveles', label: 'Nivel', icon: <Building className="w-3.5 h-3.5" /> },
+  { k: 'estatus', label: 'Estatus', icon: <CircleDot className="w-3.5 h-3.5" /> },
+  { k: 'responsable', label: 'Responsable', icon: <UserCheck className="w-3.5 h-3.5" /> },
+  { k: 'asignado', label: 'Asignado', icon: <UserPlus className="w-3.5 h-3.5" /> },
+  { k: 'aprobo', label: 'Aprobó', icon: <BadgeCheck className="w-3.5 h-3.5" /> },
+  { k: 'prioridad', label: 'Prioridad', icon: <Flag className="w-3.5 h-3.5" /> },
+  { k: 'seguimiento', label: 'Seguimiento', icon: <ListChecks className="w-3.5 h-3.5" /> },
+  { k: 'compromiso', label: 'Compromiso', icon: <CalendarClock className="w-3.5 h-3.5" /> },
+];
+
 export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, selectedClash, onSelectClash, units, compact, toolbarExtra, onOpenComments }: ModelsViewerProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Viewer3D | null>(null);
@@ -96,6 +121,16 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     window.addEventListener('mousedown', close);
     return () => window.removeEventListener('mousedown', close);
   }, [viewMenu]);
+  const [colorMenu, setColorMenu] = useState(false);
+  const colorMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!colorMenu) return;
+    const close = (e: MouseEvent) => {
+      if (colorMenuRef.current && !colorMenuRef.current.contains(e.target as Node)) setColorMenu(false);
+    };
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [colorMenu]);
   const [legendMenu, setLegendMenu] = useState(false);
   const legendMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -121,7 +156,69 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [spheres, setSpheres] = useState(true);
   const [notFound, setNotFound] = useState('');
   const [panel, setPanel] = useState(!compact);
-  const [mode, setMode] = useState<'niveles' | 'estatus' | 'calor'>('niveles');
+  const [mode, setModeRaw] = useState<ColorMode>('niveles');
+  const [attrFilter, setAttrFilter] = useState(''); // filtro por categoría del atributo (Responsable, Prioridad, …)
+  const setMode = (m: ColorMode) => {
+    setModeRaw(m);
+    setAttrFilter('');
+  };
+  const proj = useProject();
+  const [tracking, setTracking] = useState<Map<string, Tracking>>(new Map());
+  useEffect(() => {
+    if (!['responsable', 'prioridad', 'seguimiento', 'compromiso'].includes(mode)) return;
+    listTracking(projectId)
+      .then((ts) => setTracking(new Map(ts.map((t) => [t.clash_key, t]))))
+      .catch(() => {});
+  }, [mode, projectId]);
+  /** Categoría (clave, etiqueta y color) de cada interferencia según el atributo elegido. */
+  const attrOf = useMemo(() => {
+    if (!ATTR_MODES.includes(mode as AttrMode)) return null;
+    const today = new Date().toISOString().slice(0, 10);
+    const in7 = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+    const names = new Map((proj?.members ?? []).map((m) => [memberKey(m).toLowerCase(), memberLabel(m)]));
+    const dyn = new Map<string, string>(); // colores para valores libres (personas)
+    const pal = (k: string) => {
+      if (!dyn.has(k)) dyn.set(k, ATTR_PALETTE[dyn.size % ATTR_PALETTE.length]);
+      return dyn.get(k)!;
+    };
+    const NONE = '#94a3b8';
+    const fn = (c: ClashResult): { key: string; label: string; color: string } => {
+      const t = tracking.get(clashMatchKey(c));
+      const person = (v: string | null | undefined, none: string) => {
+        const k = (v ?? '').trim();
+        if (!k) return { key: '_none', label: none, color: NONE };
+        return { key: k.toLowerCase(), label: names.get(k.toLowerCase()) ?? k, color: pal(k.toLowerCase()) };
+      };
+      switch (mode as AttrMode) {
+        case 'responsable':
+          return t?.responsible_email ? person(t.responsible_email, 'Sin responsable') : t?.responsible_discipline ? person(t.responsible_discipline, 'Sin responsable') : person('', 'Sin responsable');
+        case 'asignado':
+          return person(c.assignedTo, 'Sin asignar');
+        case 'aprobo':
+          return person(c.approvedBy, 'Sin aprobar');
+        case 'prioridad': {
+          const p = t?.priority ?? 'media';
+          return { key: p, label: PRIORITY_LABEL[p], color: p === 'alta' ? '#dc2626' : p === 'media' ? '#f59e0b' : '#22c55e' };
+        }
+        case 'seguimiento': {
+          const st = (t?.tracking_status ?? 'abierta') as TrackingStatus;
+          return { key: st, label: TRACKING_LABEL[st], color: TRACKING_COLOR[st] };
+        }
+        case 'compromiso': {
+          const st = t?.tracking_status ?? 'abierta';
+          if (!(st === 'abierta' || st === 'en_proceso')) return { key: 'cerrada', label: 'Cerrada', color: '#0ea5e9' };
+          const d = t?.due_date;
+          if (!d) return { key: 'sin_fecha', label: 'Sin fecha', color: NONE };
+          if (d < today) return { key: 'vencida', label: 'Vencida', color: '#dc2626' };
+          if (d <= in7) return { key: 'semana', label: 'Próximos 7 días', color: '#f59e0b' };
+          return { key: 'posterior', label: 'En plazo', color: '#16a34a' };
+        }
+      }
+    };
+    const map = new Map<string, { key: string; label: string; color: string }>();
+    clashes.forEach((c) => map.set(c.id, fn(c)));
+    return map;
+  }, [mode, clashes, tracking, proj?.members]);
   const [palette, setPalette] = useState<PaletteId>('bimloading');
   // vista general (todas las esferas) solo la primera vez que se abre la ronda; en la vista dividida
   // o al volver a esta vista se enfoca directamente la interferencia seleccionada
@@ -266,11 +363,12 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     return clashes.filter((c) => {
       if (level && levelOf.get(c.id) !== level) return false;
       if (status && c.status !== status) return false;
+      if (attrFilter && attrOf && attrOf.get(c.id)?.key !== attrFilter) return false;
       if (s && ![c.name, c.item1?.itemName, c.item2?.itemName, c.guid, c.gridLocation, c.item1?.elementId, c.item2?.elementId].some((x) => String(x ?? '').toLowerCase().includes(s)))
         return false;
       return true;
     });
-  }, [clashes, level, status, q, levelOf]);
+  }, [clashes, level, status, q, levelOf, attrFilter, attrOf]);
 
   const sceneSize = useMemo(() => {
     const box = new THREE.Box3();
@@ -409,6 +507,9 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         }
         if (mode === 'estatus') {
           return { id: c.id, p: posOf.get(c.id)!, color: new THREE.Color(STATUS[c.status]?.color ?? '#94a3b8').getHex(), size: sphereR, opacity: 0.75, active: c.id === activeId };
+        }
+        if (attrOf) {
+          return { id: c.id, p: posOf.get(c.id)!, color: new THREE.Color(attrOf.get(c.id)?.color ?? '#94a3b8').getHex(), size: sphereR, opacity: 0.75, active: c.id === activeId };
         }
         return { id: c.id, p: posOf.get(c.id)!, color: (colors.get(levelOf.get(c.id)!) ?? new THREE.Color('#94a3b8')).getHex(), size: sphereR, opacity: 0.75, active: c.id === activeId };
       });
@@ -578,6 +679,20 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     return m;
   }, [clashes, level, levelOf]);
 
+  /** Leyenda del atributo elegido: categorías con su color y cuántas interferencias tiene cada una. */
+  const attrLegend = useMemo(() => {
+    if (!attrOf) return [];
+    const m = new Map<string, { key: string; label: string; color: string; count: number }>();
+    clashes.forEach((c) => {
+      if (level && levelOf.get(c.id) !== level) return;
+      const a = attrOf.get(c.id)!;
+      const e = m.get(a.key) ?? { ...a, count: 0 };
+      e.count++;
+      m.set(a.key, e);
+    });
+    return [...m.values()].sort((x, y) => (x.key === '_none' ? 1 : y.key === '_none' ? -1 : y.count - x.count));
+  }, [attrOf, clashes, level, levelOf]);
+
   const btn = 'flex items-center gap-1 rounded px-2 py-1';
   const seg = 'flex items-center gap-1 rounded px-2.5 py-1 border font-semibold transition';
   const segOn = 'bg-slate-100 text-slate-900 border-white';
@@ -634,8 +749,23 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         <button onClick={() => setSpheres(!spheres)} className={`${seg} ${spheres ? segOn : segOff}`} title="Mostrar u ocultar las esferas">
           {spheres ? 'On' : 'Off'}
         </button>
-        <button onClick={() => setMode('niveles')} className={`${seg} ${mode === 'niveles' ? segOn : segOff}`} title="Color de esferas por nivel"><Building className="w-3.5 h-3.5" /> Nivel</button>
-        <button onClick={() => setMode('estatus')} className={`${seg} ${mode === 'estatus' ? segOn : segOff}`} title="Color de esferas por estatus"><CircleDot className="w-3.5 h-3.5" /> Estatus</button>
+        <div className="relative" ref={colorMenuRef}>
+          <button onClick={() => setColorMenu(!colorMenu)} className={`${seg} ${colorMenu ? segOn : segOff}`} title="Color de esferas por: nivel, estatus, responsable, asignado, aprobó, prioridad, seguimiento o compromiso">
+            {COLOR_MODES.find((o) => o.k === mode)?.icon ?? <Building className="w-3.5 h-3.5" />}
+            <span>Por: <b>{COLOR_MODES.find((o) => o.k === mode)?.label ?? 'Mapa de calor'}</b></span>
+            <ChevronDown className={`w-3.5 h-3.5 transition ${colorMenu ? 'rotate-180' : ''}`} />
+          </button>
+          {colorMenu && (
+            <div className="absolute left-0 top-full mt-1 w-[200px] bg-slate-900 border border-slate-700 rounded-lg shadow-2xl z-50 text-white text-[11px] py-1">
+              <div className="px-3 py-1 text-slate-400 font-semibold">Color de esferas por:</div>
+              {COLOR_MODES.map((o) => (
+                <button key={o.k} onClick={() => { setColorMenu(false); setMode(o.k); if (allClashes || !spheres) { setAllClashes(false); setSpheres(true); } }} className={`flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-slate-800 ${mode === o.k ? 'bg-slate-700' : ''}`}>
+                  {o.icon}<span className="flex-1">{o.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <select
           className={`bg-slate-800 border border-slate-600 rounded px-1.5 py-1 disabled:opacity-40 ${compact ? 'max-w-[110px]' : ''}`}
           value={palette}
@@ -648,8 +778,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         {mode !== 'calor' && (
         <div className="relative" ref={legendMenuRef}>
           <button onClick={() => setLegendMenu(!legendMenu)} className={`${seg} ${legendMenu ? segOn : segOff}`} title="Leyenda de las esferas: interferencias por nivel, por estatus o densidad">
-            {mode === 'niveles' ? <Building className="w-3.5 h-3.5" /> : mode === 'estatus' ? <CircleDot className="w-3.5 h-3.5" /> : <Flame className="w-3.5 h-3.5" />}
-            {compact ? ' Leyenda' : mode === 'niveles' ? ' Interferencias por nivel' : mode === 'estatus' ? ' Interferencias por estatus' : ' Densidad'}
+            {COLOR_MODES.find((o) => o.k === mode)?.icon ?? <Flame className="w-3.5 h-3.5" />}
+            {compact ? ' Leyenda' : ` Interferencias por ${(COLOR_MODES.find((o) => o.k === mode)?.label ?? 'densidad').toLowerCase()}`}
             <ChevronDown className={`w-3.5 h-3.5 transition ${legendMenu ? 'rotate-180' : ''}`} />
           </button>
           {legendMenu && (
@@ -683,6 +813,22 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                     <span className="inline-block w-3 h-3 rounded-full border border-white/40" style={{ background: st.color }} />
                     <span className="flex-1">{st.label}</span>
                     <span className="text-slate-400 ml-3">{statusCounts[k] ?? 0}</span>
+                  </button>
+                ))}
+              </>
+            ) : attrOf ? (
+              <>
+                <div className="font-bold mb-1 flex items-center gap-1">{COLOR_MODES.find((o) => o.k === mode)?.icon} Interferencias por {COLOR_MODES.find((o) => o.k === mode)?.label.toLowerCase()}</div>
+                <button onClick={() => setAttrFilter('')} className={`flex items-center gap-1.5 w-full text-left rounded px-1 ${!attrFilter ? 'bg-slate-700' : ''}`}>
+                  <Eye className="w-3 h-3 text-cyan-300" />
+                  <span className="flex-1 font-semibold">Ver todo</span>
+                  <span className="text-slate-400 ml-3">{attrLegend.reduce((a, b) => a + b.count, 0)}</span>
+                </button>
+                {attrLegend.map((a) => (
+                  <button key={a.key} onClick={() => setAttrFilter(attrFilter === a.key ? '' : a.key)} className={`flex items-center gap-1.5 w-full text-left rounded px-1 ${attrFilter === a.key ? 'bg-slate-700' : ''}`}>
+                    <span className="inline-block w-3 h-3 rounded-full border border-white/40 shrink-0" style={{ background: a.color }} />
+                    <span className="flex-1 truncate">{a.label}</span>
+                    <span className="text-slate-400 ml-3">{a.count}</span>
                   </button>
                 ))}
               </>
