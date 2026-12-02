@@ -98,6 +98,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [modelsMenu, setModelsMenu] = useState(false);
   const [allClashes, setAllClashes] = useState(false); // resaltar los elementos de todas las interferencias
+  const [catOnClashes, setCatOnClashes] = useState(false); // en las vistas de clashes, colorear los elementos según «Por:»
   const [sec, setSec] = useState<SectionState>(SECTION_INITIAL); // herramienta de sección
   const secBoxRef = useRef<{ key: string; box: THREE.Box3; rot: number }>({ key: '', box: new THREE.Box3(), rot: 0 });
   /** Marco de la sección (giro del edificio y su caja en ese marco), recalculado solo si cambian los modelos. */
@@ -496,6 +497,16 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   }, []);
 
   // ---------------- dibujo ----------------
+  /** Color de la categoría de una interferencia según «Por:» (nivel, estatus, responsable…, o densidad). */
+  const catColor = (c: ClashResult): number => {
+    if (mode === 'calor') {
+      const t = density.max > 1 ? ((density.map.get(c.id) ?? 1) - 1) / (density.max - 1) : 0;
+      return samplePalette(PALETTES.termico.stops, t).getHex();
+    }
+    if (mode === 'estatus') return new THREE.Color(STATUS[c.status]?.color ?? '#94a3b8').getHex();
+    if (attrOf) return new THREE.Color(attrOf.get(c.id)?.color ?? '#94a3b8').getHex();
+    return (colors.get(levelOf.get(c.id)!) ?? new THREE.Color('#94a3b8')).getHex();
+  };
   const markerList = (activeId?: string) =>
     filtered
       .filter((c) => posOf.has(c.id))
@@ -530,8 +541,11 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
           const a = find(c.item1);
           const b = find(c.item2);
           if (!a && !b) miss++;
-          if (a && !seen.has(a)) { seen.add(a); g.push({ el: a, color: 0xef4444 }); }
-          if (b && !seen.has(b)) { seen.add(b); g.push({ el: b, color: 0x22c55e }); }
+          // con «Por:» elegido en esta vista, ambos elementos toman el color de la categoría de la interferencia
+          const ca = catOnClashes ? catColor(c) : 0xef4444;
+          const cb = catOnClashes ? catColor(c) : 0x22c55e;
+          if (a && !seen.has(a)) { seen.add(a); g.push({ el: a, color: ca }); }
+          if (b && !seen.has(b)) { seen.add(b); g.push({ el: b, color: cb }); }
         });
         v.highlight(g, ghost);
         if (miss) setNotFound(`${miss} de ${filtered.length} interferencias no tienen sus elementos en los modelos cargados.`);
@@ -558,7 +572,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
       if (p && doFit) v.fitBox(new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(4, 4, 4)), 1.25);
     }
     fittedFor.current = fitKey;
-  }, [selectedClash?.id, overview, models, index, ghost, mode, filtered, colors, posOf, density, spheres, allClashes]);
+  }, [selectedClash?.id, overview, models, index, ghost, mode, filtered, colors, posOf, density, spheres, allClashes, catOnClashes, attrOf]);
 
   // sección: aplicar planos / caja
   useEffect(() => {
@@ -621,6 +635,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
 
   /** Vista general por: esferas, clashes (todos resaltados), mapa de calor o modelo sin atenuar. */
   const viewBy = (k: 'esferas' | 'todos' | 'clashes' | 'calor' | 'general' | 'modeloClashes') => {
+    setCatOnClashes(false);
     if (k === 'todos') {
       setLevel('');
       setStatus('');
@@ -771,7 +786,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
             <div className="absolute left-0 top-full mt-1 w-[200px] bg-slate-900 border border-slate-700 rounded-lg shadow-2xl z-50 text-white text-[11px] py-1">
               <div className="px-3 py-1 text-slate-400 font-semibold">Color de esferas por:</div>
               {COLOR_MODES.map((o) => (
-                <button key={o.k} onClick={() => { setColorMenu(false); setMode(o.k); if (allClashes || !spheres) { setAllClashes(false); setSpheres(true); } }} className={`flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-slate-800 ${mode === o.k ? 'bg-slate-700' : ''}`}>
+                <button key={o.k} onClick={() => { setColorMenu(false); setMode(o.k); if (allClashes) setCatOnClashes(true); }} className={`flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-slate-800 ${mode === o.k ? 'bg-slate-700' : ''}`}>
                   {o.icon}<span className="flex-1">{o.label}</span>
                 </button>
               ))}
