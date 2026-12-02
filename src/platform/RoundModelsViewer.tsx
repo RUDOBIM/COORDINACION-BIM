@@ -519,11 +519,12 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   };
 
   /** Vista general por: esferas, clashes (todos resaltados), mapa de calor o modelo sin atenuar. */
-  const viewBy = (k: 'esferas' | 'clashes' | 'calor' | 'general') => {
-    if (k === 'clashes') {
+  const viewBy = (k: 'esferas' | 'clashes' | 'calor' | 'general' | 'modeloClashes') => {
+    if (k === 'clashes' || k === 'modeloClashes') {
       setAllClashes(true);
       goOverview();
       setSpheres(false);
+      setGhost(k === 'clashes');
       return;
     }
     setAllClashes(false);
@@ -598,10 +599,11 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                 ['clashes', <Swords className="w-3.5 h-3.5 text-red-400" />, 'Clashes', 'Elementos de todas las interferencias en rojo y verde'],
                 ['calor', <Flame className="w-3.5 h-3.5 text-orange-400" />, 'Mapa de calor', 'Esferas coloreadas por densidad de interferencias'],
                 ['general', <Box className="w-3.5 h-3.5 text-slate-300" />, 'General sin atenuar', 'Modelo completo con sus colores, sin esferas'],
+                ['modeloClashes', <Swords className="w-3.5 h-3.5 text-green-400" />, 'Modelo con clashes', 'Modelo completo sin atenuar con los elementos de todas las interferencias en rojo y verde'],
               ] as const).map(([k, icon, label, tip]) => {
                 const active =
                   overview &&
-                  (k === 'clashes' ? allClashes : k === 'general' ? !ghost && !spheres && !allClashes : k === 'calor' ? !allClashes && spheres && mode === 'calor' : !allClashes && spheres && ghost && mode !== 'calor');
+                  (k === 'clashes' ? allClashes && ghost : k === 'modeloClashes' ? allClashes && !ghost : k === 'general' ? !ghost && !spheres && !allClashes : k === 'calor' ? !allClashes && spheres && mode === 'calor' : !allClashes && spheres && ghost && mode !== 'calor');
                 return (
                   <button key={k} title={tip} onClick={() => { setViewMenu(false); viewBy(k); }} className={`flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-slate-800 ${active ? 'bg-slate-700' : ''}`}>
                     {icon}<span className="flex-1">{label}</span>
