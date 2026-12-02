@@ -419,9 +419,6 @@ export const ExecutiveReportDocument: React.FC<ExecutiveReportDocumentProps> = (
             {/* ============================================================ */}
             <section className="flex flex-col gap-3">
               <div className="flex items-center gap-2 border-b border-slate-300 pb-1.5">
-                <div className="w-5 h-5 rounded bg-indigo-600 text-white flex items-center justify-center text-xs font-bold">
-                  1
-                </div>
                 <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
                   1. Total de Conflictos por Test (Tabla y Gráfica Circular)
                 </h2>
@@ -517,9 +514,6 @@ export const ExecutiveReportDocument: React.FC<ExecutiveReportDocumentProps> = (
             {/* ============================================================ */}
             <section className="flex flex-col gap-3">
               <div className="flex items-center gap-2 border-b border-slate-300 pb-1.5">
-                <div className="w-5 h-5 rounded bg-blue-600 text-white flex items-center justify-center text-xs font-bold">
-                  2
-                </div>
                 <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
                   2. Estatus del Total de Conflictos (Consolidado Global)
                 </h2>
@@ -645,9 +639,6 @@ export const ExecutiveReportDocument: React.FC<ExecutiveReportDocumentProps> = (
             {/* ============================================================ */}
             <section className="flex flex-col gap-3">
               <div className="flex items-center gap-2 border-b border-slate-300 pb-1.5">
-                <div className="w-5 h-5 rounded bg-purple-600 text-white flex items-center justify-center text-xs font-bold">
-                  3
-                </div>
                 <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
                   3. Distribución por Asignación (ASSIGNED TO / ASIGNACIONES)
                 </h2>
@@ -738,9 +729,6 @@ export const ExecutiveReportDocument: React.FC<ExecutiveReportDocumentProps> = (
             {/* ============================================================ */}
             <section className="flex flex-col gap-3">
               <div className="flex items-center gap-2 border-b border-slate-300 pb-1.5">
-                <div className="w-5 h-5 rounded bg-emerald-600 text-white flex items-center justify-center text-xs font-bold">
-                  4
-                </div>
                 <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
                   4. Estatus Particular por Cada Test
                 </h2>

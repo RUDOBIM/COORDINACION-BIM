@@ -484,7 +484,6 @@ export function buildTrackingModel(round: Round, rounds: Round[], series: RoundS
 function SectionHead({ n, title }: { n: number; title: string }) {
   return (
     <div className="flex items-center gap-2 border-b border-slate-300 pb-1.5">
-      <div className="w-5 h-5 rounded bg-indigo-600 text-white flex items-center justify-center text-xs font-bold">{n}</div>
       <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
         {n}. {title}
       </h2>
