@@ -18,12 +18,14 @@ function loadCesium(): Promise<CesiumNS> {
 }
 
 // imágenes de los pines dibujadas en canvas (Cesium no decodifica SVG como imagen de billboard)
-const imgCache = new Map<string, HTMLCanvasElement>();
-function pinImg(active: boolean): HTMLCanvasElement {
+// Se usan como URL (PNG) para que Cesium las reutilice en su atlas de texturas: un canvas nuevo en cada
+// reagrupación hacía crecer el atlas sin fin y congelaba la página.
+const imgCache = new Map<string, string>();
+function pinImg(active: boolean): string {
   const k = 'pin' + active;
-  let c = imgCache.get(k);
-  if (c) return c;
-  c = document.createElement('canvas');
+  const hit = imgCache.get(k);
+  if (hit) return hit;
+  const c = document.createElement('canvas');
   c.width = 30; c.height = 40;
   const g = c.getContext('2d')!;
   g.scale(30 / 26, 40 / 34);
@@ -32,21 +34,23 @@ function pinImg(active: boolean): HTMLCanvasElement {
   g.fill(p);
   g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke(p);
   g.beginPath(); g.arc(13, 12.5, 4.6, 0, Math.PI * 2); g.fillStyle = '#fff'; g.fill();
-  imgCache.set(k, c);
-  return c;
+  const url = c.toDataURL('image/png');
+  imgCache.set(k, url);
+  return url;
 }
-function clusterImg(n: number): HTMLCanvasElement {
+function clusterImg(n: number): string {
   const k = 'cl' + n;
-  let c = imgCache.get(k);
-  if (c) return c;
-  c = document.createElement('canvas');
+  const hit = imgCache.get(k);
+  if (hit) return hit;
+  const c = document.createElement('canvas');
   c.width = 40; c.height = 40;
   const g = c.getContext('2d')!;
   g.beginPath(); g.arc(20, 20, 18, 0, Math.PI * 2); g.fillStyle = 'rgba(15,108,189,0.35)'; g.fill();
   g.beginPath(); g.arc(20, 20, 13, 0, Math.PI * 2); g.fillStyle = '#0f6cbd'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke();
   g.fillStyle = '#fff'; g.font = 'bold 13px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), 20, 21);
-  imgCache.set(k, c);
-  return c;
+  const url = c.toDataURL('image/png');
+  imgCache.set(k, url);
+  return url;
 }
 
 type Base = 'calles' | 'satelite';
@@ -94,6 +98,9 @@ export function ProjectsMap({ projects, selected, onSelect }: { projects: Projec
           requestRenderMode: true,
         });
         v.scene.globe.baseColor = Cs.Color.fromCssColorString('#cfe3f3');
+        v.scene.screenSpaceCameraController.maximumZoomDistance = 20000000; // no alejarse hasta perder el globo
+        v.scene.screenSpaceCameraController.minimumZoomDistance = 30;
+        v.scene.globe.tileCacheSize = 60;
         v.scene.skyAtmosphere.show = true;
         (v.cesiumWidget.creditContainer as HTMLElement).style.fontSize = '9px';
         viewer.current = v;
@@ -191,7 +198,8 @@ export function ProjectsMap({ projects, selected, onSelect }: { projects: Projec
       cl.label.show = false;
       cl.billboard.show = true;
       cl.billboard.id = cl.label.id;
-      cl.billboard.image = clusterImg(entities.length);
+      const img = clusterImg(entities.length);
+      if (cl.billboard.image !== img) cl.billboard.image = img;
       cl.billboard.verticalOrigin = Cs.VerticalOrigin.CENTER;
       cl.billboard.disableDepthTestDistance = Number.POSITIVE_INFINITY;
     });
@@ -207,7 +215,7 @@ export function ProjectsMap({ projects, selected, onSelect }: { projects: Projec
     if (!ready || !Cs || !v || !ds.current) return;
     for (const p of located) {
       const e = ds.current.entities.getById('p-' + p.id);
-      if (e) e.billboard.image = pinImg(p.id === selected);
+      if (e) e.billboard.image = new Cs.ConstantProperty(pinImg(p.id === selected));
     }
     const p = located.find((x) => x.id === selected);
     if (p) v.camera.flyTo({ destination: Cs.Cartesian3.fromDegrees(p.lng!, p.lat! - 0.012, 1800), orientation: { heading: 0, pitch: Cs.Math.toRadians(-50), roll: 0 }, duration: 1.6 });
