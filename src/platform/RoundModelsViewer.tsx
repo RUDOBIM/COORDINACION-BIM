@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { ClashItem, ClashResult } from '../types';
 import type { RoundModel } from './types';
-import { Viewer3D } from './three/Viewer3D';
+import { Viewer3D, boxToFrame } from './three/Viewer3D';
 import { SectionTool, SectionBar, SECTION_INITIAL, sectionCfg, applySectionDrag, type SectionState } from './SectionTool';
 import { disposeModel, fetchWithProgress, loadModelBuffer, MODEL_ACCEPT, type LoadedElement, type LoadedModel } from './three/modelLoaders';
 import { nwToScene } from './three/clashEngine';
@@ -74,7 +74,18 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [modelsMenu, setModelsMenu] = useState(false);
   const [allClashes, setAllClashes] = useState(false); // resaltar los elementos de todas las interferencias
   const [sec, setSec] = useState<SectionState>(SECTION_INITIAL); // herramienta de sección
-  const secBoxRef = useRef<{ key: string; box: THREE.Box3 }>({ key: '', box: new THREE.Box3() });
+  const secBoxRef = useRef<{ key: string; box: THREE.Box3; rot: number }>({ key: '', box: new THREE.Box3(), rot: 0 });
+  /** Marco de la sección (giro del edificio y su caja en ese marco), recalculado solo si cambian los modelos. */
+  const secFrame = () => {
+    const v = viewerRef.current;
+    if (!v) return secBoxRef.current;
+    const key = models.map((m) => m.id).join('|') + '#' + [...hidden].join('|') + '#' + (sec.align ? 'a' : 'n');
+    if (secBoxRef.current.key !== key) {
+      const rot = sec.align ? v.modelYaw() : 0;
+      secBoxRef.current = { key, rot, box: v.modelsBoxInFrame(rot) };
+    }
+    return secBoxRef.current;
+  };
   const modelsMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!modelsMenu) return;
@@ -432,10 +443,9 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   useEffect(() => {
     const v = viewerRef.current;
     if (!v) return;
-    const key = models.map((m) => m.id).join('|') + '#' + [...hidden].join('|');
-    if (secBoxRef.current.key !== key) secBoxRef.current = { key, box: v.modelsBox() };
+    const f = sec.mode === 'off' ? secBoxRef.current : secFrame();
     v.onSectionChange = (cfg) => setSec((s) => applySectionDrag(s, cfg));
-    v.setSectionTool(sectionCfg(sec, secBoxRef.current.box));
+    v.setSectionTool(sectionCfg(sec, f.box, f.rot));
   }, [sec, models, hidden]);
 
   // caja automática en el clash seleccionado (elemento más pequeño + margen)
@@ -456,7 +466,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     }
     if (!box) return;
     box.expandByScalar(sec.margin);
-    setSec((s) => ({ ...s, mode: 'caja', box: { min: box!.min.toArray() as any, max: box!.max.toArray() as any } }));
+    const fb = boxToFrame(box, secFrame().rot);
+    setSec((s) => ({ ...s, mode: 'caja', box: { min: fb.min.toArray() as any, max: fb.max.toArray() as any } }));
     viewerRef.current?.fitBox(box, 1.3);
   }, [selectedClash?.id, sec.auto, sec.margin, overview, models.length, index]);
 
@@ -621,7 +632,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         {/* Visor */}
         <div className="relative flex-1 min-w-0">
           <div ref={hostRef} className="absolute inset-0" />
-          <SectionBar sec={sec} setSec={setSec} modelBox={() => viewerRef.current?.modelsBox() ?? new THREE.Box3()} clashSelected={!!selectedClash && !overview} />
+          <SectionBar sec={sec} setSec={setSec} modelBox={() => secFrame().box} clashSelected={!!selectedClash && !overview} />
           {loading && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-slate-900/90 text-white text-xs rounded-lg px-4 py-2 flex items-center gap-2 shadow z-10">
               <Loader2 className="w-4 h-4 animate-spin" /> {loading.msg}

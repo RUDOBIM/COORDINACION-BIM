@@ -4,8 +4,16 @@ import type { LoadedElement, LoadedModel } from './modelLoaders';
 
 /** Configuración de la sección: un plano en el eje (0=X, 1=altura, 2=Y de Navisworks) o una caja. */
 export type SectionCfg =
-  | { kind: 'plane'; axis: number; pos: number; flip: boolean; bounds: THREE.Box3 }
-  | { kind: 'box'; box: THREE.Box3; bounds: THREE.Box3 };
+  | { kind: 'plane'; axis: number; pos: number; flip: boolean; bounds: THREE.Box3; rot?: number }
+  | { kind: 'box'; box: THREE.Box3; bounds: THREE.Box3; rot?: number };
+/** Las cajas y posiciones de la sección van en el marco del modelo: girado `rot` rad alrededor del eje vertical. */
+export function boxToFrame(box: THREE.Box3, rot: number): THREE.Box3 {
+  if (!rot || box.isEmpty()) return box.clone();
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -rot);
+  const out = new THREE.Box3();
+  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) out.expandByPoint(new THREE.Vector3(x, y, z).applyQuaternion(q));
+  return out;
+}
 
 /** Visor three.js ligero para modelos GLB/IFC cargados por la plataforma. */
 export class Viewer3D {
@@ -196,6 +204,7 @@ export class Viewer3D {
   private gzPlaneEdge!: THREE.LineSegments;
   private gzBox!: THREE.LineSegments;
   private gzCones: THREE.Mesh[] = [];
+  private gzFrame = new THREE.Group();
   private secCfg: SectionCfg | null = null;
   private clipArr: THREE.Plane[] = [];
   private cutOn = false;
@@ -232,7 +241,8 @@ export class Viewer3D {
       c.userData.cone = i;
       this.gzCones.push(c);
     }
-    this.gz.add(this.gzPlane, this.gzBox, ...this.gzCones);
+    this.gzFrame.add(this.gzPlane, this.gzBox, ...this.gzCones);
+    this.gz.add(this.gzFrame);
     this.gz.visible = false;
 
     const el = this.renderer.domElement;
@@ -269,11 +279,11 @@ export class Viewer3D {
         e.preventDefault();
         const cone = this.gzCones[i];
         const axis = cone.userData.axis as number, sign = cone.userData.sign as number;
-        const d = new THREE.Vector3().setComponent(axis, sign);
-        const p0 = cone.position.clone();
+        const d = new THREE.Vector3().setComponent(axis, sign).applyQuaternion(this.gzFrame.quaternion);
+        const p0 = cone.getWorldPosition(new THREE.Vector3());
         const s0 = axisParam(e, p0, d);
         if (s0 === null) return;
-        this.gzDrag = { cone: i, axis, sign, s0, v0: p0.getComponent(axis), id: e.pointerId, p0 };
+        this.gzDrag = { cone: i, axis, sign, s0, v0: cone.position.getComponent(axis), id: e.pointerId, p0 };
         this.gzDragged = true;
         this.controls.enabled = false;
         el.setPointerCapture(e.pointerId);
@@ -284,7 +294,7 @@ export class Viewer3D {
     el.addEventListener('pointermove', (e) => {
       if (this.gzDrag && e.pointerId === this.gzDrag.id && this.secCfg) {
         const g = this.gzDrag;
-        const d = new THREE.Vector3().setComponent(g.axis, g.sign);
+        const d = new THREE.Vector3().setComponent(g.axis, g.sign).applyQuaternion(this.gzFrame.quaternion);
         const s = axisParam(e, g.p0, d);
         if (s === null) return;
         const val = g.v0 + (s - g.s0) * g.sign;
@@ -361,15 +371,20 @@ export class Viewer3D {
       return;
     }
     this.gz.visible = true;
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), cfg.rot ?? 0);
+    this.gzFrame.quaternion.copy(q);
     const unit = (i: number, s: number) => new THREE.Vector3().setComponent(i, s);
+    // plano en el marco del modelo -> plano en el mundo
+    const wPlane = (nLocal: THREE.Vector3, pLocal: THREE.Vector3) =>
+      new THREE.Plane().setFromNormalAndCoplanarPoint(nLocal.clone().applyQuaternion(q), pLocal.clone().applyQuaternion(q));
     this.gzCones.forEach((c) => (c.visible = false));
     if (cfg.kind === 'plane') {
       const a = cfg.axis;
       const sign = cfg.flip ? -1 : 1; // el pin apunta hacia el lado que se recorta
-      this.clipArr = [new THREE.Plane(unit(a, -sign), sign * cfg.pos)];
       const b = cfg.bounds;
       const size = b.getSize(new THREE.Vector3()).multiplyScalar(1.08);
       const c = b.getCenter(new THREE.Vector3()).setComponent(a, cfg.pos);
+      this.clipArr = [wPlane(unit(a, -sign), c)];
       this.gzPlane.visible = true;
       this.gzBox.visible = false;
       this.gzPlane.position.copy(c);
@@ -389,7 +404,7 @@ export class Viewer3D {
       cone.userData.sign = sign;
     } else {
       const { min, max } = cfg.box;
-      this.clipArr = [0, 1, 2].flatMap((i) => [new THREE.Plane(unit(i, 1), -min.getComponent(i)), new THREE.Plane(unit(i, -1), max.getComponent(i))]);
+      this.clipArr = [0, 1, 2].flatMap((i) => [wPlane(unit(i, 1), min.clone()), wPlane(unit(i, -1), max.clone())]);
       this.gzPlane.visible = false;
       this.gzBox.visible = true;
       const c = cfg.box.getCenter(new THREE.Vector3());
@@ -407,8 +422,81 @@ export class Viewer3D {
           cone.userData.sign = s;
         }
     }
+    this.gz.updateMatrixWorld(true);
     this.renderer.clippingPlanes = this.clipArr;
     this.dirty = true;
+  }
+
+  /** Orientación dominante del modelo en planta (rad, 0..90°): según el área de sus caras verticales. */
+  modelYaw(): number {
+    const bins = new Float64Array(180); // medio grado
+    const tris: { mesh: THREE.Mesh; n: number }[] = [];
+    let total = 0;
+    this.models.forEach((m) =>
+      m.root.visible &&
+      m.root.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        const pos = mesh.isMesh ? mesh.geometry?.getAttribute('position') : null;
+        if (!pos) return;
+        const n = mesh.geometry.index ? mesh.geometry.index.count / 3 : pos.count / 3;
+        tris.push({ mesh, n });
+        total += n;
+      })
+    );
+    if (!total) return 0;
+    const stride = Math.max(1, Math.floor(total / 300000));
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+    for (const { mesh, n } of tris) {
+      mesh.updateWorldMatrix(true, false);
+      const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const idx = mesh.geometry.index;
+      for (let t = 0; t < n; t += stride) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3, i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1, i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        a.fromBufferAttribute(pos, i0).applyMatrix4(mesh.matrixWorld);
+        b.fromBufferAttribute(pos, i1).applyMatrix4(mesh.matrixWorld);
+        c.fromBufferAttribute(pos, i2).applyMatrix4(mesh.matrixWorld);
+        e1.subVectors(b, a).cross(e2.subVectors(c, a));
+        const area = e1.length();
+        if (area < 1e-9) continue;
+        const ny = e1.y / area;
+        if (Math.abs(ny) > 0.3) continue; // solo caras verticales (muros, columnas, fachadas)
+        let ang = Math.atan2(e1.z, e1.x) * (180 / Math.PI);
+        ang = ((ang % 90) + 90) % 90;
+        bins[Math.floor(ang * 2) % 180] += area;
+      }
+    }
+    let best = 0, bestV = -1;
+    for (let i = 0; i < 180; i++) {
+      let v = 0;
+      for (let k = -2; k <= 2; k++) v += bins[(i + k + 180) % 180] * (3 - Math.abs(k));
+      if (v > bestV) (bestV = v), (best = i);
+    }
+    let deg = (best + 0.5) / 2;
+    if (deg > 45) deg -= 90; // el giro más pequeño
+    if (Math.abs(deg) < 0.6) deg = 0; // ya está a escuadra
+    // atan2(z, x) mide desde +X hacia +Z; el giro alrededor de Y es el contrario
+    return -deg * (Math.PI / 180);
+  }
+
+  /** Caja de los modelos visibles en el marco del modelo (girado `rot`), ajustada elemento por elemento. */
+  modelsBoxInFrame(rot: number): THREE.Box3 {
+    if (!rot) return this.modelsBox();
+    const out = new THREE.Box3();
+    const qi = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -rot);
+    const p = new THREE.Vector3();
+    this.models.forEach((m) =>
+      m.root.visible &&
+      m.root.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.geometry) return;
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        mesh.updateWorldMatrix(true, false);
+        const bb = mesh.geometry.boundingBox!;
+        for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z])
+          out.expandByPoint(p.set(x, y, z).applyMatrix4(mesh.matrixWorld).applyQuaternion(qi));
+      })
+    );
+    return out;
   }
 
   /** Cara del corte en naranja: las caras interiores de los elementos cortados se pintan de color. */
@@ -457,7 +545,8 @@ export class Viewer3D {
   private draw() {
     if (this.gz.visible) {
       const k = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 0.07;
-      this.gzCones.forEach((c) => c.visible && c.scale.setScalar(Math.max(0.01, this.camera.position.distanceTo(c.position) * k)));
+      const wp = new THREE.Vector3();
+      this.gzCones.forEach((c) => c.visible && c.scale.setScalar(Math.max(0.01, this.camera.position.distanceTo(c.getWorldPosition(wp)) * k)));
     }
     this.renderer.render(this.scene, this.camera);
     if (this.gz.visible) {

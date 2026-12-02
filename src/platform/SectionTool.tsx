@@ -8,6 +8,7 @@ export type SectionMode = 'off' | 'x' | 'y' | 'z' | 'caja';
 export interface SectionState {
   mode: SectionMode;
   bar: boolean; // barra de herramientas visible en el visor
+  align: boolean; // alinear la sección a escuadra con el modelo (si el edificio está girado)
   planes: { t: number; flip: boolean }[]; // por eje de escena 0..2 (t = 0..1 dentro del modelo)
   box: { min: [number, number, number]; max: [number, number, number] } | null; // coordenadas de escena
   auto: boolean; // caja automática en el clash seleccionado
@@ -16,6 +17,7 @@ export interface SectionState {
 export const SECTION_INITIAL: SectionState = {
   mode: 'off',
   bar: false,
+  align: true,
   planes: [0, 1, 2].map(() => ({ t: 0.5, flip: false })),
   box: null,
   auto: false,
@@ -26,16 +28,16 @@ export const SECTION_INITIAL: SectionState = {
 const AXIS_OF: Record<'x' | 'y' | 'z', number> = { x: 0, y: 2, z: 1 };
 
 /** Configuración para el visor a partir del estado de la herramienta. */
-export function sectionCfg(sec: SectionState, model: THREE.Box3): SectionCfg | null {
+export function sectionCfg(sec: SectionState, model: THREE.Box3, rot = 0): SectionCfg | null {
   if (model.isEmpty() || sec.mode === 'off') return null;
   if (sec.mode === 'caja') {
-    const box = sec.box ? new THREE.Box3(new THREE.Vector3(...sec.box.min), new THREE.Vector3(...sec.box.max)) : model.clone();
-    return { kind: 'box', box, bounds: model };
+    const box = sec.box ? new THREE.Box3(new THREE.Vector3(...sec.box.min), new THREE.Vector3(...sec.box.max)) : model.clone().expandByScalar(0.05);
+    return { kind: 'box', box, bounds: model, rot };
   }
   const axis = AXIS_OF[sec.mode];
   const p = sec.planes[axis];
   const lo = model.min.getComponent(axis), hi = model.max.getComponent(axis);
-  return { kind: 'plane', axis, pos: lo + p.t * (hi - lo), flip: p.flip, bounds: model };
+  return { kind: 'plane', axis, pos: lo + p.t * (hi - lo), flip: p.flip, bounds: model, rot };
 }
 
 /** Estado nuevo después de arrastrar un pin en el visor. */
@@ -89,6 +91,12 @@ const IconBox = () => (
   </I>
 );
 
+const IconSquare = () => (
+  <I>
+    <path d="M5 19V5" /><path d="M5 19h14" /><path d="M5 14h5v5" />
+  </I>
+);
+
 /** Barra inferior del visor: Plano X, Plano Y, Plano Z, Caja, Invertir, Quitar (+ caja automática en el clash). */
 export function SectionBar({
   sec,
@@ -105,8 +113,9 @@ export function SectionBar({
   const pick = (m: SectionMode) => {
     if (sec.mode === m) return setSec({ ...sec, mode: 'off' });
     if (m === 'caja' && !sec.box) {
-      const b = modelBox();
+      const b = modelBox().clone();
       if (b.isEmpty()) return setSec({ ...sec, mode: m });
+      b.expandByScalar(Math.max(0.05, b.getSize(new THREE.Vector3()).length() * 0.005)); // sin coincidir con las caras del modelo
       return setSec({ ...sec, mode: m, box: { min: b.min.toArray() as any, max: b.max.toArray() as any } });
     }
     setSec({ ...sec, mode: m, auto: m === 'caja' ? sec.auto : false });
@@ -133,6 +142,14 @@ export function SectionBar({
       <button className={btn(sec.mode === 'caja')} onClick={() => pick('caja')} title="Caja de sección: arrastra los 6 pines para ajustar sus caras"><IconBox /> Caja</button>
       <button className={btn(false, !isPlane)} onClick={flip} disabled={!isPlane} title="Invertir el lado del modelo que se conserva"><ArrowLeftRight className="w-6 h-6" strokeWidth={1.6} /> Invertir</button>
       <button className={btn(false)} onClick={() => setSec({ ...sec, mode: 'off', auto: false, bar: false })} title="Quitar la sección"><Trash2 className="w-6 h-6" strokeWidth={1.6} /> Quitar</button>
+      <span className="mx-1 h-12 w-px bg-slate-600" />
+      <button
+        className={btn(sec.align)}
+        onClick={() => setSec({ ...sec, align: !sec.align, box: null, auto: false, mode: sec.mode === 'caja' ? 'off' : sec.mode })}
+        title="Alinear la sección a escuadra con el modelo (cuando el edificio está girado respecto al norte)"
+      >
+        <IconSquare /> Alinear
+      </button>
       <span className="mx-1 h-12 w-px bg-slate-600" />
       <div className="flex flex-col items-center gap-1 px-1">
         <button
