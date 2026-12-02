@@ -582,28 +582,37 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const seg = 'flex items-center gap-1 rounded px-2.5 py-1 border font-semibold transition';
   const segOn = 'bg-slate-100 text-slate-900 border-white';
   const segOff = 'border-slate-500 text-white hover:bg-slate-700';
+  const viewOpts = [
+                ['esferas', <CircleDot className="w-3.5 h-3.5 text-cyan-300" />, 'Esferas', 'Modelo atenuado con las esferas de las interferencias'],
+                ['clashes', <Swords className="w-3.5 h-3.5 text-red-400" />, 'Clashes', 'Elementos de todas las interferencias en rojo y verde'],
+                ['calor', <Flame className="w-3.5 h-3.5 text-orange-400" />, 'Mapa de calor', 'Esferas coloreadas por densidad de interferencias'],
+                ['general', <Box className="w-3.5 h-3.5 text-slate-300" />, 'General sin atenuar', 'Modelo completo con sus colores, sin esferas'],
+                ['modeloClashes', <Swords className="w-3.5 h-3.5 text-green-400" />, 'Modelo con clashes', 'Modelo completo sin atenuar con los elementos de todas las interferencias en rojo y verde'],
+              ] as const;
+  /** Tipo de vista general activo (se muestra en el botón principal). */
+  const viewKey: string | null = !overview
+    ? null
+    : allClashes
+      ? ghost ? 'clashes' : 'modeloClashes'
+      : !spheres
+        ? !ghost ? 'general' : null
+        : mode === 'calor' ? 'calor' : ghost ? 'esferas' : null;
+  const viewCur = viewOpts.find((o) => o[0] === viewKey);
   return (
     <div className="h-full w-full flex flex-col rounded-lg overflow-hidden border border-slate-800 bg-slate-900">
       {/* Barra superior */}
       <div className={`flex flex-wrap items-center ${compact ? 'gap-1.5 px-2' : 'gap-2 px-3'} py-2 bg-slate-900 text-white text-xs border-b border-slate-800`}>
         <div className="relative" ref={viewMenuRef}>
           <button onClick={() => setViewMenu(!viewMenu)} className={`${seg} ${overview ? segOn : segOff}`} title="Vista general del modelo: por esferas, clashes, mapa de calor o sin atenuar">
-            <Globe2 className="w-3.5 h-3.5" />{!compact && ' Vista general'}
+            {viewCur ? viewCur[1] : <Globe2 className="w-3.5 h-3.5" />}
+            {!compact && (viewCur ? <span>Vista: <b>{viewCur[2]}</b></span> : ' Vista general')}
             <ChevronDown className={`w-3.5 h-3.5 transition ${viewMenu ? 'rotate-180' : ''}`} />
           </button>
           {viewMenu && (
             <div className="absolute left-0 top-full mt-1 w-[230px] bg-slate-900 border border-slate-700 rounded-lg shadow-2xl z-50 text-white text-[11px] py-1">
               <div className="px-3 py-1 text-slate-400 font-semibold">Vista por:</div>
-              {([
-                ['esferas', <CircleDot className="w-3.5 h-3.5 text-cyan-300" />, 'Esferas', 'Modelo atenuado con las esferas de las interferencias'],
-                ['clashes', <Swords className="w-3.5 h-3.5 text-red-400" />, 'Clashes', 'Elementos de todas las interferencias en rojo y verde'],
-                ['calor', <Flame className="w-3.5 h-3.5 text-orange-400" />, 'Mapa de calor', 'Esferas coloreadas por densidad de interferencias'],
-                ['general', <Box className="w-3.5 h-3.5 text-slate-300" />, 'General sin atenuar', 'Modelo completo con sus colores, sin esferas'],
-                ['modeloClashes', <Swords className="w-3.5 h-3.5 text-green-400" />, 'Modelo con clashes', 'Modelo completo sin atenuar con los elementos de todas las interferencias en rojo y verde'],
-              ] as const).map(([k, icon, label, tip]) => {
-                const active =
-                  overview &&
-                  (k === 'clashes' ? allClashes && ghost : k === 'modeloClashes' ? allClashes && !ghost : k === 'general' ? !ghost && !spheres && !allClashes : k === 'calor' ? !allClashes && spheres && mode === 'calor' : !allClashes && spheres && ghost && mode !== 'calor');
+              {viewOpts.map(([k, icon, label, tip]) => {
+                const active = k === viewKey;
                 return (
                   <button key={k} title={tip} onClick={() => { setViewMenu(false); viewBy(k); }} className={`flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-slate-800 ${active ? 'bg-slate-700' : ''}`}>
                     {icon}<span className="flex-1">{label}</span>
