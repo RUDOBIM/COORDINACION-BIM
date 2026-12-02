@@ -86,6 +86,16 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     }
     return secBoxRef.current;
   };
+  const [legendMenu, setLegendMenu] = useState(false);
+  const legendMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!legendMenu) return;
+    const close = (e: MouseEvent) => {
+      if (legendMenuRef.current && !legendMenuRef.current.contains(e.target as Node)) setLegendMenu(false);
+    };
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [legendMenu]);
   const modelsMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!modelsMenu) return;
@@ -568,6 +578,46 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
           {Object.entries(PALETTES).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
         </select>
         <button onClick={() => setMode('calor')} className={`${seg} ${mode === 'calor' ? segOn : segOff}`} title="Color de esferas por densidad de interferencias (mapa de calor)"><Flame className="w-3.5 h-3.5" />{compact ? ' Calor' : ' Mapa de calor'}</button>
+        <div className="relative" ref={legendMenuRef}>
+          <button onClick={() => setLegendMenu(!legendMenu)} className={`${seg} ${legendMenu ? segOn : segOff}`} title="Leyenda de las esferas: interferencias por nivel, por estatus o densidad">
+            {mode === 'niveles' ? <Building className="w-3.5 h-3.5" /> : mode === 'estatus' ? <CircleDot className="w-3.5 h-3.5" /> : <Flame className="w-3.5 h-3.5" />}
+            {compact ? ' Leyenda' : mode === 'niveles' ? ' Interferencias por nivel' : mode === 'estatus' ? ' Interferencias por estatus' : ' Densidad'}
+            <ChevronDown className={`w-3.5 h-3.5 transition ${legendMenu ? 'rotate-180' : ''}`} />
+          </button>
+          {legendMenu && (
+            <div className="absolute left-0 top-full mt-1 min-w-[240px] max-w-[300px] max-h-[60vh] overflow-auto bg-slate-900 border border-slate-700 rounded-lg shadow-2xl z-50 text-white text-[11px] px-2.5 py-2">
+            {mode === 'niveles' ? (
+              <>
+                <div className="font-bold mb-1 flex items-center gap-1"><Building className="w-3 h-3" /> Interferencias por nivel</div>
+                {[...colors.entries()].map(([name, c]) => (
+                  <button key={name} onClick={() => setLevel(level === name ? '' : name)} className={`flex items-center gap-1.5 w-full text-left rounded px-1 ${level === name ? 'bg-slate-700' : ''}`}>
+                    <span className="inline-block w-3 h-3 rounded-full border border-white/40" style={{ background: hex(c) }} />
+                    <span className="truncate flex-1">{name}</span>
+                    <span className="text-slate-400">{levels.find((l) => l.name === name)?.count}</span>
+                  </button>
+                ))}
+              </>
+            ) : mode === 'estatus' ? (
+              <>
+                <div className="font-bold mb-1 flex items-center gap-1"><CircleDot className="w-3 h-3" /> Interferencias por estatus</div>
+                {Object.entries(STATUS).map(([k, st]) => (
+                  <button key={k} onClick={() => setStatus(status === k ? '' : k)} className={`flex items-center gap-1.5 w-full text-left rounded px-1 ${status === k ? 'bg-slate-700' : ''}`}>
+                    <span className="inline-block w-3 h-3 rounded-full border border-white/40" style={{ background: st.color }} />
+                    <span className="flex-1">{st.label}</span>
+                    <span className="text-slate-400 ml-3">{statusCounts[k] ?? 0}</span>
+                  </button>
+                ))}
+              </>
+            ) : (
+              <>
+                <div className="font-bold mb-1 flex items-center gap-1"><Flame className="w-3 h-3 text-orange-400" /> Densidad de interferencias</div>
+                <div className="h-2.5 w-48 rounded" style={{ background: `linear-gradient(90deg, ${PALETTES.termico.stops.join(',')})` }} />
+                <div className="flex justify-between w-48 text-slate-400"><span>1</span><span>{density.max} en {heatRadius.toFixed(1)} m</span></div>
+              </>
+            )}
+            </div>
+          )}
+        </div>
         <button
           onClick={() => { const on = !allClashes; setAllClashes(on); if (on) goOverview(); setSpheres(!on); }}
           className={`${seg} ${allClashes ? 'bg-red-500 text-white border-red-400' : segOff}`}
@@ -648,38 +698,6 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
               </div>
             </div>
           )}
-          {/* Leyenda */}
-          <div className="absolute bottom-2 left-2 bg-slate-900/90 text-white text-[11px] rounded-lg px-2.5 py-2 max-w-[260px] z-10">
-            {mode === 'niveles' ? (
-              <>
-                <div className="font-bold mb-1 flex items-center gap-1"><Building className="w-3 h-3" /> Interferencias por nivel</div>
-                {[...colors.entries()].map(([name, c]) => (
-                  <button key={name} onClick={() => setLevel(level === name ? '' : name)} className={`flex items-center gap-1.5 w-full text-left rounded px-1 ${level === name ? 'bg-slate-700' : ''}`}>
-                    <span className="inline-block w-3 h-3 rounded-full border border-white/40" style={{ background: hex(c) }} />
-                    <span className="truncate flex-1">{name}</span>
-                    <span className="text-slate-400">{levels.find((l) => l.name === name)?.count}</span>
-                  </button>
-                ))}
-              </>
-            ) : mode === 'estatus' ? (
-              <>
-                <div className="font-bold mb-1 flex items-center gap-1"><CircleDot className="w-3 h-3" /> Interferencias por estatus</div>
-                {Object.entries(STATUS).map(([k, st]) => (
-                  <button key={k} onClick={() => setStatus(status === k ? '' : k)} className={`flex items-center gap-1.5 w-full text-left rounded px-1 ${status === k ? 'bg-slate-700' : ''}`}>
-                    <span className="inline-block w-3 h-3 rounded-full border border-white/40" style={{ background: st.color }} />
-                    <span className="flex-1">{st.label}</span>
-                    <span className="text-slate-400 ml-3">{statusCounts[k] ?? 0}</span>
-                  </button>
-                ))}
-              </>
-            ) : (
-              <>
-                <div className="font-bold mb-1 flex items-center gap-1"><Flame className="w-3 h-3 text-orange-400" /> Densidad de interferencias</div>
-                <div className="h-2.5 w-48 rounded" style={{ background: `linear-gradient(90deg, ${PALETTES.termico.stops.join(',')})` }} />
-                <div className="flex justify-between w-48 text-slate-400"><span>1</span><span>{density.max} en {heatRadius.toFixed(1)} m</span></div>
-              </>
-            )}
-          </div>
           {selectedClash && !overview && (
             <div className="absolute top-2 left-2 bg-slate-900/90 text-white text-[11px] rounded px-2 py-1 flex gap-3 z-10">
               <b>{selectedClash.name}</b>
