@@ -1,174 +1,155 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import * as THREE from 'three';
-import { ChevronDown, Scissors, Crosshair, Box as BoxIcon, RotateCcw } from 'lucide-react';
+import { Scissors, ArrowLeftRight, Trash2, Crosshair } from 'lucide-react';
+import type { SectionCfg } from './three/Viewer3D';
 
-/** Ejes en la escena (Y arriba) con su nombre en coordenadas de Navisworks. */
-const AXES = [
-  { i: 0, label: 'X · Este–Oeste' },
-  { i: 2, label: 'Y · Norte–Sur' },
-  { i: 1, label: 'Z · Altura' },
-] as const;
-
-export type SectionMode = 'off' | 'planos' | 'caja';
+/** Herramienta activa: plano por eje (como Navisworks: X, Y, Z) o caja de sección. */
+export type SectionMode = 'off' | 'x' | 'y' | 'z' | 'caja';
 export interface SectionState {
   mode: SectionMode;
-  planes: { on: boolean; t: number; flip: boolean }[]; // por eje de escena 0..2, t = 0..1 dentro del modelo
+  bar: boolean; // barra de herramientas visible en el visor
+  planes: { t: number; flip: boolean }[]; // por eje de escena 0..2 (t = 0..1 dentro del modelo)
   box: { min: [number, number, number]; max: [number, number, number] } | null; // coordenadas de escena
   auto: boolean; // caja automática en el clash seleccionado
   margin: number; // m alrededor del elemento más pequeño
 }
 export const SECTION_INITIAL: SectionState = {
   mode: 'off',
-  planes: [0, 1, 2].map((i) => ({ on: i === 1, t: 0.5, flip: false })),
+  bar: false,
+  planes: [0, 1, 2].map(() => ({ t: 0.5, flip: false })),
   box: null,
   auto: false,
   margin: 0.5,
 };
 
-const comp = (v: THREE.Vector3, i: number) => (i === 0 ? v.x : i === 1 ? v.y : v.z);
-const unit = (i: number, s = 1) => new THREE.Vector3(i === 0 ? s : 0, i === 1 ? s : 0, i === 2 ? s : 0);
+/** Eje de la escena (Y arriba) para cada plano con nombre de Navisworks. */
+const AXIS_OF: Record<'x' | 'y' | 'z', number> = { x: 0, y: 2, z: 1 };
 
-/** Planos de corte y caja auxiliar a partir del estado de la herramienta. */
-export function sectionPlanes(sec: SectionState, model: THREE.Box3): { planes: THREE.Plane[]; helper: THREE.Box3 | null } {
-  if (sec.mode === 'planos' && !model.isEmpty()) {
-    const planes: THREE.Plane[] = [];
-    sec.planes.forEach((p, i) => {
-      if (!p.on) return;
-      const lo = comp(model.min, i), hi = comp(model.max, i);
-      const pos = lo + p.t * (hi - lo);
-      // sin invertir: se conserva lo que está por debajo / antes del plano
-      planes.push(p.flip ? new THREE.Plane(unit(i, 1), -pos) : new THREE.Plane(unit(i, -1), pos));
-    });
-    return { planes, helper: null };
+/** Configuración para el visor a partir del estado de la herramienta. */
+export function sectionCfg(sec: SectionState, model: THREE.Box3): SectionCfg | null {
+  if (model.isEmpty() || sec.mode === 'off') return null;
+  if (sec.mode === 'caja') {
+    const box = sec.box ? new THREE.Box3(new THREE.Vector3(...sec.box.min), new THREE.Vector3(...sec.box.max)) : model.clone();
+    return { kind: 'box', box, bounds: model };
   }
-  if (sec.mode === 'caja' && sec.box) {
-    const { min, max } = sec.box;
-    const planes = [0, 1, 2].flatMap((i) => [new THREE.Plane(unit(i, 1), -min[i]), new THREE.Plane(unit(i, -1), max[i])]);
-    return { planes, helper: new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)) };
-  }
-  return { planes: [], helper: null };
+  const axis = AXIS_OF[sec.mode];
+  const p = sec.planes[axis];
+  const lo = model.min.getComponent(axis), hi = model.max.getComponent(axis);
+  return { kind: 'plane', axis, pos: lo + p.t * (hi - lo), flip: p.flip, bounds: model };
 }
 
-const btnSeg = 'flex items-center gap-1 rounded px-2.5 py-1 border font-semibold transition';
+/** Estado nuevo después de arrastrar un pin en el visor. */
+export function applySectionDrag(sec: SectionState, cfg: SectionCfg): SectionState {
+  if (cfg.kind === 'box') return { ...sec, auto: false, box: { min: cfg.box.min.toArray() as any, max: cfg.box.max.toArray() as any } };
+  const lo = cfg.bounds.min.getComponent(cfg.axis), hi = cfg.bounds.max.getComponent(cfg.axis);
+  const t = hi - lo > 1e-6 ? (cfg.pos - lo) / (hi - lo) : 0.5;
+  return { ...sec, planes: sec.planes.map((p, i) => (i === cfg.axis ? { ...p, t } : p)) };
+}
 
-/** Botón + panel desplegable de la herramienta de sección. */
-export function SectionTool({
+/** Botón de la barra superior: muestra u oculta la barra de sección del visor. */
+export function SectionTool({ sec, setSec, compact }: { sec: SectionState; setSec: (s: SectionState) => void; compact?: boolean }) {
+  const on = sec.mode !== 'off';
+  return (
+    <button
+      onClick={() => setSec({ ...sec, bar: !sec.bar })}
+      className={`flex items-center gap-1 rounded px-2.5 py-1 border font-semibold transition ${on || sec.bar ? 'bg-orange-500 text-white border-orange-400' : 'border-slate-500 text-white hover:bg-slate-700'}`}
+      title="Herramientas de sección: plano X, Y, Z o caja, controladas con los pines dentro del modelo"
+    >
+      <Scissors className="w-3.5 h-3.5" /> {compact ? 'Sección' : 'Sección'}
+    </button>
+  );
+}
+
+// --- íconos como en Navisworks ---------------------------------------------------------------
+const I = ({ children }: { children: React.ReactNode }) => (
+  <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinejoin="round" strokeLinecap="round">{children}</svg>
+);
+const IconX = () => (
+  <I>
+    <path d="M9 4l7 3v13l-7-3z" fill="currentColor" fillOpacity={0.25} />
+    <path d="M9 12H4" /><circle cx="4.5" cy="12" r="1.3" fill="currentColor" />
+  </I>
+);
+const IconY = () => (
+  <I>
+    <path d="M8 7l7-3v13l-7 3z" fill="currentColor" fillOpacity={0.25} />
+    <path d="M15 12l5 3" /><circle cx="19.5" cy="14.8" r="1.3" fill="currentColor" />
+  </I>
+);
+const IconZ = () => (
+  <I>
+    <path d="M3 15l9-4 9 4-9 4z" fill="currentColor" fillOpacity={0.25} />
+    <path d="M12 15V5" /><path d="M9.5 7.5L12 5l2.5 2.5" />
+  </I>
+);
+const IconBox = () => (
+  <I>
+    <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+    <path d="M4 7.5l8 4.5 8-4.5M12 12v9" />
+  </I>
+);
+
+/** Barra inferior del visor: Plano X, Plano Y, Plano Z, Caja, Invertir, Quitar (+ caja automática en el clash). */
+export function SectionBar({
   sec,
   setSec,
   modelBox,
-  compact,
   clashSelected,
 }: {
   sec: SectionState;
   setSec: (s: SectionState) => void;
   modelBox: () => THREE.Box3;
-  compact?: boolean;
   clashSelected: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const [mb, setMb] = useState<THREE.Box3>(new THREE.Box3());
-  useEffect(() => {
-    if (!open) return;
-    setMb(modelBox());
-    const close = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
-    window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
-  }, [open]);
-
-  const empty = mb.isEmpty();
-  const fullBox = (): SectionState['box'] => (empty ? null : { min: mb.min.toArray() as any, max: mb.max.toArray() as any });
-  const setMode = (m: SectionMode) => setSec({ ...sec, mode: m, box: m === 'caja' && !sec.box ? fullBox() : sec.box });
-  const on = sec.mode !== 'off';
-  const range = (i: number) => {
-    const lo = comp(mb.min, i), hi = comp(mb.max, i);
-    const pad = (hi - lo) * 0.05 || 1;
-    return { lo: lo - pad, hi: hi + pad, step: Math.max((hi - lo) / 400, 0.005) };
+  if (!sec.bar) return null;
+  const pick = (m: SectionMode) => {
+    if (sec.mode === m) return setSec({ ...sec, mode: 'off' });
+    if (m === 'caja' && !sec.box) {
+      const b = modelBox();
+      if (b.isEmpty()) return setSec({ ...sec, mode: m });
+      return setSec({ ...sec, mode: m, box: { min: b.min.toArray() as any, max: b.max.toArray() as any } });
+    }
+    setSec({ ...sec, mode: m, auto: m === 'caja' ? sec.auto : false });
   };
-  const setBox = (i: number, which: 'min' | 'max', v: number) => {
-    if (!sec.box) return;
-    const b = { min: [...sec.box.min] as [number, number, number], max: [...sec.box.max] as [number, number, number] };
-    b[which][i] = v;
-    if (b.min[i] > b.max[i] - 0.01) which === 'min' ? (b.min[i] = b.max[i] - 0.01) : (b.max[i] = b.min[i] + 0.01);
-    setSec({ ...sec, auto: false, box: b });
+  const isPlane = sec.mode === 'x' || sec.mode === 'y' || sec.mode === 'z';
+  const flip = () => {
+    if (!isPlane) return;
+    const a = AXIS_OF[sec.mode as 'x' | 'y' | 'z'];
+    setSec({ ...sec, planes: sec.planes.map((p, i) => (i === a ? { ...p, flip: !p.flip } : p)) });
   };
-  const tab = (m: SectionMode, label: string) => (
-    <button onClick={() => setMode(m)} className={`flex-1 py-1 rounded font-semibold ${sec.mode === m ? 'bg-orange-500 text-white' : 'text-slate-300 hover:bg-slate-800'}`}>{label}</button>
-  );
-
+  const btn = (active: boolean, disabled = false) =>
+    `flex flex-col items-center justify-center gap-1 w-[76px] h-[66px] rounded-lg border text-[12px] font-semibold transition ${
+      disabled
+        ? 'border-transparent text-slate-500 cursor-default'
+        : active
+          ? 'border-[#e2c25a] bg-[#4a4630] text-[#f0cf5c]'
+          : 'border-transparent text-white hover:bg-white/10'
+    }`;
   return (
-    <div className="relative" ref={ref}>
-      <button
-        onClick={() => setOpen(!open)}
-        className={`${btnSeg} ${on ? 'bg-orange-500 text-white border-orange-400' : 'border-slate-500 text-white hover:bg-slate-700'}`}
-        title="Sección del modelo: por planos o por caja ajustable (y caja automática en el clash)"
-      >
-        <Scissors className="w-3.5 h-3.5" /> {compact ? 'Sección' : 'Sección'}
-        <ChevronDown className={`w-3.5 h-3.5 transition ${open ? 'rotate-180' : ''}`} />
-      </button>
-      {open && (
-        <div className="absolute left-0 top-full mt-1 w-[340px] bg-slate-900 border border-slate-700 rounded-lg shadow-2xl z-50 text-[11px] text-slate-200 p-3 flex flex-col gap-3">
-          <div className="flex gap-1 bg-slate-950 rounded p-0.5">
-            {tab('off', 'Desactivada')}
-            {tab('planos', 'Planos')}
-            {tab('caja', 'Caja')}
-          </div>
-          {empty && <div className="text-amber-300">Carga los modelos para usar la sección.</div>}
-
-          {sec.mode === 'planos' && !empty && (
-            <div className="flex flex-col gap-2.5">
-              {AXES.map(({ i, label }) => {
-                const p = sec.planes[i];
-                const upd = (q: Partial<typeof p>) => setSec({ ...sec, planes: sec.planes.map((x, j) => (j === i ? { ...x, ...q } : x)) });
-                const r = range(i);
-                const val = comp(mb.min, i) + p.t * (comp(mb.max, i) - comp(mb.min, i));
-                return (
-                  <div key={i} className={`flex flex-col gap-1 ${p.on ? '' : 'opacity-50'}`}>
-                    <div className="flex items-center gap-2">
-                      <label className="flex items-center gap-1.5 font-semibold flex-1"><input type="checkbox" checked={p.on} onChange={(e) => upd({ on: e.target.checked })} /> {label}</label>
-                      <span className="font-mono text-slate-400">{(i === 2 ? -val : val).toFixed(2)} m</span>
-                      <button onClick={() => upd({ flip: !p.flip })} disabled={!p.on} className="px-1.5 py-0.5 rounded border border-slate-600 hover:bg-slate-800" title="Invertir el lado que se conserva">Invertir</button>
-                    </div>
-                    <input type="range" min={0} max={1} step={0.002} value={p.t} disabled={!p.on} onChange={(e) => upd({ t: +e.target.value })} className="w-full accent-orange-500" />
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {sec.mode === 'caja' && !empty && sec.box && (
-            <div className="flex flex-col gap-2.5">
-              {AXES.map(({ i, label }) => {
-                const r = range(i);
-                return (
-                  <div key={i} className="flex flex-col gap-0.5">
-                    <span className="font-semibold">{label}</span>
-                    <div className="grid grid-cols-[34px_1fr] items-center gap-x-2">
-                      <span className="text-slate-400">mín.</span>
-                      <input type="range" min={r.lo} max={r.hi} step={r.step} value={sec.box!.min[i]} onChange={(e) => setBox(i, 'min', +e.target.value)} className="w-full accent-orange-500" />
-                      <span className="text-slate-400">máx.</span>
-                      <input type="range" min={r.lo} max={r.hi} step={r.step} value={sec.box!.max[i]} onChange={(e) => setBox(i, 'max', +e.target.value)} className="w-full accent-orange-500" />
-                    </div>
-                  </div>
-                );
-              })}
-              <button onClick={() => setSec({ ...sec, auto: false, box: fullBox() })} className="flex items-center gap-1 self-start text-slate-300 hover:text-white"><RotateCcw className="w-3 h-3" /> Restablecer al modelo completo</button>
-            </div>
-          )}
-
-          <div className="border-t border-slate-700 pt-2.5 flex flex-col gap-1.5">
-            <label className="flex items-center gap-2 font-semibold">
-              <input type="checkbox" checked={sec.auto} onChange={(e) => setSec({ ...sec, auto: e.target.checked, mode: e.target.checked ? 'caja' : sec.mode })} />
-              <Crosshair className="w-3.5 h-3.5 text-orange-400" /> Caja automática en el clash
-            </label>
-            <span className="text-slate-400 leading-snug">Al seleccionar un clash, la caja se ajusta al elemento más pequeño de la interferencia más el margen.</span>
-            <label className="flex items-center gap-2">
-              Margen
-              <input type="range" min={0} max={3} step={0.05} value={sec.margin} onChange={(e) => setSec({ ...sec, margin: +e.target.value })} className="flex-1 accent-orange-500" />
-              <span className="font-mono w-12 text-right">{sec.margin.toFixed(2)} m</span>
-            </label>
-            {sec.auto && !clashSelected && <span className="text-amber-300 flex items-center gap-1"><BoxIcon className="w-3 h-3" /> Selecciona un clash de la lista.</span>}
-          </div>
+    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 bg-[#12233a] border border-slate-600/70 rounded-xl px-2 py-1.5 shadow-2xl select-none">
+      <button className={btn(sec.mode === 'x')} onClick={() => pick('x')} title="Plano de sección perpendicular al eje X (Este–Oeste). Arrastra el pin para moverlo"><IconX /> Plano X</button>
+      <button className={btn(sec.mode === 'y')} onClick={() => pick('y')} title="Plano de sección perpendicular al eje Y (Norte–Sur). Arrastra el pin para moverlo"><IconY /> Plano Y</button>
+      <button className={btn(sec.mode === 'z')} onClick={() => pick('z')} title="Plano de sección horizontal (eje Z, altura). Arrastra el pin para moverlo"><IconZ /> Plano Z</button>
+      <button className={btn(sec.mode === 'caja')} onClick={() => pick('caja')} title="Caja de sección: arrastra los 6 pines para ajustar sus caras"><IconBox /> Caja</button>
+      <button className={btn(false, !isPlane)} onClick={flip} disabled={!isPlane} title="Invertir el lado del modelo que se conserva"><ArrowLeftRight className="w-6 h-6" strokeWidth={1.6} /> Invertir</button>
+      <button className={btn(false)} onClick={() => setSec({ ...sec, mode: 'off', auto: false, bar: false })} title="Quitar la sección"><Trash2 className="w-6 h-6" strokeWidth={1.6} /> Quitar</button>
+      <span className="mx-1 h-12 w-px bg-slate-600" />
+      <div className="flex flex-col items-center gap-1 px-1">
+        <button
+          className={btn(sec.auto)}
+          onClick={() => setSec({ ...sec, auto: !sec.auto, mode: !sec.auto ? 'caja' : sec.mode })}
+          title="Caja automática en el clash: se ajusta al elemento más pequeño de la interferencia más el margen"
+        >
+          <Crosshair className="w-6 h-6" strokeWidth={1.6} /> En clash
+        </button>
+      </div>
+      {sec.auto && (
+        <div className="flex flex-col items-start gap-1 text-[11px] text-slate-200 pr-1">
+          <span className="font-semibold">Margen</span>
+          <select value={sec.margin} onChange={(e) => setSec({ ...sec, margin: +e.target.value })} className="bg-slate-800 border border-slate-600 rounded px-1 py-0.5">
+            {[0, 0.1, 0.25, 0.5, 1, 1.5, 2, 3].map((m) => <option key={m} value={m}>{m.toFixed(2)} m</option>)}
+          </select>
+          {!clashSelected && <span className="text-amber-300 max-w-[120px] leading-tight">Selecciona un clash</span>}
         </div>
       )}
     </div>

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import type { ClashItem, ClashResult } from '../types';
 import type { RoundModel } from './types';
 import { Viewer3D } from './three/Viewer3D';
-import { SectionTool, SECTION_INITIAL, sectionPlanes, type SectionState } from './SectionTool';
+import { SectionTool, SectionBar, SECTION_INITIAL, sectionCfg, applySectionDrag, type SectionState } from './SectionTool';
 import { disposeModel, fetchWithProgress, loadModelBuffer, MODEL_ACCEPT, type LoadedElement, type LoadedModel } from './three/modelLoaders';
 import { nwToScene } from './three/clashEngine';
 import { generateClashSnapshotSvg } from '../utils/imageMatcher';
@@ -74,6 +74,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [modelsMenu, setModelsMenu] = useState(false);
   const [allClashes, setAllClashes] = useState(false); // resaltar los elementos de todas las interferencias
   const [sec, setSec] = useState<SectionState>(SECTION_INITIAL); // herramienta de sección
+  const secBoxRef = useRef<{ key: string; box: THREE.Box3 }>({ key: '', box: new THREE.Box3() });
   const modelsMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!modelsMenu) return;
@@ -431,9 +432,11 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   useEffect(() => {
     const v = viewerRef.current;
     if (!v) return;
-    const { planes, helper } = sectionPlanes(sec, v.modelsBox());
-    v.setSection(planes, helper);
-  }, [sec, models]);
+    const key = models.map((m) => m.id).join('|') + '#' + [...hidden].join('|');
+    if (secBoxRef.current.key !== key) secBoxRef.current = { key, box: v.modelsBox() };
+    v.onSectionChange = (cfg) => setSec((s) => applySectionDrag(s, cfg));
+    v.setSectionTool(sectionCfg(sec, secBoxRef.current.box));
+  }, [sec, models, hidden]);
 
   // caja automática en el clash seleccionado (elemento más pequeño + margen)
   useEffect(() => {
@@ -564,7 +567,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         {!compact && <span className="mx-1 h-5 w-px bg-slate-700" />}
         <button onClick={() => viewerRef.current?.fitAll()} className={`${btn} hover:bg-slate-700`} title="Ajustar a todo el modelo"><Maximize className="w-3.5 h-3.5" />{!compact && ' Ajustar'}</button>
         <label className="flex items-center gap-1" title="Atenuar modelo"><input type="checkbox" checked={ghost} onChange={(e) => setGhost(e.target.checked)} /> {compact ? 'Atenuar' : 'Atenuar modelo'}</label>
-        <SectionTool sec={sec} setSec={setSec} modelBox={() => viewerRef.current?.modelsBox() ?? new THREE.Box3()} compact={compact} clashSelected={!!selectedClash && !overview} />
+        <SectionTool sec={sec} setSec={setSec} compact={compact} />
         {models.length > 0 && (
           <div className="relative ml-auto" ref={modelsMenuRef}>
             <button onClick={() => setModelsMenu(!modelsMenu)} className={`${seg} ${modelsMenu ? segOn : segOff}`} title="Modelos que integran el proyecto (mostrar, ocultar o quitar)">
@@ -618,6 +621,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         {/* Visor */}
         <div className="relative flex-1 min-w-0">
           <div ref={hostRef} className="absolute inset-0" />
+          <SectionBar sec={sec} setSec={setSec} modelBox={() => viewerRef.current?.modelsBox() ?? new THREE.Box3()} clashSelected={!!selectedClash && !overview} />
           {loading && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-slate-900/90 text-white text-xs rounded-lg px-4 py-2 flex items-center gap-2 shadow z-10">
               <Loader2 className="w-4 h-4 animate-spin" /> {loading.msg}

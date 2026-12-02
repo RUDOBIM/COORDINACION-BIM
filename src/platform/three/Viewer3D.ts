@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { LoadedElement, LoadedModel } from './modelLoaders';
 
+/** Configuración de la sección: un plano en el eje (0=X, 1=altura, 2=Y de Navisworks) o una caja. */
+export type SectionCfg =
+  | { kind: 'plane'; axis: number; pos: number; flip: boolean; bounds: THREE.Box3 }
+  | { kind: 'box'; box: THREE.Box3; bounds: THREE.Box3 };
+
 /** Visor three.js ligero para modelos GLB/IFC cargados por la plataforma. */
 export class Viewer3D {
   renderer: THREE.WebGLRenderer;
@@ -35,6 +40,7 @@ export class Viewer3D {
     this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: -1 as any };
     this.controls.zoomToCursor = true;
     this.installPivotOrbit();
+    this.initSectionGizmo();
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.6));
     const sun = new THREE.DirectionalLight(0xffffff, 1.4);
     sun.position.set(50, 100, 40);
@@ -46,7 +52,7 @@ export class Viewer3D {
     let down = { x: 0, y: 0 };
     this.renderer.domElement.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY }));
     this.renderer.domElement.addEventListener('pointerup', (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || this.gzDragged) return;
       if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
       const mk = this.onMarkerPick ? this.pickMarker(e.clientX, e.clientY) : null;
       if (mk) return this.onMarkerPick!(mk);
@@ -56,7 +62,7 @@ export class Viewer3D {
       this.raf = requestAnimationFrame(loop);
       this.controls.update();
       if (this.dirty) {
-        this.renderer.render(this.scene, this.camera);
+        this.draw();
         this.dirty = false;
       }
     };
@@ -146,7 +152,7 @@ export class Viewer3D {
   }
 
   render() {
-    this.renderer.render(this.scene, this.camera);
+    this.draw();
   }
 
   addModel(m: LoadedModel) {
@@ -183,8 +189,139 @@ export class Viewer3D {
     this.dirty = true;
   }
 
-  // ------------------------------------------------------------------ sección (planos / caja)
-  private sectionHelper: THREE.Box3Helper | null = null;
+  // ------------------------------------------------------------------ sección (plano X/Y/Z o caja) con pines
+  /** Escena auxiliar de la sección (plano, caja y pines): se dibuja encima, sin recortarse. */
+  private gz = new THREE.Scene();
+  private gzPlane!: THREE.Mesh;
+  private gzPlaneEdge!: THREE.LineSegments;
+  private gzBox!: THREE.LineSegments;
+  private gzCones: THREE.Mesh[] = [];
+  private secCfg: SectionCfg | null = null;
+  private clipArr: THREE.Plane[] = [];
+  private cutOn = false;
+  private gzDrag: { cone: number; axis: number; sign: number; s0: number; v0: number; id: number; p0: THREE.Vector3 } | null = null;
+  private gzHover = -1;
+  private gzDragged = false;
+  /** Se llama mientras el usuario arrastra un pin (nueva posición del plano o de la caja). */
+  onSectionChange?: (cfg: SectionCfg) => void;
+
+  private initSectionGizmo() {
+    this.gz.add(new THREE.HemisphereLight(0xffffff, 0x667788, 1.8));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+    sun.position.set(40, 80, 30);
+    this.gz.add(sun);
+    this.gzPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ color: 0xe9dfb8, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false })
+    );
+    this.gzPlaneEdge = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.PlaneGeometry(1, 1)),
+      new THREE.LineBasicMaterial({ color: 0xd6bc6a, transparent: true, opacity: 0.95, depthTest: false })
+    );
+    this.gzPlane.add(this.gzPlaneEdge);
+    this.gzBox = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+      new THREE.LineBasicMaterial({ color: 0xd6bc6a, transparent: true, opacity: 0.95, depthTest: false })
+    );
+    this.gzBox.renderOrder = 997;
+    const coneGeo = new THREE.ConeGeometry(0.42, 1.15, 28);
+    coneGeo.translate(0, 0.575, 0); // la base del cono queda en el plano / la cara
+    for (let i = 0; i < 6; i++) {
+      const c = new THREE.Mesh(coneGeo, new THREE.MeshLambertMaterial({ color: 0x4a90d9, emissive: 0x0b2a4a, depthTest: false, transparent: true, opacity: 0.95 }));
+      c.renderOrder = 999;
+      c.userData.cone = i;
+      this.gzCones.push(c);
+    }
+    this.gz.add(this.gzPlane, this.gzBox, ...this.gzCones);
+    this.gz.visible = false;
+
+    const el = this.renderer.domElement;
+    const ndcOf = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    };
+    const coneAt = (e: PointerEvent) => {
+      if (!this.secCfg) return -1;
+      const rc = new THREE.Raycaster();
+      rc.setFromCamera(ndcOf(e), this.camera);
+      const hit = rc.intersectObjects(this.gzCones.filter((c) => c.visible), false)[0];
+      return hit ? (hit.object.userData.cone as number) : -1;
+    };
+    // posición (parámetro s) sobre el eje del pin más cercana al rayo del ratón
+    const axisParam = (e: PointerEvent, p0: THREE.Vector3, d: THREE.Vector3) => {
+      const rc = new THREE.Raycaster();
+      rc.setFromCamera(ndcOf(e), this.camera);
+      const o = rc.ray.origin, r = rc.ray.direction;
+      const w0 = p0.clone().sub(o);
+      const b = d.dot(r), dd = d.dot(w0), ee = r.dot(w0);
+      const den = 1 - b * b;
+      if (den < 1e-4) return null;
+      return (b * ee - dd) / den;
+    };
+    el.addEventListener(
+      'pointerdown',
+      (e) => {
+        this.gzDragged = false;
+        if (e.button !== 0) return;
+        const i = coneAt(e);
+        if (i < 0) return;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        const cone = this.gzCones[i];
+        const axis = cone.userData.axis as number, sign = cone.userData.sign as number;
+        const d = new THREE.Vector3().setComponent(axis, sign);
+        const p0 = cone.position.clone();
+        const s0 = axisParam(e, p0, d);
+        if (s0 === null) return;
+        this.gzDrag = { cone: i, axis, sign, s0, v0: p0.getComponent(axis), id: e.pointerId, p0 };
+        this.gzDragged = true;
+        this.controls.enabled = false;
+        el.setPointerCapture(e.pointerId);
+        el.style.cursor = 'grabbing';
+      },
+      { capture: true }
+    );
+    el.addEventListener('pointermove', (e) => {
+      if (this.gzDrag && e.pointerId === this.gzDrag.id && this.secCfg) {
+        const g = this.gzDrag;
+        const d = new THREE.Vector3().setComponent(g.axis, g.sign);
+        const s = axisParam(e, g.p0, d);
+        if (s === null) return;
+        const val = g.v0 + (s - g.s0) * g.sign;
+        const cfg = this.secCfg;
+        const b = cfg.bounds;
+        const lo = b.min.getComponent(g.axis), hi = b.max.getComponent(g.axis);
+        const pad = Math.max((hi - lo) * 0.25, 1);
+        if (cfg.kind === 'plane') {
+          cfg.pos = THREE.MathUtils.clamp(val, lo - pad, hi + pad);
+        } else {
+          const minGap = 0.05;
+          if (g.sign < 0) cfg.box.min.setComponent(g.axis, THREE.MathUtils.clamp(val, lo - pad, cfg.box.max.getComponent(g.axis) - minGap));
+          else cfg.box.max.setComponent(g.axis, THREE.MathUtils.clamp(val, cfg.box.min.getComponent(g.axis) + minGap, hi + pad));
+        }
+        this.updateSection();
+        this.onSectionChange?.(cfg);
+        return;
+      }
+      if (e.buttons) return;
+      const i = coneAt(e);
+      if (i !== this.gzHover) {
+        if (this.gzHover >= 0) (this.gzCones[this.gzHover].material as THREE.MeshLambertMaterial).color.setHex(0x4a90d9);
+        if (i >= 0) (this.gzCones[i].material as THREE.MeshLambertMaterial).color.setHex(0x7cc0ff);
+        this.gzHover = i;
+        el.style.cursor = i >= 0 ? 'grab' : '';
+        this.dirty = true;
+      }
+    });
+    const end = (e: PointerEvent) => {
+      if (!this.gzDrag || e.pointerId !== this.gzDrag.id) return;
+      this.gzDrag = null;
+      this.controls.enabled = true;
+      el.style.cursor = this.gzHover >= 0 ? 'grab' : '';
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
 
   /** Caja de todos los modelos visibles (para los rangos de la herramienta de sección). */
   modelsBox(): THREE.Box3 {
@@ -193,23 +330,144 @@ export class Viewer3D {
     return box;
   }
 
-  /** Planos de corte globales (se oculta lo que queda del lado negativo de cualquiera de ellos). */
-  setSection(planes: THREE.Plane[], helperBox?: THREE.Box3 | null) {
+  /** Activa la sección: un plano por eje (X, Y o Z) o una caja; null la quita. */
+  setSectionTool(cfg: SectionCfg | null) {
+    this.secCfg = cfg
+      ? cfg.kind === 'plane'
+        ? { ...cfg, bounds: cfg.bounds.clone() }
+        : { ...cfg, box: cfg.box.clone(), bounds: cfg.bounds.clone() }
+      : null;
+    if (this.secCfg && this.secCfg.bounds.isEmpty()) this.secCfg = null;
+    this.setCutStyle(!!this.secCfg);
+    this.updateSection();
+  }
+
+  /** Compatibilidad: planos de corte sueltos (sin pines). */
+  setSection(planes: THREE.Plane[]) {
+    this.secCfg = null;
+    this.gz.visible = false;
     this.renderer.clippingPlanes = planes;
-    if (this.sectionHelper) {
-      this.scene.remove(this.sectionHelper);
-      this.sectionHelper.geometry.dispose();
-      (this.sectionHelper.material as THREE.Material).dispose();
-      this.sectionHelper = null;
-    }
-    if (helperBox && !helperBox.isEmpty()) {
-      this.sectionHelper = new THREE.Box3Helper(helperBox.clone(), new THREE.Color(0xf97316));
-      (this.sectionHelper.material as THREE.LineBasicMaterial).clippingPlanes = [];
-      (this.sectionHelper.material as THREE.LineBasicMaterial).depthTest = false;
-      this.sectionHelper.renderOrder = 998;
-      this.scene.add(this.sectionHelper);
-    }
+    this.setCutStyle(planes.length > 0);
     this.dirty = true;
+  }
+
+  private updateSection() {
+    const cfg = this.secCfg;
+    if (!cfg) {
+      this.gz.visible = false;
+      this.clipArr = [];
+      this.renderer.clippingPlanes = this.clipArr;
+      this.dirty = true;
+      return;
+    }
+    this.gz.visible = true;
+    const unit = (i: number, s: number) => new THREE.Vector3().setComponent(i, s);
+    this.gzCones.forEach((c) => (c.visible = false));
+    if (cfg.kind === 'plane') {
+      const a = cfg.axis;
+      const sign = cfg.flip ? -1 : 1; // el pin apunta hacia el lado que se recorta
+      this.clipArr = [new THREE.Plane(unit(a, -sign), sign * cfg.pos)];
+      const b = cfg.bounds;
+      const size = b.getSize(new THREE.Vector3()).multiplyScalar(1.08);
+      const c = b.getCenter(new THREE.Vector3()).setComponent(a, cfg.pos);
+      this.gzPlane.visible = true;
+      this.gzBox.visible = false;
+      this.gzPlane.position.copy(c);
+      this.gzPlane.rotation.set(0, 0, 0);
+      if (a === 0) {
+        this.gzPlane.rotation.y = Math.PI / 2;
+        this.gzPlane.scale.set(size.z, size.y, 1);
+      } else if (a === 1) {
+        this.gzPlane.rotation.x = -Math.PI / 2;
+        this.gzPlane.scale.set(size.x, size.z, 1);
+      } else this.gzPlane.scale.set(size.x, size.y, 1);
+      const cone = this.gzCones[0];
+      cone.visible = true;
+      cone.position.copy(c);
+      cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), unit(a, sign));
+      cone.userData.axis = a;
+      cone.userData.sign = sign;
+    } else {
+      const { min, max } = cfg.box;
+      this.clipArr = [0, 1, 2].flatMap((i) => [new THREE.Plane(unit(i, 1), -min.getComponent(i)), new THREE.Plane(unit(i, -1), max.getComponent(i))]);
+      this.gzPlane.visible = false;
+      this.gzBox.visible = true;
+      const c = cfg.box.getCenter(new THREE.Vector3());
+      const sz = cfg.box.getSize(new THREE.Vector3());
+      this.gzBox.position.copy(c);
+      this.gzBox.scale.set(Math.max(sz.x, 1e-3), Math.max(sz.y, 1e-3), Math.max(sz.z, 1e-3));
+      let k = 0;
+      for (const i of [0, 1, 2])
+        for (const s of [-1, 1]) {
+          const cone = this.gzCones[k++];
+          cone.visible = true;
+          cone.position.copy(c).setComponent(i, s < 0 ? min.getComponent(i) : max.getComponent(i));
+          cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), unit(i, s));
+          cone.userData.axis = i;
+          cone.userData.sign = s;
+        }
+    }
+    this.renderer.clippingPlanes = this.clipArr;
+    this.dirty = true;
+  }
+
+  /** Cara del corte en naranja: las caras interiores de los elementos cortados se pintan de color. */
+  private setCutStyle(on: boolean) {
+    if (!on && !this.cutOn) return;
+    this.cutOn = on;
+    const seen = new Set<THREE.Material>();
+    this.models.forEach((m) =>
+      m.root.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const base = (mesh.userData.__baseMaterial ?? mesh.material) as THREE.Material | THREE.Material[];
+        (Array.isArray(base) ? base : [base]).forEach((mat) => {
+          if (!mat || seen.has(mat)) return;
+          seen.add(mat);
+          if (mat.transparent && mat.opacity < 0.99) return; // vidrios: sin color de corte
+          if (on) {
+            if (!mat.userData.__cutPatched) {
+              mat.userData.__cutPatched = true;
+              const prev = mat.onBeforeCompile;
+              mat.onBeforeCompile = (sh, r) => {
+                prev?.call(mat, sh, r);
+                sh.fragmentShader = sh.fragmentShader.replace(
+                  '#include <dithering_fragment>',
+                  '#include <dithering_fragment>\n\tif (!gl_FrontFacing) gl_FragColor = vec4(0.93, 0.56, 0.22, 1.0);'
+                );
+              };
+              const key = mat.customProgramCacheKey?.bind(mat);
+              mat.customProgramCacheKey = () => (key ? key() : '') + '|cut';
+            }
+            if (mat.userData.__side0 !== undefined) return; // ya preparado
+            mat.userData.__side0 = mat.side;
+            mat.side = THREE.DoubleSide;
+          } else if (mat.userData.__side0 !== undefined) {
+            mat.side = mat.userData.__side0;
+            delete mat.userData.__side0;
+          } else return;
+          mat.needsUpdate = true;
+        });
+      })
+    );
+    this.dirty = true;
+  }
+
+  /** Dibuja la escena y, encima, la herramienta de sección (sin recortar). */
+  private draw() {
+    if (this.gz.visible) {
+      const k = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 0.07;
+      this.gzCones.forEach((c) => c.visible && c.scale.setScalar(Math.max(0.01, this.camera.position.distanceTo(c.position) * k)));
+    }
+    this.renderer.render(this.scene, this.camera);
+    if (this.gz.visible) {
+      const clip = this.renderer.clippingPlanes;
+      this.renderer.clippingPlanes = [];
+      this.renderer.autoClear = false;
+      this.renderer.render(this.gz, this.camera);
+      this.renderer.autoClear = true;
+      this.renderer.clippingPlanes = clip;
+    }
   }
 
   fitAll() {
@@ -355,7 +613,7 @@ export class Viewer3D {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.render(this.scene, this.camera);
+    this.draw();
     return new Promise((res) =>
       this.renderer.domElement.toBlob(
         (b) => {
