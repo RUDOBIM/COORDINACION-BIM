@@ -646,6 +646,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
           {Object.entries(PALETTES).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
         </select>
         <button onClick={() => setMode('calor')} className={`${seg} ${mode === 'calor' ? segOn : segOff}`} title="Color de esferas por densidad de interferencias (mapa de calor)"><Flame className="w-3.5 h-3.5" />{compact ? ' Calor' : ' Mapa de calor'}</button>
+        {mode !== 'calor' && (
         <div className="relative" ref={legendMenuRef}>
           <button onClick={() => setLegendMenu(!legendMenu)} className={`${seg} ${legendMenu ? segOn : segOff}`} title="Leyenda de las esferas: interferencias por nivel, por estatus o densidad">
             {mode === 'niveles' ? <Building className="w-3.5 h-3.5" /> : mode === 'estatus' ? <CircleDot className="w-3.5 h-3.5" /> : <Flame className="w-3.5 h-3.5" />}
@@ -696,6 +697,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
             </div>
           )}
         </div>
+        )}
         <button
           onClick={() => { const on = !allClashes; setAllClashes(on); if (on) goOverview(); setSpheres(!on); }}
           className={`${seg} ${allClashes ? 'bg-red-500 text-white border-red-400' : segOff}`}
@@ -760,6 +762,13 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         {/* Visor */}
         <div className="relative flex-1 min-w-0">
           <div ref={hostRef} className="absolute inset-0" />
+          {mode === 'calor' && (
+            <div className="absolute bottom-2 left-2 bg-slate-900/90 text-white text-[11px] rounded-lg px-2.5 py-2 z-10">
+              <div className="font-bold mb-1 flex items-center gap-1"><Flame className="w-3 h-3 text-orange-400" /> Densidad de interferencias</div>
+              <div className="h-2.5 w-48 rounded" style={{ background: `linear-gradient(90deg, ${PALETTES.termico.stops.join(',')})` }} />
+              <div className="flex justify-between w-48 text-slate-400"><span>1</span><span>{density.max} en {heatRadius.toFixed(1)} m</span></div>
+            </div>
+          )}
           <SectionBar sec={sec} setSec={setSec} modelBox={() => secFrame().box} clashSelected={!!selectedClash && !overview} />
           {loading && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-slate-900/90 text-white text-xs rounded-lg px-4 py-2 flex items-center gap-2 shadow z-10">
