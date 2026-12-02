@@ -97,7 +97,7 @@ export function ProjectShell({ projectId, tab: rawTab, arg, session }: { project
   if (error)
     return (
       <div className="min-h-screen bg-slate-100">
-        <TopBar session={session} />
+        <TopBar session={session} showHub />
         <div className="p-10 text-center text-red-600">{error}</div>
       </div>
     );
@@ -127,6 +127,7 @@ export function ProjectShell({ projectId, tab: rawTab, arg, session }: { project
     <Ctx.Provider value={ctx}>
       <div className="min-h-screen bg-slate-100 flex flex-col">
         <TopBar
+          showHub
           session={session}
           brand={<ProjectBrand project={project} canEdit={ctx.canCoordinate} onLogo={async (f) => {
             try {

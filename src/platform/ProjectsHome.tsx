@@ -5,13 +5,13 @@ import type { Project } from './types';
 import { Button, Empty, Field, inputCls, Logo, Modal, useToast } from './ui';
 import { supabase } from './supabase';
 import { navigate } from './PlatformApp';
-import { ArrowDown, ArrowUp, ArrowUpDown, Building2, Construction, Factory, Filter, FolderPlus, Hospital, House, Layers3, Loader2, LogOut, MapPin, MoreVertical, Plus, Rows2, Rows3, Rows4, Search, Settings, Shapes, Store, Warehouse } from 'lucide-react';
+import { LayoutGrid, ArrowDown, ArrowUp, ArrowUpDown, Building2, Construction, Factory, Filter, FolderPlus, Hospital, House, Layers3, Loader2, LogOut, MapPin, MoreVertical, Plus, Rows2, Rows3, Rows4, Search, Settings, Shapes, Store, Warehouse } from 'lucide-react';
 import { ProjectsMap, WeatherCard } from './HomeWidgets';
 import { geocode } from './geo';
 
 export const DEFAULT_DISCIPLINES = ['ARQ', 'EST', 'HVAC', 'HID', 'SAN', 'ELE', 'ESP', 'PCI'];
 
-export function TopBar({ session, children, brand, center }: { session: Session; children?: React.ReactNode; brand?: React.ReactNode; center?: React.ReactNode }) {
+export function TopBar({ session, children, brand, center, showHub }: { session: Session; children?: React.ReactNode; brand?: React.ReactNode; center?: React.ReactNode; showHub?: boolean }) {
   const name = (session.user.user_metadata?.full_name as string) || session.user.email;
   return (
     <header className="h-14 bg-slate-950 text-white flex items-center justify-between px-4 gap-4 shrink-0 sticky top-0 z-[150] relative">
@@ -25,6 +25,15 @@ export function TopBar({ session, children, brand, center }: { session: Session;
       </div>
       {center && <div className="absolute inset-x-0 top-0 h-full flex items-center justify-center pointer-events-none px-[260px]">{center}</div>}
       <div className="flex items-center gap-3 text-xs z-10">
+        {showHub && (
+          <button
+            onClick={() => navigate({ page: 'home' })}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold"
+            title="Ir al hub de proyectos (solo los proyectos donde estás registrado)"
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-cyan-300" /> Mis proyectos
+          </button>
+        )}
         <span className="hidden sm:inline text-slate-300 truncate max-w-[200px]">{name}</span>
         <button onClick={() => supabase.auth.signOut()} className="flex items-center gap-1 text-slate-300 hover:text-white" title="Cerrar sesión">
           <LogOut className="w-4 h-4" />
