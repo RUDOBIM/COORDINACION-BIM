@@ -86,6 +86,16 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     }
     return secBoxRef.current;
   };
+  const [viewMenu, setViewMenu] = useState(false);
+  const viewMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!viewMenu) return;
+    const close = (e: MouseEvent) => {
+      if (viewMenuRef.current && !viewMenuRef.current.contains(e.target as Node)) setViewMenu(false);
+    };
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [viewMenu]);
   const [legendMenu, setLegendMenu] = useState(false);
   const legendMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -508,6 +518,28 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     return new THREE.Box3().setFromCenterAndSize(center, new THREE.Vector3(s, s, s));
   };
 
+  /** Vista general por: esferas, clashes (todos resaltados), mapa de calor o modelo sin atenuar. */
+  const viewBy = (k: 'esferas' | 'clashes' | 'calor' | 'general') => {
+    if (k === 'clashes') {
+      setAllClashes(true);
+      goOverview();
+      setSpheres(false);
+      return;
+    }
+    setAllClashes(false);
+    goOverview();
+    if (k === 'esferas') {
+      setGhost(true);
+      if (mode === 'calor') setMode('niveles');
+    } else if (k === 'calor') {
+      setGhost(true);
+      setMode('calor');
+    } else {
+      setGhost(false);
+      setSpheres(false);
+    }
+  };
+
   const goOverview = (onlyPoints = !!(level || status || q)) => {
     fittedFor.current = undefined;
     setOverview(true);
@@ -553,7 +585,32 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     <div className="h-full w-full flex flex-col rounded-lg overflow-hidden border border-slate-800 bg-slate-900">
       {/* Barra superior */}
       <div className={`flex flex-wrap items-center ${compact ? 'gap-1.5 px-2' : 'gap-2 px-3'} py-2 bg-slate-900 text-white text-xs border-b border-slate-800`}>
-        <button onClick={() => goOverview()} className={`${seg} ${overview ? segOn : segOff}`} title="Ver todas las interferencias"><Globe2 className="w-3.5 h-3.5" />{!compact && ' Vista general'}</button>
+        <div className="relative" ref={viewMenuRef}>
+          <button onClick={() => setViewMenu(!viewMenu)} className={`${seg} ${overview ? segOn : segOff}`} title="Vista general del modelo: por esferas, clashes, mapa de calor o sin atenuar">
+            <Globe2 className="w-3.5 h-3.5" />{!compact && ' Vista general'}
+            <ChevronDown className={`w-3.5 h-3.5 transition ${viewMenu ? 'rotate-180' : ''}`} />
+          </button>
+          {viewMenu && (
+            <div className="absolute left-0 top-full mt-1 w-[230px] bg-slate-900 border border-slate-700 rounded-lg shadow-2xl z-50 text-white text-[11px] py-1">
+              <div className="px-3 py-1 text-slate-400 font-semibold">Vista por:</div>
+              {([
+                ['esferas', <CircleDot className="w-3.5 h-3.5 text-cyan-300" />, 'Esferas', 'Modelo atenuado con las esferas de las interferencias'],
+                ['clashes', <Swords className="w-3.5 h-3.5 text-red-400" />, 'Clashes', 'Elementos de todas las interferencias en rojo y verde'],
+                ['calor', <Flame className="w-3.5 h-3.5 text-orange-400" />, 'Mapa de calor', 'Esferas coloreadas por densidad de interferencias'],
+                ['general', <Box className="w-3.5 h-3.5 text-slate-300" />, 'General sin atenuar', 'Modelo completo con sus colores, sin esferas'],
+              ] as const).map(([k, icon, label, tip]) => {
+                const active =
+                  overview &&
+                  (k === 'clashes' ? allClashes : k === 'general' ? !ghost && !spheres && !allClashes : k === 'calor' ? !allClashes && spheres && mode === 'calor' : !allClashes && spheres && ghost && mode !== 'calor');
+                return (
+                  <button key={k} title={tip} onClick={() => { setViewMenu(false); viewBy(k); }} className={`flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-slate-800 ${active ? 'bg-slate-700' : ''}`}>
+                    {icon}<span className="flex-1">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
         {pending.length > 0 && (
           <button onClick={() => loadRoundModels(true)} className={`${btn} bg-blue-600 hover:bg-blue-700 font-semibold`}>
             <CloudDownload className="w-3.5 h-3.5" /> Cargar modelos de la ronda ({pending.length})
