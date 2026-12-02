@@ -523,7 +523,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         </select>
         <button onClick={() => setMode('calor')} className={`${seg} ${mode === 'calor' ? segOn : segOff}`} title="Color de esferas por densidad de interferencias (mapa de calor)"><Flame className="w-3.5 h-3.5" />{compact ? ' Calor' : ' Mapa de calor'}</button>
         <button
-          onClick={() => { const on = !allClashes; setAllClashes(on); if (on) goOverview(); }}
+          onClick={() => { const on = !allClashes; setAllClashes(on); if (on) goOverview(); setSpheres(!on); }}
           className={`${seg} ${allClashes ? 'bg-red-500 text-white border-red-400' : segOff}`}
           title="Resaltar en el modelo los elementos de todas las interferencias (los filtrados): elemento 1 en rojo, elemento 2 en verde"
         >
