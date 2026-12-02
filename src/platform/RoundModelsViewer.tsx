@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { ClashItem, ClashResult } from '../types';
 import type { RoundModel } from './types';
 import { Viewer3D } from './three/Viewer3D';
+import { SectionTool, SECTION_INITIAL, sectionPlanes, type SectionState } from './SectionTool';
 import { disposeModel, fetchWithProgress, loadModelBuffer, MODEL_ACCEPT, type LoadedElement, type LoadedModel } from './three/modelLoaders';
 import { nwToScene } from './three/clashEngine';
 import { generateClashSnapshotSvg } from '../utils/imageMatcher';
@@ -72,6 +73,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [modelsMenu, setModelsMenu] = useState(false);
   const [allClashes, setAllClashes] = useState(false); // resaltar los elementos de todas las interferencias
+  const [sec, setSec] = useState<SectionState>(SECTION_INITIAL); // herramienta de sección
   const modelsMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!modelsMenu) return;
@@ -425,6 +427,36 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     fittedFor.current = fitKey;
   }, [selectedClash?.id, overview, models, index, ghost, mode, filtered, colors, posOf, density, spheres, allClashes]);
 
+  // sección: aplicar planos / caja
+  useEffect(() => {
+    const v = viewerRef.current;
+    if (!v) return;
+    const { planes, helper } = sectionPlanes(sec, v.modelsBox());
+    v.setSection(planes, helper);
+  }, [sec, models]);
+
+  // caja automática en el clash seleccionado (elemento más pequeño + margen)
+  useEffect(() => {
+    if (!sec.auto || overview || !selectedClash || !models.length) return;
+    const a = find(selectedClash.item1);
+    const b = find(selectedClash.item2);
+    const vol = (bx: THREE.Box3) => {
+      const s3 = bx.getSize(new THREE.Vector3());
+      return s3.x * s3.y * s3.z;
+    };
+    let box: THREE.Box3 | null = null;
+    if (a && b) box = (vol(a.box) <= vol(b.box) ? a.box : b.box).clone();
+    else if (a || b) box = (a ?? b)!.box.clone();
+    else {
+      const p = posOf.get(selectedClash.id);
+      if (p) box = new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(1, 1, 1));
+    }
+    if (!box) return;
+    box.expandByScalar(sec.margin);
+    setSec((s) => ({ ...s, mode: 'caja', box: { min: box!.min.toArray() as any, max: box!.max.toArray() as any } }));
+    viewerRef.current?.fitBox(box, 1.3);
+  }, [selectedClash?.id, sec.auto, sec.margin, overview, models.length, index]);
+
   /** Caja de enfoque del clash: la zona donde se cruzan los dos elementos (no los elementos completos). */
   const focusBox = (c: ClashResult, a?: LoadedElement | null, b?: LoadedElement | null) => {
     const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
@@ -532,6 +564,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         {!compact && <span className="mx-1 h-5 w-px bg-slate-700" />}
         <button onClick={() => viewerRef.current?.fitAll()} className={`${btn} hover:bg-slate-700`} title="Ajustar a todo el modelo"><Maximize className="w-3.5 h-3.5" />{!compact && ' Ajustar'}</button>
         <label className="flex items-center gap-1" title="Atenuar modelo"><input type="checkbox" checked={ghost} onChange={(e) => setGhost(e.target.checked)} /> {compact ? 'Atenuar' : 'Atenuar modelo'}</label>
+        <SectionTool sec={sec} setSec={setSec} modelBox={() => viewerRef.current?.modelsBox() ?? new THREE.Box3()} compact={compact} clashSelected={!!selectedClash && !overview} />
         {models.length > 0 && (
           <div className="relative ml-auto" ref={modelsMenuRef}>
             <button onClick={() => setModelsMenu(!modelsMenu)} className={`${seg} ${modelsMenu ? segOn : segOff}`} title="Modelos que integran el proyecto (mostrar, ocultar o quitar)">

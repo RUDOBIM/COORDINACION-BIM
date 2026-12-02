@@ -183,6 +183,35 @@ export class Viewer3D {
     this.dirty = true;
   }
 
+  // ------------------------------------------------------------------ sección (planos / caja)
+  private sectionHelper: THREE.Box3Helper | null = null;
+
+  /** Caja de todos los modelos visibles (para los rangos de la herramienta de sección). */
+  modelsBox(): THREE.Box3 {
+    const box = new THREE.Box3();
+    this.models.forEach((m) => m.root.visible && box.expandByObject(m.root));
+    return box;
+  }
+
+  /** Planos de corte globales (se oculta lo que queda del lado negativo de cualquiera de ellos). */
+  setSection(planes: THREE.Plane[], helperBox?: THREE.Box3 | null) {
+    this.renderer.clippingPlanes = planes;
+    if (this.sectionHelper) {
+      this.scene.remove(this.sectionHelper);
+      this.sectionHelper.geometry.dispose();
+      (this.sectionHelper.material as THREE.Material).dispose();
+      this.sectionHelper = null;
+    }
+    if (helperBox && !helperBox.isEmpty()) {
+      this.sectionHelper = new THREE.Box3Helper(helperBox.clone(), new THREE.Color(0xf97316));
+      (this.sectionHelper.material as THREE.LineBasicMaterial).clippingPlanes = [];
+      (this.sectionHelper.material as THREE.LineBasicMaterial).depthTest = false;
+      this.sectionHelper.renderOrder = 998;
+      this.scene.add(this.sectionHelper);
+    }
+    this.dirty = true;
+  }
+
   fitAll() {
     const box = new THREE.Box3();
     this.models.forEach((m) => m.root.visible && box.expandByObject(m.root));
