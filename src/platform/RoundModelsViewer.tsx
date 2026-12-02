@@ -815,7 +815,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
             </div>
           )}
         </div>
-        {!['todos', 'clashes', 'general', 'modeloClashes'].includes(viewKey ?? '') && (
+        {!['todos', 'clashes', 'general', 'modeloClashes'].includes(viewKey ?? '') && mode !== 'calor' && (
         <select
           className={`bg-slate-800 border border-slate-600 rounded px-1.5 py-1 disabled:opacity-40 ${compact ? 'max-w-[110px]' : ''}`}
           value={palette}
