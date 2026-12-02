@@ -855,13 +855,6 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
           )}
         </div>
         )}
-        <button
-          onClick={() => { const on = !allClashes; setAllClashes(on); if (on) goOverview(); setSpheres(!on); }}
-          className={`${seg} ${allClashes ? 'bg-red-500 text-white border-red-400' : segOff}`}
-          title="Resaltar en el modelo los elementos de todas las interferencias (los filtrados): elemento 1 en rojo, elemento 2 en verde"
-        >
-          <Swords className="w-3.5 h-3.5" />{compact ? ' Todos' : ' Todos los clashes'}
-        </button>
         {!compact && <span className="mx-1 h-5 w-px bg-slate-700" />}
         <button onClick={() => viewerRef.current?.fitAll()} className={`${btn} hover:bg-slate-700`} title="Ajustar a todo el modelo"><Maximize className="w-3.5 h-3.5" />{!compact && ' Ajustar'}</button>
         <label className="flex items-center gap-1" title="Atenuar modelo"><input type="checkbox" checked={ghost} onChange={(e) => setGhost(e.target.checked)} /> {compact ? 'Atenuar' : 'Atenuar modelo'}</label>
