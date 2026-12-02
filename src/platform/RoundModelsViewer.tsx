@@ -399,9 +399,10 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
           if (b && !seen.has(b)) { seen.add(b); g.push({ el: b, color: 0x22c55e }); }
         });
         v.highlight(g, ghost);
-        if (miss) setNotFound(`${miss} de ${filtered.length} interferencias no tienen sus elementos en los modelos cargados (se muestran solo con su esfera).`);
+        if (miss) setNotFound(`${miss} de ${filtered.length} interferencias no tienen sus elementos en los modelos cargados.`);
       } else v.highlight([], models.length > 0 && ghost);
-      v.setMarkers(spheres ? markerList() : []);
+      // en «Todos los clashes» se ocultan las esferas (los elementos ya muestran las interferencias)
+      v.setMarkers(spheres && !(allClashes && models.length) ? markerList() : []);
       return;
     }
     const a = find(selectedClash.item1);
