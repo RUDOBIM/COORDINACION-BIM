@@ -764,7 +764,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         <div className="relative" ref={viewMenuRef}>
           <button onClick={() => setViewMenu(!viewMenu)} className={`${seg} ${overview ? segOn : segOff}`} title="Vista general del modelo: por esferas, clashes, mapa de calor o sin atenuar">
             {viewCur ? viewCur[1] : <Globe2 className="w-3.5 h-3.5" />}
-            {!compact && (viewCur ? <span>Vista: <b>{viewCur[2]}</b></span> : ' Vista general')}
+            {!compact && (viewCur ? <span>Vista: <b>{viewCur[2]}</b></span> : ' Tipo de vista')}
             <ChevronDown className={`w-3.5 h-3.5 transition ${viewMenu ? 'rotate-180' : ''}`} />
           </button>
           {viewMenu && (
