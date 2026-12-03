@@ -258,14 +258,6 @@ export const ClashViewpointPanel: React.FC<ClashViewpointPanelProps> = ({
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
-          <div className="w-full h-px bg-slate-700 my-0.5" />
-          <button
-            onClick={handleDownloadImage}
-            className="p-1.5 hover:bg-slate-700 rounded text-slate-300 hover:text-white transition"
-            title="Descargar imagen del punto de vista"
-          >
-            <Download className="w-3.5 h-3.5" />
-          </button>
         </div>
 
         {/* Zoom Indicator pill */}
