@@ -159,7 +159,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [ghost, setGhost] = useState(true);
   const [spheres, setSpheres] = useState(true);
   const [notFound, setNotFound] = useState('');
-  const [panel, setPanel] = useState(!compact);
+  const [panel, setPanel] = useState(true); // lista de conflictos (también en vista dividida)
   const [mode, setModeRaw] = useState<ColorMode>('niveles');
   const [attrFilter, setAttrFilter] = useState(''); // filtro por categoría del atributo (Responsable, Prioridad, …)
   const setMode = (m: ColorMode) => {
@@ -1011,7 +1011,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
 
         {/* Panel de fichas */}
         {panel && (
-          <aside className="w-[340px] shrink-0 bg-slate-950 border-l border-slate-800 flex flex-col text-white text-xs">
+          <aside className={`${compact ? 'w-[270px]' : 'w-[340px]'} shrink-0 bg-slate-950 border-l border-slate-800 flex flex-col text-white text-xs`}>
             <div className="p-3 border-b border-slate-800 flex flex-col gap-2">
               <div className="flex items-center justify-between">
                 <span className="font-bold flex items-center gap-1.5"><ListFilter className="w-4 h-4 text-cyan-300" /> Lista de conflictos</span>

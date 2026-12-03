@@ -1011,8 +1011,8 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
             )}
 
             {visualMode === 'split' && renderModelsViewer && (
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-                <div className="h-[72vh] min-h-[520px] w-full">
+              <div className="grid grid-cols-1 xl:grid-cols-[1.45fr_1fr] gap-3">
+                <div className="h-[72vh] min-h-[520px] w-full min-w-0">
                   {renderModelsViewer({
                     clashes: filteredClashes.length > 0 ? filteredClashes : currentTest?.results || [],
                     selectedClash,
