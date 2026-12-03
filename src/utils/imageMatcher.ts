@@ -147,12 +147,35 @@ export function buildImageMap(files: FileList | File[]): ImageMap {
  * 4. `sequenceIndex`: Correlative index within the test (1-based: cd000001.jpg, cd000002.jpg...).
  * 5. Fallback: Generates an authentic Navisworks Viewpoint Snapshot SVG with 3D model box & HUD metadata.
  */
+/**
+ * Imágenes únicas del mapa con sus nombres ya normalizados, calculadas una sola vez por mapa.
+ * (Antes se recorrían todas las claves del mapa por cada interferencia: con miles de imágenes
+ * la página dejaba de responder.)
+ */
+const entriesCache = new WeakMap<ImageMap, { entry: ImageEntry; lName: string; lPath: string; clean: string }[]>();
+function entriesOf(imageMap: ImageMap) {
+  let list = entriesCache.get(imageMap);
+  if (!list) {
+    const seen = new Set<ImageEntry>();
+    list = [];
+    for (const k in imageMap) {
+      const e = imageMap[k];
+      if (!e || seen.has(e)) continue;
+      seen.add(e);
+      const lName = e.name.toLowerCase();
+      list.push({ entry: e, lName, lPath: (e.relativePath || '').toLowerCase(), clean: lName.replace(/[^a-z0-9]/g, '') });
+    }
+    entriesCache.set(imageMap, list);
+  }
+  return list;
+}
+
 export function resolveClashImage(
   clash: ClashResult,
   clashIndexInTest: number,
   imageMap: ImageMap
 ): ClashResult {
-  const allEntries = Object.values(imageMap);
+  const allEntries = entriesOf(imageMap);
 
   // ==========================================
   // RELATION 1: BY `href` (XML image reference)
@@ -252,11 +275,7 @@ export function resolveClashImage(
 
     // Substring GUID match in all loaded image filenames
     if (cleanGuid.length >= 8) {
-      const guidEntry = allEntries.find(
-        (e) =>
-          e.name.toLowerCase().includes(cleanGuid) ||
-          (e.relativePath && e.relativePath.toLowerCase().includes(cleanGuid))
-      );
+      const guidEntry = allEntries.find((e) => e.lName.includes(cleanGuid) || e.lPath.includes(cleanGuid))?.entry;
       if (guidEntry) {
         return {
           ...clash,
@@ -388,12 +407,9 @@ export function resolveClashImage(
   // ==========================================
   // RELATION 5: FUZZY SUBSTRING MATCH
   // ==========================================
-  if (clash.name && clash.name.length > 2) {
+  if (clash.name && clash.name.length > 2 && allEntries.length <= 5000) {
     const cleanClashName = clash.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const match = allEntries.find((e) => {
-      const cleanImgName = e.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-      return cleanImgName.includes(cleanClashName) || cleanClashName.includes(cleanImgName);
-    });
+    const match = allEntries.find((e) => e.clean.includes(cleanClashName) || (e.clean.length > 0 && cleanClashName.includes(e.clean)))?.entry;
     if (match) {
       return {
         ...clash,

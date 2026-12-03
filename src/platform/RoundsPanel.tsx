@@ -216,6 +216,7 @@ function NewRoundModal({ onClose, archive }: { onClose: () => void; archive: Ret
     }
     const arr = list;
     setScan({ busy: true, info: `Leyendo ${arr.length} archivo(s)…`, warn: '' });
+    await new Promise((r) => setTimeout(r, 30)); // deja que se dibuje el aviso antes del trabajo pesado
     try {
       const xmls = arr.filter((f) => f.name.toLowerCase().endsWith('.xml'));
       const imgs = arr.filter((f) => /\.(jpe?g|png|webp|bmp|gif)$/i.test(f.name));
