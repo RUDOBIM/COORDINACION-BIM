@@ -1,0 +1,752 @@
+// BIM Loading · enlace directo Navisworks ↔ plataforma de coordinación
+//   «Publicar ronda»    → lee Clash Detective (tests, interferencias, comentarios), toma capturas, exporta y sube el
+//                          GLB y crea la ronda en la plataforma, con su seguimiento (nuevas / persistentes / reabiertas)
+//   «Traer seguimiento» → aplica a Clash Detective lo que el equipo cambió en la plataforma (sin archivos XML)
+//   «Subir estatus»     → manda a la plataforma los estatus / asignaciones editados en Navisworks
+// (C# 5: se compila en la PC del usuario contra las DLL de su Navisworks al instalar.)
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using System.Windows.Forms;
+using Autodesk.Navisworks.Api;
+using Autodesk.Navisworks.Api.Clash;
+using NwColor = Autodesk.Navisworks.Api.Color;
+
+#if BL_LINK
+namespace BIMLoading.WebToXml
+{
+    /// <summary>Lectura de Clash Detective y conversión al formato de la plataforma.</summary>
+    internal static class NavClash
+    {
+        internal class Row
+        {
+            public ClashTest Test;
+            public ClashResult Result;
+            public string Group;
+        }
+
+        internal static List<ClashTest> Tests(Document doc)
+        {
+            List<ClashTest> l = new List<ClashTest>();
+            DocumentClash dc = doc.GetClash();
+            if (dc == null) return l;
+            CollectTests(dc.TestsData.Value.TestsRoot.Children, l);
+            return l;
+        }
+
+        private static void CollectTests(SavedItemCollection items, List<ClashTest> l)
+        {
+            foreach (SavedItem it in items)
+            {
+                ClashTest t = it as ClashTest;
+                if (t != null) { l.Add(t); continue; }
+                GroupItem g = it as GroupItem;
+                if (g != null) CollectTests(g.Children, l);
+            }
+        }
+
+        internal static List<Row> Results(ClashTest t)
+        {
+            List<Row> l = new List<Row>();
+            CollectResults(t, t.Children, null, l);
+            return l;
+        }
+
+        private static void CollectResults(ClashTest t, SavedItemCollection items, string group, List<Row> l)
+        {
+            foreach (SavedItem it in items)
+            {
+                ClashResult r = it as ClashResult;
+                if (r != null) { Row row = new Row(); row.Test = t; row.Result = r; row.Group = group; l.Add(row); continue; }
+                GroupItem g = it as GroupItem;
+                if (g != null) CollectResults(t, g.Children, g.DisplayName, l);
+            }
+        }
+
+        /// <summary>Llave de seguimiento (igual que la plataforma): «guid:» + GUID de Navisworks.</summary>
+        internal static string Key(ClashResult r)
+        {
+            return "guid:" + r.Guid.ToString().ToLowerInvariant();
+        }
+
+        /// <summary>Nombre de un Assignee (o texto), según la versión de la API.</summary>
+        internal static string Who(object a)
+        {
+            if (a == null) return "";
+            Assignee s = a as Assignee;
+            if (s != null) return s.Assigned ? (s.DisplayName ?? "") : "";
+            return Convert.ToString(a) ?? "";
+        }
+
+        internal static string Status(ClashResultStatus s)
+        {
+            switch (s)
+            {
+                case ClashResultStatus.Active: return "active";
+                case ClashResultStatus.Reviewed: return "reviewed";
+                case ClashResultStatus.Approved: return "approved";
+                case ClashResultStatus.Resolved: return "resolved";
+                default: return "new";
+            }
+        }
+
+        internal static bool ParseStatus(string s, out ClashResultStatus st)
+        {
+            st = ClashResultStatus.New;
+            if (string.IsNullOrEmpty(s)) return false;
+            s = s.Trim().ToLowerInvariant();
+            if (s.StartsWith("new")) { st = ClashResultStatus.New; return true; }
+            if (s.StartsWith("act")) { st = ClashResultStatus.Active; return true; }
+            if (s.StartsWith("rev")) { st = ClashResultStatus.Reviewed; return true; }
+            if (s.StartsWith("app")) { st = ClashResultStatus.Approved; return true; }
+            if (s.StartsWith("res")) { st = ClashResultStatus.Resolved; return true; }
+            return false;
+        }
+
+        internal static string Iso(object v)
+        {
+            if (v is DateTime) return ((DateTime)v).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+            return null;
+        }
+
+        private static object Get(object o, string prop)
+        {
+            if (o == null) return null;
+            try
+            {
+                PropertyInfo p = o.GetType().GetProperty(prop);
+                return p != null ? p.GetValue(o, null) : null;
+            }
+            catch { return null; }
+        }
+
+        private static void PutIf(Dictionary<string, object> d, string k, string v)
+        {
+            if (!string.IsNullOrEmpty(v)) d[k] = v;
+        }
+
+        /// <summary>Elemento de un clash (el geométrico y su elemento «dueño» con Element ID).</summary>
+        internal static Dictionary<string, object> Item(ModelItem it)
+        {
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            if (it == null) { d["id"] = ""; d["path"] = new string[0]; d["properties"] = new object[0]; return d; }
+            // ruta desde el archivo hasta el elemento
+            List<string> path = new List<string>();
+            for (ModelItem a = it; a != null; a = a.Parent) path.Insert(0, a.DisplayName ?? "");
+            // elemento dueño: el primer antecesor (o él mismo) con Element ID
+            ModelItem owner = null;
+            string elementId = null;
+            for (ModelItem a = it; a != null && a.Parent != null; a = a.Parent)
+            {
+                elementId = ExportGlbPlugin.ElementIdOf(a);
+                if (elementId != null) { owner = a; break; }
+            }
+            ModelItem named = owner ?? it;
+            string guid = null;
+            for (ModelItem a = it; a != null; a = a.Parent)
+                if (a.InstanceGuid != Guid.Empty) { guid = a.InstanceGuid.ToString(); break; }
+
+            string layer = ExportGlbPlugin.Prop(it, "Item", "Layer") ?? ExportGlbPlugin.Prop(it, "Elemento", "Capa");
+            string category = ExportGlbPlugin.Prop(named, "Element", "Category") ?? ExportGlbPlugin.Prop(named, "Elemento", "Categoría");
+            string family = ExportGlbPlugin.Prop(named, "Element", "Family") ?? ExportGlbPlugin.Prop(named, "Elemento", "Familia");
+            string type = ExportGlbPlugin.Prop(named, "Element", "Type") ?? ExportGlbPlugin.Prop(named, "Elemento", "Tipo");
+            string level = ExportGlbPlugin.Prop(named, "Element", "Level") ?? ExportGlbPlugin.Prop(named, "Elemento", "Nivel");
+            string source = ExportGlbPlugin.Prop(it, "Item", "Source File") ?? ExportGlbPlugin.Prop(it, "Elemento", "Archivo de origen");
+            string material = ExportGlbPlugin.Prop(it, "Item", "Material") ?? ExportGlbPlugin.Prop(it, "Elemento", "Material");
+
+            d["id"] = elementId ?? guid ?? (named.DisplayName ?? "");
+            PutIf(d, "guid", guid);
+            PutIf(d, "elementId", elementId);
+            PutIf(d, "layer", layer);
+            PutIf(d, "itemName", named.DisplayName);
+            PutIf(d, "itemType", named.ClassDisplayName);
+            PutIf(d, "category", category);
+            PutIf(d, "material", material);
+            d["path"] = path.ToArray();
+            List<Dictionary<string, object>> props = new List<Dictionary<string, object>>();
+            string[,] pairs = { { "Element ID", elementId }, { "Category", category }, { "Family", family }, { "Type", type }, { "Level", level }, { "Layer", layer }, { "Source File", source } };
+            for (int i = 0; i < pairs.GetLength(0); i++)
+                if (!string.IsNullOrEmpty(pairs[i, 1]))
+                {
+                    Dictionary<string, object> p = new Dictionary<string, object>();
+                    p["name"] = pairs[i, 0]; p["value"] = pairs[i, 1];
+                    props.Add(p);
+                }
+            d["properties"] = props;
+            return d;
+        }
+
+        /// <summary>Una interferencia en el formato de la plataforma (mismos campos que el lector de XML).</summary>
+        internal static Dictionary<string, object> Result(Row row, double scale, object grid, int seq)
+        {
+            ClashResult r = row.Result;
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            string g = r.Guid.ToString();
+            d["id"] = g;
+            d["guid"] = g;
+            d["name"] = r.DisplayName ?? "";
+            d["status"] = Status(r.Status);
+            d["distance"] = Math.Round(r.Distance * scale, 6);
+            string created = r.CreatedTime.HasValue ? Iso(r.CreatedTime.Value) : null;
+            d["foundDate"] = created ?? "";
+            PutIf(d, "createdDate", created);
+            PutIf(d, "approvedBy", Who(r.ApprovedBy));
+            PutIf(d, "approvedDate", r.ApprovedTime.HasValue ? Iso(r.ApprovedTime.Value) : null);
+            PutIf(d, "assignedTo", Who(r.AssignedTo));
+            PutIf(d, "description", r.Description);
+            PutIf(d, "clashGroup", row.Group);
+            d["testName"] = row.Test.DisplayName;
+            d["seq"] = seq;
+            Point3D c = r.Center;
+            Dictionary<string, object> cp = new Dictionary<string, object>();
+            cp["x"] = Math.Round(c.X * scale, 6); cp["y"] = Math.Round(c.Y * scale, 6); cp["z"] = Math.Round(c.Z * scale, 6);
+            d["clashPoint"] = cp;
+            PutIf(d, "gridLocation", GridLocation(grid, c));
+            d["item1"] = Item(r.Item1);
+            d["item2"] = Item(r.Item2);
+            List<Dictionary<string, object>> cs = new List<Dictionary<string, object>>();
+            int n = 0;
+            if (r.Comments != null)
+                foreach (Comment cm in r.Comments)
+                {
+                    Dictionary<string, object> x = new Dictionary<string, object>();
+                    x["id"] = "nw-" + (++n);
+                    x["author"] = Who(Get(cm, "Author"));
+                    x["date"] = Iso(Get(cm, "CreationDate")) ?? "";
+                    x["body"] = cm.Body ?? "";
+                    cs.Add(x);
+                }
+            d["comments"] = cs;
+            return d;
+        }
+
+        /// <summary>Intersección de rejilla más cercana, como en el reporte de Navisworks: «C-3 : NIVEL 1».</summary>
+        internal static string GridLocation(object grid, Point3D p)
+        {
+            if (grid == null) return null;
+            try
+            {
+                MethodInfo m = grid.GetType().GetMethod("ClosestIntersection", new Type[] { typeof(Point3D) });
+                object gi = m != null ? m.Invoke(grid, new object[] { p }) : null;
+                if (gi == null) return null;
+                string name = Convert.ToString(Get(gi, "DisplayName"));
+                string level = Convert.ToString(Get(Get(gi, "Level"), "DisplayName"));
+                return string.IsNullOrEmpty(level) ? name : name + " : " + level;
+            }
+            catch { return null; }
+        }
+
+        internal static object ActiveGrid(Document doc)
+        {
+            try { return Get(Get(doc, "Grids"), "ActiveSystem"); } catch { return null; }
+        }
+
+        // ------------------------------------------------------------------ vista y capturas
+        /// <summary>Lleva la vista a la interferencia: selecciona sus dos elementos (rojo / verde) y usa su punto de vista.</summary>
+        internal static void Show(Document doc, ClashResult r, bool colors)
+        {
+            ModelItemCollection sel = new ModelItemCollection();
+            if (r.Item1 != null) sel.Add(r.Item1);
+            if (r.Item2 != null) sel.Add(r.Item2);
+            try { doc.Models.ResetAllTemporaryMaterials(); } catch { }
+            if (colors)
+            {
+                try
+                {
+                    if (r.Item1 != null) { ModelItemCollection a = new ModelItemCollection(); a.Add(r.Item1); doc.Models.OverrideTemporaryColor(a, NwColor.Red); }
+                    if (r.Item2 != null) { ModelItemCollection b = new ModelItemCollection(); b.Add(r.Item2); doc.Models.OverrideTemporaryColor(b, NwColor.Green); }
+                }
+                catch { }
+            }
+            doc.CurrentSelection.CopyFrom(sel);
+            Viewpoint vp = Get(r, "Viewpoint") as Viewpoint;
+            bool done = false;
+            if (vp != null) try { doc.CurrentViewpoint.CopyFrom(vp); done = true; } catch { }
+            if (!done) Invoke(doc.ActiveView, "FocusOnCurrentSelection");
+        }
+
+        private static object Invoke(object o, string method, params object[] args)
+        {
+            if (o == null) return null;
+            try
+            {
+                foreach (MethodInfo m in o.GetType().GetMethods())
+                    if (m.Name == method && m.GetParameters().Length == args.Length) return m.Invoke(o, args);
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>Captura JPG de la vista actual (null si la API no la permite en esta versión).</summary>
+        internal static byte[] Snapshot(Document doc, int w, int h)
+        {
+            object view = doc.ActiveView;
+            System.Drawing.Bitmap bmp = null;
+            try
+            {
+                Type styleT = typeof(Document).Assembly.GetType("Autodesk.Navisworks.Api.ImageGenerationStyle");
+                if (styleT != null)
+                {
+                    object style;
+                    try { style = Enum.Parse(styleT, "ScenePlusOverlay"); } catch { style = Enum.Parse(styleT, "Scene"); }
+                    bmp = Invoke(view, "GenerateImage", style, w, h) as System.Drawing.Bitmap;
+                }
+                if (bmp == null) bmp = Invoke(view, "GenerateThumbnail", w, h) as System.Drawing.Bitmap;
+                if (bmp == null) return null;
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    System.Drawing.Imaging.ImageCodecInfo jpg = null;
+                    foreach (System.Drawing.Imaging.ImageCodecInfo c in System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders())
+                        if (c.MimeType == "image/jpeg") jpg = c;
+                    System.Drawing.Imaging.EncoderParameters ep = new System.Drawing.Imaging.EncoderParameters(1);
+                    ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 82L);
+                    if (jpg != null) bmp.Save(ms, jpg, ep); else bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
+                    return ms.ToArray();
+                }
+            }
+            catch { return null; }
+            finally { if (bmp != null) bmp.Dispose(); }
+        }
+
+        /// <summary>Todas las interferencias del modelo por llave y por «test / nombre».</summary>
+        internal static void Index(Document doc, Dictionary<string, Row> byKey, Dictionary<string, Row> byName)
+        {
+            foreach (ClashTest t in Tests(doc))
+                foreach (Row row in Results(t))
+                {
+                    string k = Key(row.Result);
+                    if (!byKey.ContainsKey(k)) byKey[k] = row;
+                    string n = (t.DisplayName + "|" + row.Result.DisplayName).ToLowerInvariant();
+                    if (!byName.ContainsKey(n)) byName[n] = row;
+                }
+        }
+    }
+
+    // ====================================================================== Publicar ronda
+    internal static class PublishRound
+    {
+        private const string T = "BIM Loading · Publicar ronda";
+
+        private class Options
+        {
+            public string ProjectId, ProjectName, Name, Notes;
+            public List<ClashTest> Tests = new List<ClashTest>();
+            public int Images; // 0 todas, 1 solo New/Active, 2 ninguna
+            public bool Glb;
+            public double Cell = 0.01;
+        }
+
+        internal static int Run()
+        {
+            Document doc = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            if (doc == null || doc.IsClear) { MessageBox.Show("Abre primero un modelo en Navisworks.", T); return 0; }
+            List<ClashTest> tests = NavClash.Tests(doc);
+            if (tests.Count == 0) { MessageBox.Show("Este modelo no tiene tests en Clash Detective.\nCrea y ejecuta los tests antes de publicar.", T, MessageBoxButtons.OK, MessageBoxIcon.Information); return 0; }
+
+            Dictionary<string, object> pr;
+            try { pr = Api.Call("projects", null); }
+            catch (OperationCanceledException) { return 0; }
+            catch (Exception ex) { MessageBox.Show("No se pudo conectar con la plataforma:\n" + ex.Message, T, MessageBoxButtons.OK, MessageBoxIcon.Error); return 0; }
+            List<Dictionary<string, object>> projects = new List<Dictionary<string, object>>();
+            foreach (Dictionary<string, object> p in Api.List(pr, "projects"))
+            {
+                string role = Api.Str(p, "role");
+                if (role == "admin" || role == "operativo") projects.Add(p);
+            }
+            if (projects.Count == 0) { MessageBox.Show("Tu cuenta (" + Api.Email + ") no es Administrador u Operativo en ningún proyecto de la plataforma.", T, MessageBoxButtons.OK, MessageBoxIcon.Warning); return 0; }
+
+            Options o = Ask(doc, tests, projects);
+            if (o == null) return 0;
+            PlatformLink.SetLink(o.ProjectId);
+            string result = null;
+            Progress prog = Autodesk.Navisworks.Api.Application.BeginProgress(T, "Leyendo Clash Detective…");
+            string roundId = null;
+            Viewpoint saved = null;
+            try { saved = doc.CurrentViewpoint.CreateCopy(); } catch { }
+            string tmpDir = Path.Combine(Path.GetTempPath(), "BIMLoading_publicar_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                double scale = UnitConversion.ScaleFactor(doc.Units, Units.Meters);
+                object grid = NavClash.ActiveGrid(doc);
+                string batch = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+                List<NavClash.Row> rows = new List<NavClash.Row>();
+                foreach (ClashTest t in o.Tests) rows.AddRange(NavClash.Results(t));
+
+                // 1) interferencias (+ capturas)
+                List<Dictionary<string, object>> results = new List<Dictionary<string, object>>();
+                int shots = 0, seq = 0;
+                Dictionary<ClashTest, int> seqByTest = new Dictionary<ClashTest, int>();
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    NavClash.Row row = rows[i];
+                    int s; seqByTest.TryGetValue(row.Test, out s); seqByTest[row.Test] = s + 1; seq = s;
+                    Dictionary<string, object> d = NavClash.Result(row, scale, grid, seq);
+                    bool shoot = o.Images == 0 || (o.Images == 1 && (row.Result.Status == ClashResultStatus.New || row.Result.Status == ClashResultStatus.Active));
+                    if (shoot)
+                    {
+                        NavClash.Show(doc, row.Result, true);
+                        byte[] jpg = NavClash.Snapshot(doc, 960, 640);
+                        if (jpg != null)
+                        {
+                            string path = o.ProjectId + "/navisworks/" + batch + "/" + i + ".jpg";
+                            Api.Upload("clash-images", path, jpg, "image/jpeg");
+                            d["imagePath"] = path;
+                            d["hasCustomImage"] = true;
+                            shots++;
+                        }
+                    }
+                    results.Add(d);
+                    if (!prog.Update(0.45 * (i + 1) / Math.Max(1, rows.Count))) throw new OperationCanceledException();
+                }
+                try { doc.Models.ResetAllTemporaryMaterials(); doc.CurrentSelection.Clear(); } catch { }
+                if (saved != null) try { doc.CurrentViewpoint.CopyFrom(saved); } catch { }
+
+                // 2) modelo GLB (mismas coordenadas que los clashes)
+                List<Dictionary<string, object>> models = new List<Dictionary<string, object>>();
+                string glbReport = null;
+                if (o.Glb)
+                {
+                    Directory.CreateDirectory(tmpDir);
+                    string stem = string.IsNullOrEmpty(doc.FileName) ? "Modelo" : Path.GetFileNameWithoutExtension(doc.FileName);
+                    stem = Safe(stem);
+                    List<string> files = ExportGlbPlugin.ExportForPublish(doc, Path.Combine(tmpDir, stem + ".glb"), o.Cell, prog, out glbReport);
+                    if (files == null) throw new OperationCanceledException();
+                    foreach (string f in files)
+                    {
+                        FileInfo fi = new FileInfo(f);
+                        Dictionary<string, object> m = new Dictionary<string, object>();
+                        m["name"] = fi.Name; m["format"] = "glb"; m["size"] = fi.Length; m["discipline"] = null; m["archive_path"] = null;
+                        if (fi.Length <= 50L * 1048576)
+                        {
+                            string path = o.ProjectId + "/rondas/navisworks_" + batch + "/" + Safe(fi.Name);
+                            Api.Upload("models", path, File.ReadAllBytes(f), "application/octet-stream");
+                            m["storage_path"] = path;
+                        }
+                        else m["storage_path"] = null;
+                        models.Add(m);
+                    }
+                }
+
+                // 3) ronda en la plataforma (por partes)
+                prog.Update(0.9);
+                Dictionary<string, object> begin = new Dictionary<string, object>();
+                begin["project_id"] = o.ProjectId;
+                begin["name"] = o.Name;
+                begin["notes"] = o.Notes;
+                begin["issued_at"] = DateTime.Now.ToString("yyyy-MM-dd");
+                begin["models"] = models;
+                List<Dictionary<string, object>> tmeta = new List<Dictionary<string, object>>();
+                foreach (ClashTest t in o.Tests)
+                {
+                    Dictionary<string, object> m = new Dictionary<string, object>();
+                    m["name"] = t.DisplayName;
+                    m["testType"] = t.TestType.ToString();
+                    m["tolerance"] = Math.Round(t.Tolerance * scale, 6);
+                    m["units"] = "m";
+                    m["status"] = Convert.ToString(t.Status);
+                    tmeta.Add(m);
+                }
+                begin["tests"] = tmeta;
+                Dictionary<string, object> rb = Api.Call("publish_begin", begin);
+                Dictionary<string, object> round = Api.Obj(rb, "round");
+                roundId = Api.Str(round, "id");
+                for (int i = 0; i < results.Count; i += 500)
+                {
+                    Dictionary<string, object> ap = new Dictionary<string, object>();
+                    ap["project_id"] = o.ProjectId;
+                    ap["round_id"] = roundId;
+                    ap["results"] = results.GetRange(i, Math.Min(500, results.Count - i));
+                    Api.Call("publish_append", ap);
+                    if (!prog.Update(0.9 + 0.08 * (i + 500) / Math.Max(1, results.Count))) throw new OperationCanceledException();
+                }
+                Dictionary<string, object> cm = new Dictionary<string, object>();
+                cm["project_id"] = o.ProjectId;
+                cm["round_id"] = roundId;
+                Dictionary<string, object> rc = Api.Call("publish_commit", cm);
+                roundId = null; // ya no se debe borrar
+
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("Ronda R" + Api.Str(round, "number") + " «" + o.Name + "» publicada en «" + o.ProjectName + "».");
+                sb.AppendLine();
+                sb.AppendLine("Interferencias: " + Api.Str(rc, "total"));
+                sb.AppendLine("  · Nuevas: " + Api.Str(rc, "new_keys"));
+                sb.AppendLine("  · Persistentes (de rondas anteriores): " + Api.Str(rc, "persistent"));
+                sb.AppendLine("  · Reabiertas (estaban resueltas): " + Api.Str(rc, "reopened"));
+                sb.AppendLine("Capturas subidas: " + shots);
+                if (o.Glb)
+                {
+                    sb.AppendLine("Modelo GLB: " + models.Count + " archivo(s)");
+                    foreach (Dictionary<string, object> m in models)
+                        sb.AppendLine("  · " + m["name"] + " — " + (Convert.ToDouble(m["size"]) / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB" + (m["storage_path"] == null ? " (más de 50 MB: no se subió)" : ""));
+                }
+                sb.AppendLine();
+                sb.Append("¿Abrir la ronda en la plataforma?");
+                result = Api.Str(rc, "url");
+                Autodesk.Navisworks.Api.Application.EndProgress();
+                prog = null;
+                if (MessageBox.Show(sb.ToString(), T, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes && result != null) PlatformLink.Launch(result);
+                CoordPane.RefreshIfOpen();
+            }
+            catch (Exception ex)
+            {
+                if (prog != null) { Autodesk.Navisworks.Api.Application.EndProgress(); prog = null; }
+                if (roundId != null)
+                    try
+                    {
+                        Dictionary<string, object> ab = new Dictionary<string, object>();
+                        ab["project_id"] = o.ProjectId; ab["round_id"] = roundId;
+                        Api.Call("publish_abort", ab);
+                    }
+                    catch { }
+                if (!(ex is OperationCanceledException))
+                    MessageBox.Show("No se pudo publicar la ronda:\n" + ex.Message + "\n\nNo quedó ninguna ronda a medias en la plataforma.", T, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (prog != null) Autodesk.Navisworks.Api.Application.EndProgress();
+                try { doc.Models.ResetAllTemporaryMaterials(); } catch { }
+                if (saved != null) try { doc.CurrentViewpoint.CopyFrom(saved); } catch { }
+                try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true); } catch { }
+            }
+            return 0;
+        }
+
+        private static string Safe(string s)
+        {
+            StringBuilder b = new StringBuilder();
+            foreach (char c in s) b.Append(char.IsLetterOrDigit(c) && c < 128 || c == '.' || c == '-' || c == '_' ? c : '_');
+            return b.ToString();
+        }
+
+        private static Options Ask(Document doc, List<ClashTest> tests, List<Dictionary<string, object>> projects)
+        {
+            Form f = new Form();
+            f.Text = T;
+            f.FormBorderStyle = FormBorderStyle.FixedDialog;
+            f.StartPosition = FormStartPosition.CenterScreen;
+            f.MinimizeBox = false; f.MaximizeBox = false;
+            f.ClientSize = new System.Drawing.Size(560, 560);
+            f.Font = new System.Drawing.Font("Segoe UI", 9f);
+            int y = 12;
+            Label who = new Label(); who.SetBounds(16, y, 528, 18); who.ForeColor = System.Drawing.Color.DimGray;
+            who.Text = "Sesión: " + Api.Email; y += 24;
+
+            Label lp = new Label(); lp.Text = "Proyecto de la plataforma"; lp.SetBounds(16, y, 528, 18); y += 20;
+            ComboBox cp = new ComboBox(); cp.DropDownStyle = ComboBoxStyle.DropDownList; cp.SetBounds(16, y, 528, 24); y += 32;
+            string linked = PlatformLink.LinkedProjectId();
+            int sel = 0;
+            for (int i = 0; i < projects.Count; i++)
+            {
+                Dictionary<string, object> p = projects[i];
+                string code = Api.Str(p, "code");
+                cp.Items.Add((string.IsNullOrEmpty(code) ? "" : code + " · ") + Api.Str(p, "name") + "   (última ronda: R" + Api.Str(p, "last_round") + ")");
+                if (linked != null && string.Equals(Api.Str(p, "id"), linked, StringComparison.OrdinalIgnoreCase)) sel = i;
+            }
+            cp.SelectedIndex = sel;
+
+            Label ln = new Label(); ln.Text = "Nombre de la ronda"; ln.SetBounds(16, y, 528, 18); y += 20;
+            TextBox tn = new TextBox(); tn.SetBounds(16, y, 528, 24); y += 32;
+            EventHandler setName = delegate
+            {
+                int next = (int)Api.Num(projects[cp.SelectedIndex], "last_round", 0) + 1;
+                tn.Text = "Ronda " + next + " · " + DateTime.Now.ToString("dd/MM/yyyy");
+            };
+            cp.SelectedIndexChanged += setName;
+            setName(null, null);
+
+            Label lo = new Label(); lo.Text = "Notas (opcional)"; lo.SetBounds(16, y, 528, 18); y += 20;
+            TextBox to = new TextBox(); to.SetBounds(16, y, 528, 24); y += 32;
+
+            Label lt = new Label(); lt.Text = "Tests de Clash Detective a publicar"; lt.SetBounds(16, y, 528, 18); y += 20;
+            CheckedListBox cl = new CheckedListBox(); cl.SetBounds(16, y, 528, 120); cl.CheckOnClick = true; y += 128;
+            foreach (ClashTest t in tests) cl.Items.Add(t.DisplayName + "  (" + NavClash.Results(t).Count + ")", true);
+
+            Label li = new Label(); li.Text = "Capturas de cada interferencia"; li.SetBounds(16, y, 528, 18); y += 20;
+            ComboBox ci = new ComboBox(); ci.DropDownStyle = ComboBoxStyle.DropDownList; ci.SetBounds(16, y, 528, 24); y += 32;
+            ci.Items.AddRange(new object[] { "Todas (más lento)", "Solo las New / Active (recomendado)", "Ninguna" });
+            ci.SelectedIndex = 1;
+
+            CheckBox cg = new CheckBox(); cg.Text = "Exportar y subir el modelo GLB (mismas coordenadas que los clashes)"; cg.SetBounds(16, y, 528, 22); cg.Checked = true; y += 26;
+            ComboBox cq = new ComboBox(); cq.DropDownStyle = ComboBoxStyle.DropDownList; cq.SetBounds(36, y, 508, 24); y += 36;
+            cq.Items.AddRange(new object[] { "Exacta", "Media (1 cm, recomendada)", "Ligera (3 cm)", "Muy ligera (10 cm)" });
+            cq.SelectedIndex = 1;
+            cg.CheckedChanged += delegate { cq.Enabled = cg.Checked; };
+
+            Label hint = new Label(); hint.SetBounds(16, y, 528, 34); hint.ForeColor = System.Drawing.Color.DimGray;
+            hint.Text = "Lo OCULTO en Navisworks no se exporta al GLB. Durante la publicación Navisworks mostrará cada clash para tomar su captura."; y += 40;
+
+            Button ok = new Button(); ok.Text = "Publicar ronda"; ok.SetBounds(16, y, 150, 34);
+            Button cancel = new Button(); cancel.Text = "Cancelar"; cancel.SetBounds(444, y, 100, 34);
+            Options res = null;
+            ok.Click += delegate
+            {
+                if (cl.CheckedIndices.Count == 0) { MessageBox.Show("Marca al menos un test.", T); return; }
+                if (tn.Text.Trim().Length == 0) { MessageBox.Show("Escribe el nombre de la ronda.", T); return; }
+                Options o = new Options();
+                Dictionary<string, object> p = projects[cp.SelectedIndex];
+                o.ProjectId = Api.Str(p, "id");
+                o.ProjectName = Api.Str(p, "name");
+                o.Name = tn.Text.Trim();
+                o.Notes = to.Text.Trim();
+                foreach (int i in cl.CheckedIndices) o.Tests.Add(tests[i]);
+                o.Images = ci.SelectedIndex;
+                o.Glb = cg.Checked;
+                double[] cells = { 0, 0.01, 0.03, 0.1 };
+                o.Cell = cells[cq.SelectedIndex];
+                res = o;
+                f.Close();
+            };
+            cancel.Click += delegate { f.Close(); };
+            f.AcceptButton = ok; f.CancelButton = cancel;
+            f.ClientSize = new System.Drawing.Size(560, y + 48);
+            f.Controls.AddRange(new Control[] { who, lp, cp, ln, tn, lo, to, lt, cl, li, ci, cg, cq, hint, ok, cancel });
+            f.ShowDialog();
+            return res;
+        }
+    }
+
+    // ====================================================================== Traer seguimiento / Subir estatus
+    internal static class SyncTracking
+    {
+        private const string T = "BIM Loading · Seguimiento";
+
+        internal static string ProjectOrAsk()
+        {
+            string pid = PlatformLink.LinkedProjectId();
+            if (pid != null) return pid;
+            MessageBox.Show("Este modelo aún no está vinculado a un proyecto de la plataforma.\nUsa «Vincular proyecto» o publica una ronda primero.", T, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return null;
+        }
+
+        /// <summary>Plataforma → Clash Detective: estatus, asignado, aprobado por / fecha y comentarios nuevos.</summary>
+        internal static int Pull()
+        {
+            Document doc = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            if (doc == null || doc.IsClear) { MessageBox.Show("Abre primero un modelo en Navisworks.", T); return 0; }
+            string pid = ProjectOrAsk();
+            if (pid == null) return 0;
+            Dictionary<string, object> res;
+            try
+            {
+                Dictionary<string, object> body = new Dictionary<string, object>();
+                body["project_id"] = pid;
+                res = Api.Call("pull", body);
+            }
+            catch (OperationCanceledException) { return 0; }
+            catch (Exception ex) { MessageBox.Show("No se pudo leer la plataforma:\n" + ex.Message, T, MessageBoxButtons.OK, MessageBoxIcon.Error); return 0; }
+            Dictionary<string, object> round = Api.Obj(res, "round");
+            if (round == null) { MessageBox.Show("El proyecto aún no tiene rondas en la plataforma.", T); return 0; }
+            List<Dictionary<string, object>> rows = Api.List(res, "clashes");
+            if (MessageBox.Show("Se aplicará al Clash Detective lo que el equipo registró en la plataforma para la ronda R" + Api.Str(round, "number") + " «" + Api.Str(round, "name") + "» (" + rows.Count + " interferencias):\n\n· Estatus, Asignado a, Aprobado por y fecha\n· Comentarios nuevos (no se borra nada)\n\nSe recomienda guardar una copia del NWF/NWD antes. ¿Continuar?", T, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return 0;
+            int found, missing, changed, comments;
+            ApplyRows(doc, rows, out found, out missing, out changed, out comments);
+            MessageBox.Show("Ronda R" + Api.Str(round, "number") + ": " + found + " interferencias encontradas en este modelo.\n\n· Con cambios aplicados: " + changed + "\n· Comentarios agregados: " + comments + (missing > 0 ? "\n\nNo están en este modelo: " + missing + " (de otros tests o ya no existen)." : "") + "\n\nGuarda el NWF/NWD para conservar los cambios.", T, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 0;
+        }
+
+        internal static void ApplyRows(Document doc, List<Dictionary<string, object>> rows, out int found, out int missing, out int changed, out int comments)
+        {
+            found = 0; missing = 0; changed = 0; comments = 0;
+            Dictionary<string, NavClash.Row> byKey = new Dictionary<string, NavClash.Row>();
+            Dictionary<string, NavClash.Row> byName = new Dictionary<string, NavClash.Row>();
+            NavClash.Index(doc, byKey, byName);
+            DocumentClashTests data = doc.GetClash().TestsData;
+            string me = Environment.UserName;
+            using (Transaction tx = doc.BeginTransaction("BIM Loading · Traer seguimiento"))
+            {
+                foreach (Dictionary<string, object> c in rows)
+                {
+                    NavClash.Row row;
+                    string key = Api.Str(c, "clash_key") ?? "";
+                    if (!byKey.TryGetValue(key, out row))
+                        byName.TryGetValue(((Api.Str(c, "test_name") ?? "") + "|" + (Api.Str(c, "name") ?? "")).ToLowerInvariant(), out row);
+                    if (row == null) { missing++; continue; }
+                    found++;
+                    bool any = false;
+                    ClashResult r = row.Result;
+                    string approvedBy = Api.Str(c, "approvedBy");
+                    Assignee who = !string.IsNullOrEmpty(approvedBy) ? new Assignee(approvedBy) : new Assignee(me);
+                    ClashResultStatus st;
+                    if (NavClash.ParseStatus(Api.Str(c, "status"), out st) && r.Status != st) { data.TestsEditResultStatus(r, st, who); any = true; }
+                    string assigned = Api.Str(c, "assignedTo") ?? "";
+                    if (assigned != NavClash.Who(r.AssignedTo)) { data.TestsEditResultAssignedTo(r, assigned.Length > 0 ? new Assignee(assigned) : new Assignee()); any = true; }
+                    if (!string.IsNullOrEmpty(approvedBy) && approvedBy != NavClash.Who(r.ApprovedBy)) { data.TestsEditResultApprovedBy(r, new Assignee(approvedBy)); any = true; }
+                    DateTime ad;
+                    string ads = Api.Str(c, "approvedDate");
+                    if (!string.IsNullOrEmpty(ads) && DateTime.TryParse(ads, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out ad))
+                    {
+                        ad = ad.ToLocalTime();
+                        if (!r.ApprovedTime.HasValue || r.ApprovedTime.Value.Date != ad.Date) { data.TestsEditResultApprovedTime(r, ad); any = true; }
+                    }
+                    int added = AddComments(data, r, Api.List(c, "comments"), me);
+                    comments += added;
+                    if (any || added > 0) changed++;
+                }
+                tx.Commit();
+            }
+        }
+
+        internal static int AddComments(DocumentClashTests data, ClashResult r, List<Dictionary<string, object>> list, string me)
+        {
+            if (list.Count == 0) return 0;
+            HashSet<string> have = new HashSet<string>();
+            foreach (Comment c in r.Comments) have.Add((c.Body ?? "").Trim());
+            CommentCollection cc = new CommentCollection(r.Comments);
+            int added = 0;
+            foreach (Dictionary<string, object> m in list)
+            {
+                string body = (Api.Str(m, "body") ?? "").Trim();
+                if (body.Length == 0 || have.Contains(body)) continue;
+                string user = Api.Str(m, "author");
+                Comment c = new Comment(body, CommentStatus.New, new Assignee(string.IsNullOrEmpty(user) ? me : user));
+                DateTime cd;
+                if (DateTime.TryParse(Api.Str(m, "date") ?? "", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out cd)) c.CreationDate = cd.ToLocalTime();
+                cc.Add(c);
+                have.Add(body);
+                added++;
+            }
+            if (added > 0) data.TestsEditResultComments(r, cc);
+            return added;
+        }
+
+        /// <summary>Clash Detective → plataforma: estatus, asignado y aprobado de la última ronda.</summary>
+        internal static int Push()
+        {
+            Document doc = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            if (doc == null || doc.IsClear) { MessageBox.Show("Abre primero un modelo en Navisworks.", T); return 0; }
+            string pid = ProjectOrAsk();
+            if (pid == null) return 0;
+            if (MessageBox.Show("Se subirán a la última ronda de la plataforma los Estatus, «Asignado a» y «Aprobado por» que tienen las interferencias en este Clash Detective (Navisworks manda).\n\nLas interferencias que no estén en la ronda se ignoran. ¿Continuar?", T, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return 0;
+            List<Dictionary<string, object>> items = new List<Dictionary<string, object>>();
+            foreach (ClashTest t in NavClash.Tests(doc))
+                foreach (NavClash.Row row in NavClash.Results(t))
+                {
+                    ClashResult r = row.Result;
+                    Dictionary<string, object> d = new Dictionary<string, object>();
+                    d["clash_key"] = NavClash.Key(r);
+                    d["status"] = NavClash.Status(r.Status);
+                    d["assignedTo"] = NavClash.Who(r.AssignedTo);
+                    d["approvedBy"] = NavClash.Who(r.ApprovedBy);
+                    d["approvedDate"] = r.ApprovedTime.HasValue ? NavClash.Iso(r.ApprovedTime.Value) : "";
+                    items.Add(d);
+                }
+            try
+            {
+                Dictionary<string, object> body = new Dictionary<string, object>();
+                body["project_id"] = pid;
+                body["items"] = items;
+                Dictionary<string, object> res = Api.Call("push_status", body);
+                Dictionary<string, object> round = Api.Obj(res, "round");
+                MessageBox.Show("Ronda R" + Api.Str(round, "number") + ": " + Api.Str(res, "changed") + " interferencias actualizadas en la plataforma.\nEl seguimiento (Asignaciones) se sincroniza solo.", T, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                CoordPane.RefreshIfOpen();
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { MessageBox.Show("No se pudo subir:\n" + ex.Message, T, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            return 0;
+        }
+    }
+}
+#endif

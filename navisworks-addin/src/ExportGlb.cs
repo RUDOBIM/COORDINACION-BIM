@@ -161,7 +161,7 @@ namespace BIMLoading.WebToXml
         }
 
         // ------------------------------------------------------------------ propiedades
-        private static string Prop(ModelItem it, string cat, string name)
+        internal static string Prop(ModelItem it, string cat, string name)
         {
             try
             {
@@ -179,7 +179,7 @@ namespace BIMLoading.WebToXml
             catch { return null; }
         }
 
-        private static void Free(object o)
+        internal static void Free(object o)
         {
             IDisposable d = o as IDisposable;
             if (d != null) try { d.Dispose(); } catch { }
@@ -190,7 +190,7 @@ namespace BIMLoading.WebToXml
             if (o != null && System.Runtime.InteropServices.Marshal.IsComObject(o)) try { System.Runtime.InteropServices.Marshal.ReleaseComObject(o); } catch { }
         }
 
-        private static string ElementIdOf(ModelItem it)
+        internal static string ElementIdOf(ModelItem it)
         {
             PropertyCategoryCollection cats = null;
             PropertyCategory pc = null;
@@ -431,6 +431,20 @@ namespace BIMLoading.WebToXml
             if (silent) File.WriteAllText(outPath + ".log", report);
             else MessageBox.Show(report, "BIM Loading · Exportar GLB", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
+        }
+
+        /// <summary>Exporta todo lo visible a GLB para «Publicar ronda» (sin ventanas). Devuelve los archivos
+        /// generados (uno, o varias «_parteN» si el modelo es muy grande); null si se canceló.</summary>
+        internal static List<string> ExportForPublish(Document doc, string outPath, double cell, Progress prog, out string report)
+        {
+            Cell = cell; Trace = null;
+            report = Export(doc, outPath, false, prog);
+            if (report == null) return null;
+            List<string> files = new List<string>();
+            if (File.Exists(outPath)) files.Add(outPath);
+            string dir = Path.GetDirectoryName(outPath), stem = Path.GetFileNameWithoutExtension(outPath);
+            for (int i = 1; File.Exists(Path.Combine(dir, stem + "_parte" + i + ".glb")); i++) files.Add(Path.Combine(dir, stem + "_parte" + i + ".glb"));
+            return files;
         }
 
         private static double Cell = 0.01;
