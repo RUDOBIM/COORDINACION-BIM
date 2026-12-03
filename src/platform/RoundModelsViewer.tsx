@@ -765,7 +765,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const viewKey: string | null = overview && viewOk[viewSel] ? viewSel : null;
   const viewCur = viewOpts.find((o) => o[0] === viewKey);
   /** Lista de conflictos (dentro del visor, o como ventana aparte en la vista dividida). */
-  const asidePanel = panel && (
+  const asidePanel = (panel || compact) && (
 
           <aside className={`${compact ? 'w-[250px] rounded-lg border border-slate-800 overflow-hidden' : 'w-[340px] border-l border-slate-800'} shrink-0 bg-slate-950 flex flex-col text-white text-xs`}>
             <div className="p-3 border-b border-slate-800 flex flex-col gap-2">
@@ -1065,9 +1065,11 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
           </div>
         )}
         {toolbarExtra && <div className={models.length > 0 ? '' : 'ml-auto'}>{toolbarExtra}</div>}
+        {!compact && (
         <button onClick={() => setPanel(!panel)} className={`${btn} hover:bg-slate-700 ${toolbarExtra || models.length ? '' : 'ml-auto'}`} title="Lista de conflictos">
           {panel ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
         </button>
+        )}
       </div>
 
       {(errors.length > 0 || (notFound && models.length > 0)) && (
