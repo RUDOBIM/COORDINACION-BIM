@@ -58,7 +58,7 @@ export function buildSeries(rounds: { id: string; number: number }[], clashes: C
 }
 
 export function TrackingPanel() {
-  const { project, rounds, toast } = useProject();
+  const { project, rounds, toast, live } = useProject();
   const [clashes, setClashes] = useState<ClashLite[] | null>(null);
   const [tracking, setTracking] = useState<Tracking[]>([]);
 
@@ -70,6 +70,10 @@ export function TrackingPanel() {
       })
       .catch(toast.err);
   }, [project.id, rounds.length]);
+  // en vivo: seguimiento actualizado por otros usuarios o desde Navisworks
+  useEffect(() => {
+    if (live) listTracking(project.id).then(setTracking).catch(() => undefined);
+  }, [live]);
 
   const latest = rounds[rounds.length - 1];
   const series = useMemo(() => (clashes ? buildSeries(rounds, clashes) : []), [rounds, clashes]);

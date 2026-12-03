@@ -42,6 +42,8 @@ export interface ProjectCtx {
   reloadRounds: () => Promise<void>;
   userName: string;
   toast: ReturnType<typeof useToast>;
+  /** Aumenta cuando otro usuario (o Navisworks) cambia seguimiento o comentarios: las pestañas recargan en vivo. */
+  live: number;
 }
 
 const Ctx = createContext<ProjectCtx | null>(null);
@@ -75,6 +77,41 @@ export function ProjectShell({ projectId, tab: rawTab, arg, session }: { project
 
   const reloadRounds = useCallback(async () => setRounds(await listRounds(projectId)), [projectId]);
   const reloadMembers = useCallback(async () => setMembers(await listMembers(projectId)), [projectId]);
+  const [live, setLive] = useState(0);
+
+  // En vivo: rondas publicadas desde Navisworks, comentarios y cambios de seguimiento de otros usuarios
+  useEffect(() => {
+    const me = session.user.id;
+    let tRounds: ReturnType<typeof setTimeout> | undefined;
+    let tLive: ReturnType<typeof setTimeout> | undefined;
+    const bumpLive = () => {
+      clearTimeout(tLive);
+      tLive = setTimeout(() => setLive((v) => v + 1), 1500); // agrupa ráfagas (p. ej. una publicación completa)
+    };
+    const ch = supabase
+      .channel(`proyecto-${projectId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'rounds', filter: `project_id=eq.${projectId}` }, (p: any) => {
+        clearTimeout(tRounds);
+        tRounds = setTimeout(() => reloadRounds().catch(() => undefined), 1500);
+        const r = p.new;
+        if (p.eventType === 'INSERT' && r && r.created_by !== me && r.source === 'navisworks')
+          toast.ok(`Nueva ronda R${r.number} «${r.name}» publicada desde Navisworks.`);
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'clash_comments', filter: `project_id=eq.${projectId}` }, (p: any) => {
+        const c = p.new;
+        if (c && c.author_id !== me) toast.ok(`💬 ${c.author_name ?? 'Usuario'}: ${String(c.body ?? '').slice(0, 120)}`);
+        bumpLive();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'clash_tracking', filter: `project_id=eq.${projectId}` }, (p: any) => {
+        if (p.new?.updated_by !== me) bumpLive();
+      })
+      .subscribe();
+    return () => {
+      clearTimeout(tRounds);
+      clearTimeout(tLive);
+      supabase.removeChannel(ch);
+    };
+  }, [projectId, session.user.id]);
 
   useEffect(() => {
     (async () => {
@@ -121,6 +158,7 @@ export function ProjectShell({ projectId, tab: rawTab, arg, session }: { project
     reloadRounds,
     userName: (session.user.user_metadata?.full_name as string) || session.user.email!.split('@')[0],
     toast,
+    live,
   };
 
   return (

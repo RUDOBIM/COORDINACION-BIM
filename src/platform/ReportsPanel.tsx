@@ -2,6 +2,8 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { useProject } from './ProjectShell';
 import { fetchAll, listComments, listTracking, loadProjectClashes, loadRoundTests, loadRoundXmlSources, saveRoundXmlSources } from './api';
 import { buildWebToXml } from './webToXml';
+import { BcfPanel } from './BcfPanel';
+import { exportRoundBcf } from './bcf';
 import { WebToXmlPreview, type WebXmlData } from './WebToXmlPreview';
 import { clashMatchKey } from './clashKey';
 import { supabase } from './supabase';
@@ -41,7 +43,7 @@ const PDF_STATUS: Record<string, { hex: string; bg: string; text: string; label:
   Object.entries(STATUS_COLORS).map(([k, v]) => [k, { hex: v.hex, bg: v.bg, text: v.text, label: k.charAt(0).toUpperCase() + k.slice(1) }])
 );
 
-type ReportType = 'ejecutivo' | 'comparativa' | 'asignaciones' | 'seguimiento' | 'lista' | 'webxml';
+type ReportType = 'ejecutivo' | 'comparativa' | 'asignaciones' | 'seguimiento' | 'lista' | 'webxml' | 'bcf';
 type FileType = 'pdf' | 'word' | 'excel' | 'csv';
 const REPORT_LABEL: Record<ReportType, string> = {
   ejecutivo: 'Reporte ejecutivo',
@@ -50,6 +52,7 @@ const REPORT_LABEL: Record<ReportType, string> = {
   seguimiento: 'Seguimiento',
   lista: 'Lista de Reporte',
   webxml: 'Web to XML',
+  bcf: 'BCF (BIMcollab · ACC · Solibri)',
 };
 const FILE_LABEL: Record<FileType, string> = { pdf: 'PDF', word: 'Word', excel: 'Excel', csv: 'CSV' };
 
@@ -226,7 +229,7 @@ export function ReportsPanel() {
   }, [type, tests, roundId, paper]);
 
   const isLista = type === 'lista';
-  const ready = type === 'webxml' ? !!web : type === 'ejecutivo' ? !!tests : !!model;
+  const ready = type === 'bcf' ? !!round : type === 'webxml' ? !!web : type === 'ejecutivo' ? !!tests : !!model;
   const listAll = useMemo(() => (tests ?? []).flatMap((t) => t.results), [tests]);
   const listAssignees = useMemo(() => [...new Set(listAll.map((c) => c.assignedTo?.trim() || 'Sin Asignar'))].sort(), [listAll]);
   const pageH = Math.round(PAPERS[paper].h * 96);
@@ -263,6 +266,16 @@ export function ReportsPanel() {
     if (!ready || !round) return;
     setBusy(true);
     try {
+      if (type === 'bcf') {
+        const [t, cm, tr] = await Promise.all([getTests(round.id), listComments(project.id), listTracking(project.id)]);
+        const { blob, topics } = await exportRoundBcf({ projectName: project.name, projectId: project.id, round, tests: t, comments: cm, tracking: tr, author: userName });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `BCF_${(project.code || project.name).replace(/[^\w.-]+/g, '_')}_R${round.number}.bcfzip`;
+        a.click();
+        toast.ok(`BCF generado con ${topics} incidencias.`);
+        return;
+      }
       if (type === 'webxml') {
         if (!web) return;
         const cm = await listComments(project.id);
@@ -352,7 +365,9 @@ export function ReportsPanel() {
         </div>
         <div className={`${box} flex-1 min-w-[160px]`}>
           <label className={labelCls}>Tipo de archivo</label>
-          {type === 'webxml' ? (
+          {type === 'bcf' ? (
+            <select className={inputCls} value="bcf" disabled><option value="bcf">BCF 2.1 (.bcfzip)</option></select>
+          ) : type === 'webxml' ? (
             <select className={inputCls} value="xml" disabled><option value="xml">XML (Navisworks)</option></select>
           ) : (
             <select className={inputCls} value={file} onChange={(e) => setFile(e.target.value as FileType)}>
@@ -362,18 +377,18 @@ export function ReportsPanel() {
         </div>
         <div className={`${box} flex-1 min-w-[200px]`}>
           <label className={labelCls}>Formato</label>
-          <select className={inputCls} value={paper} onChange={(e) => setPaper(e.target.value as PaperId)} disabled={file === 'excel' || file === 'csv' || type === 'webxml'}>
+          <select className={inputCls} value={paper} onChange={(e) => setPaper(e.target.value as PaperId)} disabled={file === 'excel' || file === 'csv' || type === 'webxml' || type === 'bcf'}>
             {(Object.keys(PAPERS) as PaperId[]).map((k) => <option key={k} value={k}>{PAPERS[k].label}</option>)}
           </select>
         </div>
         <button
           onClick={run}
-          disabled={!ready || busy || needsBase || (type !== 'webxml' && file === 'pdf' && !pages)}
+          disabled={!ready || busy || needsBase || (type !== 'webxml' && type !== 'bcf' && file === 'pdf' && !pages)}
           className="min-w-[200px] rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-2xl font-semibold px-6 flex items-center justify-center gap-3 shadow-md transition"
           title={type === 'webxml' ? 'Descarga el XML de Clash Detective con los cambios de la plataforma' : file === 'pdf' ? 'Abre el diálogo de impresión: elige tu impresora o «Guardar como PDF»' : `Descarga el reporte en ${FILE_LABEL[file]}`}
         >
-          {busy ? <Loader2 className="w-6 h-6 animate-spin" /> : type !== 'webxml' && file === 'pdf' ? <Printer className="w-6 h-6" /> : <Download className="w-6 h-6" />}
-          {type === 'webxml' ? 'Generar XML' : file === 'pdf' ? 'Imprimir' : `Generar ${FILE_LABEL[file]}`}
+          {busy ? <Loader2 className="w-6 h-6 animate-spin" /> : type !== 'webxml' && type !== 'bcf' && file === 'pdf' ? <Printer className="w-6 h-6" /> : <Download className="w-6 h-6" />}
+          {type === 'bcf' ? 'Generar BCF' : type === 'webxml' ? 'Generar XML' : file === 'pdf' ? 'Imprimir' : `Generar ${FILE_LABEL[file]}`}
         </button>
       </div>
 
@@ -407,7 +422,9 @@ export function ReportsPanel() {
         </div>
       )}
 
-      {type === 'webxml' ? (
+      {type === 'bcf' ? (
+        round ? <BcfPanel round={round} getTests={getTests} /> : null
+      ) : type === 'webxml' ? (
         loadErr ? (
           <div className="p-10 text-center text-red-600 text-sm">{loadErr}</div>
         ) : !web ? (

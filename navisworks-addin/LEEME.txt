@@ -1,4 +1,4 @@
-﻿BIM Loading · Web to XML — complemento para Navisworks Manage 2025, 2026 y 2027
+﻿BIM Loading · Coordinación — complemento para Navisworks Manage 2025, 2026 y 2027
 ==============================================================================
 
 Qué hace
@@ -16,8 +16,45 @@ Instalar (una sola vez)
   3. Doble clic en INSTALAR.bat.
      Se compila e instala solo para las versiones de Navisworks Manage que tengas (2025, 2026, 2027).
 
-Pestaña «BIM Loading»: panel Plataforma (Plataforma, Vincular proyecto), panel M3D (Exportar GLB)
-y panel Importar (Web to XML).
+Pestaña «BIM Loading»:
+  · Plataforma: Plataforma, Vincular proyecto, Panel en vivo
+  · Coordinación: Publicar ronda, Traer seguimiento, Subir estatus   (enlace directo, sin archivos)
+  · M3D: Exportar GLB · Importar: Web to XML · Cuenta: Sesión
+
+Enlace directo con la plataforma (versión 2)
+  La primera vez que uses un botón de «Coordinación» o el «Panel en vivo» te pide iniciar sesión con
+  el MISMO correo y contraseña de https://coordinacion.bimloading.com/. La sesión queda guardada y
+  cifrada solo para tu usuario de Windows (%APPDATA%\BIMLoading\sesion.bin); «Sesión» la cierra.
+  Solo ves y cambias los proyectos donde eres integrante, con los permisos de tu rol.
+
+Botón «Publicar ronda»
+  Crea la ronda siguiente en la plataforma directo desde Clash Detective, sin exportar XML:
+  · Eliges el proyecto, el nombre de la ronda y los tests a publicar.
+  · Interferencias con estatus, asignado, aprobado, distancia, punto, rejilla, elementos (Element ID /
+    GUID / categoría / nivel / archivo) y comentarios de Navisworks.
+  · Capturas: todas, solo New / Active (recomendado) o ninguna. Navisworks muestra cada clash en
+    rojo / verde para tomarla; al terminar regresa a tu vista.
+  · Modelo GLB (opcional): se exporta con «Exportar GLB» y se sube a la ronda (mismas coordenadas:
+    las esferas caen en su lugar). Lo OCULTO no se exporta.
+  · La plataforma calcula nuevas, persistentes y reabiertas, igual que al cargar un XML.
+  · Si algo falla a medias, la ronda se borra sola: no quedan rondas incompletas.
+
+Botón «Traer seguimiento»
+  Aplica a Clash Detective lo que el equipo registró en la última ronda de la plataforma: estatus,
+  asignado a, aprobado por y fecha, y comentarios nuevos (no borra nada). Reemplaza a «Web to XML»
+  sin descargar archivos. Guarda el NWF/NWD después.
+
+Botón «Subir estatus»
+  Lo contrario: manda a la última ronda de la plataforma los estatus, «Asignado a» y «Aprobado por»
+  que editaste en Clash Detective. Asignaciones se sincroniza sola.
+
+Botón «Panel en vivo»
+  Panel acoplable con las interferencias de la última ronda: seguimiento, responsable y comentarios.
+  · Se actualiza solo cada 20 s (cambios de seguimiento y comentarios de otros usuarios).
+  · Clic en una fila: Navisworks va a esa interferencia (rojo / verde).
+  · Escribe un comentario o cambia el seguimiento: se guarda en la plataforma al instante.
+  · «Aplicar a Clash Detective» hace lo mismo que «Traer seguimiento».
+  Si la pestaña no aparece, búscalo en Vista → Ventanas → «BIM Loading · Coordinación».
 
 Botón «Plataforma»
   Abre la plataforma de coordinación (https://coordinacion.bimloading.com/) directo en el
@@ -53,6 +90,11 @@ Usar «Web to XML»
 
 Si Navisworks muestra un aviso de seguridad porque el complemento no está firmado,
 elige «Cargar siempre».
+
+Si algo no se instaló
+  El instalador deja un registro en %APPDATA%\BIMLoading\instalacion.log. Si tu Navisworks no pudo
+  compilar el enlace directo, se instala igual sin él (Plataforma, Exportar GLB y Web to XML siguen
+  funcionando) y los botones nuevos te lo avisan: envía ese archivo a BIM Loading.
 
 Desinstalar
   Doble clic en DESINSTALAR.bat.
