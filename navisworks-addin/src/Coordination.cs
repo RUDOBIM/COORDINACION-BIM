@@ -234,7 +234,8 @@ namespace BIMLoading.WebToXml
                 if (gi == null) return null;
                 string name = Convert.ToString(Get(gi, "DisplayName"));
                 string level = Convert.ToString(Get(Get(gi, "Level"), "DisplayName"));
-                return string.IsNullOrEmpty(level) ? name : name + " : " + level;
+                // en 2027 el nombre ya incluye el nivel («6'-B : PLANTA NIVEL 1»)
+                return string.IsNullOrEmpty(level) || (name ?? "").IndexOf(level, StringComparison.OrdinalIgnoreCase) >= 0 ? name : name + " : " + level;
             }
             catch { return null; }
         }
@@ -274,7 +275,15 @@ namespace BIMLoading.WebToXml
             try
             {
                 foreach (MethodInfo m in o.GetType().GetMethods())
-                    if (m.Name == method && m.GetParameters().Length == args.Length) return m.Invoke(o, args);
+                {
+                    if (m.Name != method) continue;
+                    ParameterInfo[] ps = m.GetParameters();
+                    if (ps.Length != args.Length) continue;
+                    bool ok = true;
+                    for (int i = 0; i < ps.Length && ok; i++)
+                        if (args[i] != null && !ps[i].ParameterType.IsAssignableFrom(args[i].GetType())) ok = false;
+                    if (ok) return m.Invoke(o, args);
+                }
             }
             catch { }
             return null;
@@ -292,7 +301,10 @@ namespace BIMLoading.WebToXml
                 {
                     object style;
                     try { style = Enum.Parse(styleT, "ScenePlusOverlay"); } catch { style = Enum.Parse(styleT, "Scene"); }
-                    bmp = Invoke(view, "GenerateImage", style, w, h) as System.Drawing.Bitmap;
+                    // Navisworks 2027: (estilo, ancho, alto, seccionado) o (estilo, ancho, alto, tiempo, seccionado); antes: (estilo, ancho, alto)
+                    bmp = Invoke(view, "GenerateImage", style, w, h, true) as System.Drawing.Bitmap;
+                    if (bmp == null) bmp = Invoke(view, "GenerateImage", style, w, h, 3.0, true) as System.Drawing.Bitmap;
+                    if (bmp == null) bmp = Invoke(view, "GenerateImage", style, w, h) as System.Drawing.Bitmap;
                 }
                 if (bmp == null) bmp = Invoke(view, "GenerateThumbnail", w, h) as System.Drawing.Bitmap;
                 if (bmp == null) return null;
