@@ -18,7 +18,7 @@ namespace BIMLoading.NwcAGlb
         public static string NavisDir;
 
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
             NavisDir = BuscarNavisworks();
             // las DLL de automatización se cargan desde la carpeta de Navisworks
@@ -35,7 +35,8 @@ namespace BIMLoading.NwcAGlb
                 MessageBox.Show("No se encontró Navisworks Manage 2025, 2026 o 2027 en esta PC.\nEl convertidor necesita Navisworks instalado (no hace falta abrirlo).", "BIM Loading · NWC a GLB", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
-            Application.Run(new Ventana());
+            // NwcAGlb.exe [archivos o carpetas…] [--auto]  → los agrega a la lista; con --auto convierte y se cierra
+            Application.Run(new Ventana(args ?? new string[0]));
         }
 
         static string BuscarNavisworks()
@@ -68,6 +69,15 @@ namespace BIMLoading.NwcAGlb
         Label estado = new Label();
         volatile bool cancelar;
         Thread hilo;
+
+        bool auto;
+        public Ventana(string[] args) : this()
+        {
+            foreach (string a in args)
+                if (a.Equals("--auto", StringComparison.OrdinalIgnoreCase)) auto = true;
+                else if (File.Exists(a) || Directory.Exists(a)) Agregar(a);
+            if (auto && lista.Items.Count > 0) Shown += delegate { Iniciar(); };
+        }
 
         public Ventana()
         {
@@ -136,7 +146,7 @@ namespace BIMLoading.NwcAGlb
             Controls.AddRange(new Control[] { t, lista, bAgregar, bCarpeta, bQuitar, mismaCarpeta, salida, bSalida, lc, calidad, bConvertir, bAbrir, barra, estado, log });
             FormClosing += delegate (object s, FormClosingEventArgs e)
             {
-                if (hilo != null && hilo.IsAlive && MessageBox.Show("Hay una conversión en curso. ¿Cancelarla y salir?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) e.Cancel = true;
+                if (hilo != null && hilo.IsAlive && !auto && MessageBox.Show("Hay una conversión en curso. ¿Cancelarla y salir?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) e.Cancel = true;
                 else cancelar = true;
             };
         }
@@ -200,6 +210,12 @@ namespace BIMLoading.NwcAGlb
         {
             if (InvokeRequired) { BeginInvoke((Action)Terminar); return; }
             bConvertir.Text = "Convertir"; bConvertir.Enabled = true; bAbrir.Enabled = true;
+            if (auto)
+            {
+                try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "BIMLoading_NwcAGlb.log"), log.Text); } catch { }
+                Close();
+                return;
+            }
             foreach (Control c in new Control[] { bAgregar, bCarpeta, bQuitar, mismaCarpeta, calidad }) c.Enabled = true;
             salida.Enabled = bSalida.Enabled = !mismaCarpeta.Checked;
         }
