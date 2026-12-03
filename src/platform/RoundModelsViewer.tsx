@@ -99,7 +99,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [modelsMenu, setModelsMenu] = useState(false);
   const [allClashes, setAllClashes] = useState(false); // resaltar los elementos de todas las interferencias
-  type ViewSel = 'esferas' | 'todos' | 'clashes' | 'calor' | 'general' | 'modeloClashes';
+  type ViewSel = 'esferas' | 'todos' | 'clashes' | 'calor' | 'general' | 'modeloClashes' | 'modeloAtenuado';
   const [heatBy, setHeatBy] = useState<'todos' | 'nivel'>('todos'); // mapa de calor: de todos los clashes o de un nivel
   const [viewSel, setViewSel] = useState<ViewSel>('esferas'); // última vista general elegida en el menú
   const [sec, setSec] = useState<SectionState>(SECTION_INITIAL); // herramienta de sección
@@ -641,9 +641,9 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   };
 
   /** Vista general por: esferas, clashes (todos resaltados), mapa de calor o modelo sin atenuar. */
-  const viewBy = (k: 'esferas' | 'todos' | 'clashes' | 'calor' | 'general' | 'modeloClashes') => {
+  const viewBy = (k: ViewSel) => {
     setViewSel(k);
-    const clashView = k === 'todos' || k === 'clashes' || k === 'modeloClashes';
+    const clashView = k === 'todos' || k === 'clashes' || k === 'modeloClashes' || k === 'modeloAtenuado';
     if (clashView) setModeRaw('elementos'); // rojo / verde hasta que se elija otro «Por:»
     else if (mode === 'elementos') setModeRaw('niveles');
     if (k === 'todos') {
@@ -657,11 +657,11 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
       setGhost(true);
       return;
     }
-    if (k === 'clashes' || k === 'modeloClashes') {
+    if (k === 'clashes' || k === 'modeloClashes' || k === 'modeloAtenuado') {
       setAllClashes(true);
       goOverview();
       setSpheres(false);
-      setGhost(k === 'clashes');
+      setGhost(k !== 'modeloClashes');
       return;
     }
     setAllClashes(false);
@@ -750,12 +750,14 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                 ['calor', <Flame className="w-3.5 h-3.5 text-orange-400" />, 'Mapa de calor', 'Esferas coloreadas por densidad de interferencias'],
                 ['general', <Box className="w-3.5 h-3.5 text-slate-300" />, 'General sin atenuar', 'Modelo completo con sus colores, sin esferas'],
                 ['modeloClashes', <Swords className="w-3.5 h-3.5 text-green-400" />, 'Modelo con clashes', 'Modelo completo sin atenuar con los elementos de todas las interferencias en rojo y verde'],
+                ['modeloAtenuado', <Swords className="w-3.5 h-3.5 text-slate-300" />, 'Modelo atenuado', 'Modelo atenuado (gris translúcido) con los elementos de las interferencias resaltados'],
               ] as const;
   /** Tipo de vista general activo (se muestra en el botón principal). */
   const viewOk: Record<string, boolean> = {
     todos: allClashes && ghost,
     clashes: allClashes && ghost,
     modeloClashes: allClashes && !ghost,
+    modeloAtenuado: allClashes && ghost,
     general: !allClashes && !spheres && !ghost,
     calor: !allClashes && spheres && mode === 'calor',
     esferas: !allClashes && spheres && mode !== 'calor',
@@ -824,7 +826,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         </div>
         </>
         )}
-        {!['todos', 'clashes', 'general', 'modeloClashes'].includes(viewKey ?? '') && mode !== 'calor' && (
+        {!['todos', 'clashes', 'general', 'modeloClashes', 'modeloAtenuado'].includes(viewKey ?? '') && mode !== 'calor' && (
         <select
           className={`bg-slate-800 border border-slate-600 rounded px-1.5 py-1 disabled:opacity-40 ${compact ? 'max-w-[110px]' : ''}`}
           value={palette}
@@ -912,7 +914,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         )}
         {!compact && <span className="mx-1 h-5 w-px bg-slate-700" />}
         <button onClick={() => viewerRef.current?.fitAll()} className={`${btn} hover:bg-slate-700`} title="Ajustar a todo el modelo"><Maximize className="w-3.5 h-3.5" />{!compact && ' Ajustar'}</button>
-        <label className="flex items-center gap-1" title="Atenuar modelo"><input type="checkbox" checked={ghost} onChange={(e) => setGhost(e.target.checked)} /> {compact ? 'Atenuar' : 'Atenuar modelo'}</label>
+        <label className="flex items-center gap-1" title="Atenuar modelo"><input type="checkbox" checked={ghost} onChange={(e) => { setGhost(e.target.checked); if (overview && allClashes && (viewSel === 'modeloClashes' || viewSel === 'modeloAtenuado' || viewSel === 'clashes' || viewSel === 'todos')) setViewSel(e.target.checked ? 'modeloAtenuado' : 'modeloClashes'); }} /> {compact ? 'Atenuar' : 'Atenuar modelo'}</label>
         <SectionTool sec={sec} setSec={setSec} compact={compact} />
         {models.length > 0 && (
           <div className="relative ml-auto" ref={modelsMenuRef}>
