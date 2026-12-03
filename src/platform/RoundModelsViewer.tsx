@@ -764,8 +764,112 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   };
   const viewKey: string | null = overview && viewOk[viewSel] ? viewSel : null;
   const viewCur = viewOpts.find((o) => o[0] === viewKey);
+  /** Lista de conflictos (dentro del visor, o como ventana aparte en la vista dividida). */
+  const asidePanel = panel && (
+
+          <aside className={`${compact ? 'w-[250px] rounded-lg border border-slate-800 overflow-hidden' : 'w-[340px] border-l border-slate-800'} shrink-0 bg-slate-950 flex flex-col text-white text-xs`}>
+            <div className="p-3 border-b border-slate-800 flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold flex items-center gap-1.5"><ListFilter className="w-4 h-4 text-cyan-300" /> Lista de conflictos</span>
+                <span className="font-mono bg-blue-900/60 text-blue-200 rounded-full px-2">{filtered.length} de {clashes.length}</span>
+              </div>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-2 top-2 text-slate-500" />
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar nombre, elemento, ID…" className="w-full bg-slate-900 border border-slate-700 rounded pl-7 pr-2 py-1.5" />
+              </div>
+              <div>
+                <div className="text-slate-400 font-semibold mb-1 flex items-center gap-1"><Building className="w-3 h-3 text-emerald-400" /> Nivel de proyecto <span className="ml-auto font-mono">{levels.length} niveles</span></div>
+                <select value={level} onChange={(e) => setLevel(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5">
+                  <option value="">Todos los niveles ({clashes.length})</option>
+                  {[...colors.keys()].map((l) => <option key={l} value={l}>{l} ({levels.find((x) => x.name === l)?.count})</option>)}
+                </select>
+              </div>
+              <div>
+                <div className="text-slate-400 font-semibold mb-1 flex items-center gap-1"><CircleDot className="w-3 h-3 text-sky-400" /> Estatus</div>
+                <select value={status} onChange={(e) => setStatus(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5">
+                  <option value="">Todos los estatus ({Object.values(statusCounts).reduce((a, b) => a + b, 0)})</option>
+                  {Object.entries(STATUS).map(([k, st]) => <option key={k} value={k}>{st.label} ({statusCounts[k] ?? 0})</option>)}
+                </select>
+              </div>
+            </div>
+            <div ref={listRef} className="flex-1 overflow-y-auto p-2 flex flex-col gap-2">
+              {filtered.slice(0, 600).map((c) => {
+                const lvl = levelOf.get(c.id)!;
+                const col = colors.get(lvl);
+                const active = !overview && selectedClash?.id === c.id;
+                const st = STATUS[c.status] ?? { label: c.status, color: '#94a3b8' };
+                return (
+                  <button
+                    key={c.id}
+                    data-clash={c.id}
+                    onClick={() => select(c)}
+                    className={`text-left rounded-lg border p-2 transition flex gap-2 ${active ? 'border-blue-500 bg-blue-950/50 ring-1 ring-blue-500' : 'border-slate-800 bg-slate-900 hover:border-slate-600'}`}
+                  >
+                    {/* imagen del clash + botón de comentarios */}
+                    <div className="shrink-0 flex flex-col gap-1 w-[92px]">
+                    <img
+                      src={c.imageUrl || generateClashSnapshotSvg(c)}
+                      onError={(e) => {
+                        const im = e.currentTarget;
+                        if (im.dataset.fb !== '1') {
+                          im.dataset.fb = '1';
+                          im.src = generateClashSnapshotSvg(c);
+                        }
+                      }}
+                      loading="lazy"
+                      alt=""
+                      className="w-[92px] h-[70px] shrink-0 rounded object-cover border border-slate-700 bg-slate-950"
+                    />
+                    {onOpenComments && (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          select(c);
+                          onOpenComments(c);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.stopPropagation();
+                            onOpenComments(c);
+                          }
+                        }}
+                        className="flex items-center justify-center gap-1 rounded border border-slate-600 bg-slate-800 hover:bg-slate-700 hover:border-blue-400 text-[10px] font-semibold py-0.5 cursor-pointer"
+                        title="Ver, agregar o editar comentarios de esta interferencia"
+                      >
+                        <MessageSquare className="w-3 h-3 text-blue-300" /> Comentario
+                        {(c.comments?.length ?? 0) > 0 && <span className="rounded bg-blue-600 px-1 text-[9px]">{c.comments!.length}</span>}
+                      </span>
+                    )}
+                    </div>
+                    <div className="flex-1 min-w-0 flex flex-col gap-1">
+                      <div className="flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: st.color }} />
+                        <b className="flex-1 truncate">{c.name}</b>
+                        <span className="text-[9px] font-bold rounded px-1 py-0.5 text-white shrink-0" style={{ background: st.color }}>{st.label.toUpperCase()}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="flex items-center gap-1 text-[9px] rounded border border-slate-700 px-1 py-0.5 truncate">
+                          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: col ? hex(col) : '#94a3b8' }} /> <span className="truncate">{lvl}</span>
+                        </span>
+                        <span className="font-mono text-[10px] text-amber-300 shrink-0">{c.distance?.toFixed(3)} m</span>
+                      </div>
+                      <span className="truncate text-[10px]" title={c.item1?.itemName}><span className="inline-block w-1.5 h-1.5 rounded-full bg-red-500 mr-1" />{c.item1?.itemName}</span>
+                      <span className="truncate text-[10px]" title={c.item2?.itemName}><span className="inline-block w-1.5 h-1.5 rounded-full bg-green-500 mr-1" />{c.item2?.itemName}</span>
+                      {c.gridLocation && <span className="text-[9px] text-slate-500 truncate" title={c.gridLocation}>{c.gridLocation}</span>}
+                    </div>
+                  </button>
+                );
+              })}
+              {filtered.length > 600 && <div className="text-slate-500 p-2">Mostrando 600 de {filtered.length}. Usa los filtros.</div>}
+              {filtered.length === 0 && <div className="text-slate-500 p-4 text-center">Sin interferencias con estos filtros.</div>}
+            </div>
+          </aside>
+  );
   return (
-    <div className="h-full w-full flex flex-col rounded-lg overflow-hidden border border-slate-800 bg-slate-900">
+    <div className={compact ? 'h-full w-full flex gap-3' : 'contents'}>
+    <div className={`h-full ${compact ? 'flex-1 min-w-0' : 'w-full'} flex flex-col rounded-lg overflow-hidden border border-slate-800 bg-slate-900`}>
       {/* Barra superior */}
       <div className={`flex items-center ${compact ? 'flex-nowrap gap-1 px-2 min-h-[44px]' : 'flex-wrap gap-2 px-3'} py-2 bg-slate-900 text-white text-xs border-b border-slate-800`}>
         <div className="relative" ref={viewMenuRef}>
@@ -1009,109 +1113,10 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
           )}
         </div>
 
-        {/* Panel de fichas */}
-        {panel && (
-          <aside className={`${compact ? 'w-[270px]' : 'w-[340px]'} shrink-0 bg-slate-950 border-l border-slate-800 flex flex-col text-white text-xs`}>
-            <div className="p-3 border-b border-slate-800 flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <span className="font-bold flex items-center gap-1.5"><ListFilter className="w-4 h-4 text-cyan-300" /> Lista de conflictos</span>
-                <span className="font-mono bg-blue-900/60 text-blue-200 rounded-full px-2">{filtered.length} de {clashes.length}</span>
-              </div>
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 absolute left-2 top-2 text-slate-500" />
-                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar nombre, elemento, ID…" className="w-full bg-slate-900 border border-slate-700 rounded pl-7 pr-2 py-1.5" />
-              </div>
-              <div>
-                <div className="text-slate-400 font-semibold mb-1 flex items-center gap-1"><Building className="w-3 h-3 text-emerald-400" /> Nivel de proyecto <span className="ml-auto font-mono">{levels.length} niveles</span></div>
-                <select value={level} onChange={(e) => setLevel(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5">
-                  <option value="">Todos los niveles ({clashes.length})</option>
-                  {[...colors.keys()].map((l) => <option key={l} value={l}>{l} ({levels.find((x) => x.name === l)?.count})</option>)}
-                </select>
-              </div>
-              <div>
-                <div className="text-slate-400 font-semibold mb-1 flex items-center gap-1"><CircleDot className="w-3 h-3 text-sky-400" /> Estatus</div>
-                <select value={status} onChange={(e) => setStatus(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5">
-                  <option value="">Todos los estatus ({Object.values(statusCounts).reduce((a, b) => a + b, 0)})</option>
-                  {Object.entries(STATUS).map(([k, st]) => <option key={k} value={k}>{st.label} ({statusCounts[k] ?? 0})</option>)}
-                </select>
-              </div>
-            </div>
-            <div ref={listRef} className="flex-1 overflow-y-auto p-2 flex flex-col gap-2">
-              {filtered.slice(0, 600).map((c) => {
-                const lvl = levelOf.get(c.id)!;
-                const col = colors.get(lvl);
-                const active = !overview && selectedClash?.id === c.id;
-                const st = STATUS[c.status] ?? { label: c.status, color: '#94a3b8' };
-                return (
-                  <button
-                    key={c.id}
-                    data-clash={c.id}
-                    onClick={() => select(c)}
-                    className={`text-left rounded-lg border p-2 transition flex gap-2 ${active ? 'border-blue-500 bg-blue-950/50 ring-1 ring-blue-500' : 'border-slate-800 bg-slate-900 hover:border-slate-600'}`}
-                  >
-                    {/* imagen del clash + botón de comentarios */}
-                    <div className="shrink-0 flex flex-col gap-1 w-[92px]">
-                    <img
-                      src={c.imageUrl || generateClashSnapshotSvg(c)}
-                      onError={(e) => {
-                        const im = e.currentTarget;
-                        if (im.dataset.fb !== '1') {
-                          im.dataset.fb = '1';
-                          im.src = generateClashSnapshotSvg(c);
-                        }
-                      }}
-                      loading="lazy"
-                      alt=""
-                      className="w-[92px] h-[70px] shrink-0 rounded object-cover border border-slate-700 bg-slate-950"
-                    />
-                    {onOpenComments && (
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          select(c);
-                          onOpenComments(c);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.stopPropagation();
-                            onOpenComments(c);
-                          }
-                        }}
-                        className="flex items-center justify-center gap-1 rounded border border-slate-600 bg-slate-800 hover:bg-slate-700 hover:border-blue-400 text-[10px] font-semibold py-0.5 cursor-pointer"
-                        title="Ver, agregar o editar comentarios de esta interferencia"
-                      >
-                        <MessageSquare className="w-3 h-3 text-blue-300" /> Comentario
-                        {(c.comments?.length ?? 0) > 0 && <span className="rounded bg-blue-600 px-1 text-[9px]">{c.comments!.length}</span>}
-                      </span>
-                    )}
-                    </div>
-                    <div className="flex-1 min-w-0 flex flex-col gap-1">
-                      <div className="flex items-center gap-1">
-                        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: st.color }} />
-                        <b className="flex-1 truncate">{c.name}</b>
-                        <span className="text-[9px] font-bold rounded px-1 py-0.5 text-white shrink-0" style={{ background: st.color }}>{st.label.toUpperCase()}</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="flex items-center gap-1 text-[9px] rounded border border-slate-700 px-1 py-0.5 truncate">
-                          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: col ? hex(col) : '#94a3b8' }} /> <span className="truncate">{lvl}</span>
-                        </span>
-                        <span className="font-mono text-[10px] text-amber-300 shrink-0">{c.distance?.toFixed(3)} m</span>
-                      </div>
-                      <span className="truncate text-[10px]" title={c.item1?.itemName}><span className="inline-block w-1.5 h-1.5 rounded-full bg-red-500 mr-1" />{c.item1?.itemName}</span>
-                      <span className="truncate text-[10px]" title={c.item2?.itemName}><span className="inline-block w-1.5 h-1.5 rounded-full bg-green-500 mr-1" />{c.item2?.itemName}</span>
-                      {c.gridLocation && <span className="text-[9px] text-slate-500 truncate" title={c.gridLocation}>{c.gridLocation}</span>}
-                    </div>
-                  </button>
-                );
-              })}
-              {filtered.length > 600 && <div className="text-slate-500 p-2">Mostrando 600 de {filtered.length}. Usa los filtros.</div>}
-              {filtered.length === 0 && <div className="text-slate-500 p-4 text-center">Sin interferencias con estos filtros.</div>}
-            </div>
-          </aside>
-        )}
+        {!compact && asidePanel}
       </div>
+    </div>
+    {compact && asidePanel}
     </div>
   );
 }
