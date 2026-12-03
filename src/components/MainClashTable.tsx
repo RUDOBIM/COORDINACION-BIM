@@ -150,6 +150,10 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
 
     return result;
   }, [clashes, tableSearch, sortField, sortDirection]);
+  // con miles de interferencias se dibujan por bloques (si no, la página deja de responder)
+  const [limit, setLimit] = useState(300);
+  const selIdx = selectedClash ? processedClashes.findIndex((c) => c.id === selectedClash.id) : -1;
+  const shown = Math.max(limit, selIdx + 50);
 
   const renderSortIcon = (field: SortField) => {
     if (sortField !== field) {
@@ -305,7 +309,7 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
 
           <tbody className="divide-y divide-slate-100 font-sans">
             {processedClashes.length > 0 ? (
-              processedClashes.map((clash) => {
+              processedClashes.slice(0, shown).map((clash) => {
                 const isSelected = selectedClash?.id === clash.id;
                 const statusStyle = statusColors[clash.status] || {
                   bg: 'bg-red-600',
@@ -475,6 +479,14 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
               <tr>
                 <td colSpan={10} className="py-8 text-center text-slate-400 italic">
                   No hay interferencias que coincidan con los criterios de búsqueda.
+                </td>
+              </tr>
+            )}
+            {processedClashes.length > shown && (
+              <tr>
+                <td colSpan={10} className="py-3 text-center">
+                  <span className="text-slate-500 text-xs mr-3">Mostrando {shown.toLocaleString('es-MX')} de {processedClashes.length.toLocaleString('es-MX')}</span>
+                  <button onClick={() => setLimit(shown + 500)} className="text-xs font-semibold text-blue-700 border border-blue-200 rounded px-3 py-1 hover:bg-blue-50">Mostrar 500 más</button>
                 </td>
               </tr>
             )}

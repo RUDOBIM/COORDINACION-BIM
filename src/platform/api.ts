@@ -392,25 +392,85 @@ export async function replaceRoundReport(o: {
 }
 
 /** Reconstruye los ClashTest de una ronda para el espacio Detective. */
-export async function loadRoundTests(round: Round): Promise<ClashTest[]> {
+/** Ejecuta tareas asíncronas con un máximo de `n` a la vez. */
+async function pool<T>(tasks: (() => Promise<T>)[], n: number): Promise<T[]> {
+  const out: T[] = new Array(tasks.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, tasks.length) }, async () => {
+      while (next < tasks.length) {
+        const i = next++;
+        out[i] = await tasks[i]();
+      }
+    })
+  );
+  return out;
+}
+
+export async function loadRoundTests(round: Round, onProgress?: (msg: string) => void): Promise<ClashTest[]> {
   const { data: testRows, error } = await supabase.from('clash_tests').select('*').eq('round_id', round.id).order('sort_order');
   fail(error);
-  const clashes = await fetchAll<any>((a, b) =>
-    supabase.from('clashes').select('test_name,clash_key,seq,data').eq('round_id', round.id).order('seq').range(a, b)
+  // interferencias: páginas de 1000 descargadas en paralelo (rondas con decenas de miles de clashes)
+  const { count, error: e2 } = await supabase.from('clashes').select('seq', { count: 'exact', head: true }).eq('round_id', round.id);
+  fail(e2);
+  const total = count ?? 0;
+  const page = 1000;
+  let got = 0;
+  onProgress?.(`Descargando interferencias… 0 de ${total.toLocaleString('es-MX')}`);
+  const pages = await pool(
+    Array.from({ length: Math.ceil(total / page) }, (_, i) => async () => {
+      for (let attempt = 0; ; attempt++) {
+        const { data, error } = await supabase
+          .from('clashes')
+          .select('test_name,clash_key,seq,data')
+          .eq('round_id', round.id)
+          .order('seq')
+          .range(i * page, i * page + page - 1);
+        if (error && attempt < 3) {
+          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+          continue;
+        }
+        fail(error);
+        got += data?.length ?? 0;
+        onProgress?.(`Descargando interferencias… ${got.toLocaleString('es-MX')} de ${total.toLocaleString('es-MX')}`);
+        return (data ?? []) as any[];
+      }
+    }),
+    6
   );
-  // capturas firmadas
+  const clashes = pages.flat();
+  // capturas firmadas (lotes grandes en paralelo)
   const paths = clashes.map((c) => c.data?.imagePath).filter(Boolean) as string[];
   const signed = new Map<string, string>();
-  for (let i = 0; i < paths.length; i += 200) {
-    const { data } = await supabase.storage.from('clash-images').createSignedUrls(paths.slice(i, i + 200), 60 * 60 * 8);
-    data?.forEach((d) => d.signedUrl && d.path && signed.set(d.path, d.signedUrl));
-  }
+  let done = 0;
+  if (paths.length) onProgress?.(`Preparando imágenes… 0 de ${paths.length.toLocaleString('es-MX')}`);
+  await pool(
+    Array.from({ length: Math.ceil(paths.length / 500) }, (_, i) => async () => {
+      const chunk = paths.slice(i * 500, i * 500 + 500);
+      const { data } = await supabase.storage.from('clash-images').createSignedUrls(chunk, 60 * 60 * 8);
+      data?.forEach((d) => d.signedUrl && d.path && signed.set(d.path, d.signedUrl));
+      done += chunk.length;
+      onProgress?.(`Preparando imágenes… ${done.toLocaleString('es-MX')} de ${paths.length.toLocaleString('es-MX')}`);
+    }),
+    6
+  );
+  onProgress?.('Organizando la ronda…');
   // comentarios de plataforma
   const comments = await fetchAll<DbComment>((a, b) =>
     supabase.from('clash_comments').select('*').eq('project_id', round.project_id).order('created_at').range(a, b)
   );
   const byKey = new Map<string, DbComment[]>();
-  comments.forEach((c) => byKey.set(c.clash_key, [...(byKey.get(c.clash_key) ?? []), c]));
+  comments.forEach((c) => {
+    const l = byKey.get(c.clash_key);
+    if (l) l.push(c);
+    else byKey.set(c.clash_key, [c]);
+  });
+  const byTest = new Map<string, any[]>();
+  clashes.forEach((c) => {
+    const l = byTest.get(c.test_name);
+    if (l) l.push(c);
+    else byTest.set(c.test_name, [c]);
+  });
 
   return (testRows ?? []).map((t: any) => ({
     name: t.name,
@@ -419,8 +479,7 @@ export async function loadRoundTests(round: Round): Promise<ClashTest[]> {
     status: t.status ?? undefined,
     tolerance: t.tolerance ?? undefined,
     summary: t.summary,
-    results: clashes
-      .filter((c) => c.test_name === t.name)
+    results: (byTest.get(t.name) ?? [])
       .map((c) => {
         const d = c.data as ClashResult & { imagePath?: string };
         const extra: ClashComment[] = (byKey.get(c.clash_key) ?? []).map((m) => ({

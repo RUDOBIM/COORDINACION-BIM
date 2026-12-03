@@ -21,11 +21,19 @@ export function DetectiveTab({ arg }: { arg?: string }) {
   const [roundId, clashId] = (arg ?? '').split('~');
   const round = rounds.find((r) => r.id === roundId) ?? rounds[rounds.length - 1];
   const [tests, setTests] = useState<ClashTest[] | null>(null);
+  const [progress, setProgress] = useState('');
 
   useEffect(() => {
     if (!round) return;
+    let alive = true;
     setTests(null);
-    loadRoundTests(round).then(setTests).catch(toast.err);
+    setProgress('');
+    loadRoundTests(round, (m) => alive && setProgress(m))
+      .then((t) => alive && setTests(t))
+      .catch(toast.err);
+    return () => {
+      alive = false;
+    };
   }, [round?.id]);
 
   if (!round)
@@ -60,7 +68,7 @@ export function DetectiveTab({ arg }: { arg?: string }) {
       </div>
       {tests === null ? (
         <div className="p-10 flex items-center justify-center gap-2 text-slate-500">
-          <Loader2 className="w-5 h-5 animate-spin" /> Cargando ronda R{round.number}…
+          <Loader2 className="w-5 h-5 animate-spin" /> Cargando ronda R{round.number}… {progress && <span className="text-slate-400">· {progress}</span>}
         </div>
       ) : (
         <DetectiveWorkspace
