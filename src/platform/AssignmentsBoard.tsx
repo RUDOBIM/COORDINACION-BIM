@@ -31,7 +31,7 @@ interface Row {
 }
 
 export function AssignmentsBoard() {
-  const { project, rounds, members, canEdit, canCoordinate, session, userName, toast, reloadRounds } = useProject();
+  const { project, rounds, members, canEdit, canCoordinate, session, userName, toast, reloadRounds, live } = useProject();
   const [roundId, setRoundId] = useState(rounds[rounds.length - 1]?.id ?? '');
   const [rows, setRows] = useState<Row[] | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -77,6 +77,16 @@ export function AssignmentsBoard() {
   useEffect(() => {
     load();
   }, [roundId]);
+  // en vivo: refresca el seguimiento sin recargar la tabla completa
+  useEffect(() => {
+    if (!live || !rows) return;
+    listTracking(project.id)
+      .then((tr) => {
+        const tm = new Map(tr.map((t) => [t.clash_key, t]));
+        setRows((cur) => (cur ? cur.map((r: any) => ({ ...r, t: tm.get(r.clash_key) ?? r.t })) : cur));
+      })
+      .catch(() => undefined);
+  }, [live]);
 
   const memberName = (email?: string | null) => {
     if (!email) return '';
@@ -469,7 +479,7 @@ function ClashDrawer({
   canCoordinate: boolean;
   userName: string;
 }) {
-  const { project, members, toast } = useProject();
+  const { project, members, toast, live } = useProject();
   const [comments, setComments] = useState<DbComment[] | null>(null);
   const [img, setImg] = useState<string | null>(null);
   const [detail, setDetail] = useState<ClashResult | null>(null);
@@ -503,7 +513,7 @@ function ClashDrawer({
 
   useEffect(() => {
     listComments(project.id, row.clash_key).then(setComments).catch(() => undefined);
-  }, [commentsVer]);
+  }, [commentsVer, live]);
   // si el seguimiento cambia desde la tabla o los gráficos, el panel se actualiza solo
   useEffect(() => {
     setStatus(row.t?.tracking_status ?? 'abierta');
