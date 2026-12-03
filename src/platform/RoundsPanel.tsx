@@ -300,6 +300,9 @@ function NewRoundModal({ onClose, archive }: { onClose: () => void; archive: Ret
               <Box className="w-8 h-8 mx-auto text-violet-500" />
               <div className="text-sm font-bold mt-1">2 · Carpeta de los modelos</div>
               <div className="text-xs text-slate-500">IFC, GLB o FBX se podrán ver en el Clash Detective. NWC, NWD y RVT solo se archivan.</div>
+              <a href={`${import.meta.env.BASE_URL}descargas/BIMLoading_NWC_a_GLB.zip`} download className="text-xs text-violet-700 font-semibold hover:underline" title="Convierte NWC a GLB ligeros (< 50 MB) alineados con el Clash Detective, sin abrir Navisworks">
+                ¿Tienes NWC? Descarga el convertidor NWC a GLB
+              </a>
               <div className="flex justify-center gap-2 mt-3">
                 <Button size="sm" onClick={() => modelDirRef.current?.click()}><FolderOpen className="w-3.5 h-3.5" /> Elegir carpeta</Button>
                 <Button size="sm" variant="outline" onClick={() => modelRef.current?.click()}><Box className="w-3.5 h-3.5" /> Archivos</Button>
