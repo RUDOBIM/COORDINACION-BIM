@@ -767,7 +767,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   return (
     <div className="h-full w-full flex flex-col rounded-lg overflow-hidden border border-slate-800 bg-slate-900">
       {/* Barra superior */}
-      <div className={`flex flex-wrap items-center ${compact ? 'gap-1.5 px-2' : 'gap-2 px-3'} py-2 bg-slate-900 text-white text-xs border-b border-slate-800`}>
+      <div className={`flex items-center ${compact ? 'flex-nowrap gap-1 px-2 min-h-[44px]' : 'flex-wrap gap-2 px-3'} py-2 bg-slate-900 text-white text-xs border-b border-slate-800`}>
         <div className="relative" ref={viewMenuRef}>
           <button onClick={() => setViewMenu(!viewMenu)} className={`${seg} ${overview ? segOn : segOff}`} title="Vista general del modelo: por esferas, clashes, mapa de calor o sin atenuar">
             {viewCur ? viewCur[1] : <Globe2 className="w-3.5 h-3.5" />}
@@ -798,14 +798,14 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         {!compact && <span className="mx-1 h-5 w-px bg-slate-700" />}
         {viewKey !== 'general' && (
         <>
-        <span className="font-semibold text-slate-300">Esferas</span>
-        <button onClick={() => setSpheres(!spheres)} className={`${seg} ${spheres ? segOn : segOff}`} title="Mostrar u ocultar las esferas">
-          {spheres ? 'On' : 'Off'}
+        {!compact && <span className="font-semibold text-slate-300">Esferas</span>}
+        <button onClick={() => setSpheres(!spheres)} className={`${seg} ${spheres ? segOn : segOff}`} title={`Esferas: ${spheres ? 'encendidas' : 'apagadas'} (mostrar u ocultar)`}>
+          {compact && <CircleDot className="w-3.5 h-3.5" />}{spheres ? 'On' : 'Off'}
         </button>
         <div className="relative" ref={colorMenuRef}>
           <button onClick={() => setColorMenu(!colorMenu)} className={`${seg} ${colorMenu ? segOn : segOff}`} title="Color de esferas por: nivel, estatus, responsable, asignado, aprobó, prioridad, seguimiento o compromiso">
             {mode === 'calor' ? (heatBy === 'nivel' ? <Building className="w-3.5 h-3.5" /> : <Swords className="w-3.5 h-3.5" />) : COLOR_MODES.find((o) => o.k === mode)?.icon ?? <Building className="w-3.5 h-3.5" />}
-            <span>Por: <b>{mode === 'calor' ? (heatBy === 'nivel' ? 'Nivel' : 'Todos los clashes') : COLOR_MODES.find((o) => o.k === mode)?.label}</b></span>
+            <span className={compact ? 'max-w-[90px] truncate' : ''}>{!compact && 'Por: '}<b>{mode === 'calor' ? (heatBy === 'nivel' ? 'Nivel' : 'Todos los clashes') : COLOR_MODES.find((o) => o.k === mode)?.label}</b></span>
             <ChevronDown className={`w-3.5 h-3.5 transition ${colorMenu ? 'rotate-180' : ''}`} />
           </button>
           {colorMenu && (
@@ -816,6 +816,14 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                   {icon}<span className="flex-1">{label}</span>
                 </button>
               ))}
+              {compact && mode === 'niveles' && !['todos', 'clashes', 'general', 'modeloClashes', 'modeloAtenuado'].includes(viewKey ?? '') && (
+                <div className="px-3 py-1.5 border-b border-slate-700 flex items-center gap-2">
+                  <span className="text-slate-400">Colores</span>
+                  <select className="flex-1 bg-slate-800 border border-slate-600 rounded px-1 py-0.5" value={palette} onChange={(e) => setPalette(e.target.value as PaletteId)}>
+                    {Object.entries(PALETTES).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
+                  </select>
+                </div>
+              )}
               {mode !== 'calor' && COLOR_MODES.filter((o) => o.k !== 'elementos' || allClashes).map((o) => (
                 <button key={o.k} onClick={() => { setColorMenu(false); setMode(o.k); if (viewSel === 'calor' && overview) setViewSel('esferas'); }} className={`flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-slate-800 ${mode === o.k ? 'bg-slate-700' : ''}`}>
                   {o.icon}<span className="flex-1">{o.label}</span>
@@ -826,7 +834,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         </div>
         </>
         )}
-        {!['todos', 'clashes', 'general', 'modeloClashes', 'modeloAtenuado'].includes(viewKey ?? '') && mode !== 'calor' && (
+        {!compact && !['todos', 'clashes', 'general', 'modeloClashes', 'modeloAtenuado'].includes(viewKey ?? '') && mode !== 'calor' && (
         <select
           className={`bg-slate-800 border border-slate-600 rounded px-1.5 py-1 disabled:opacity-40 ${compact ? 'max-w-[110px]' : ''}`}
           value={palette}
@@ -841,7 +849,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         <div className="relative" ref={legendMenuRef}>
           <button onClick={() => setLegendMenu(!legendMenu)} className={`${seg} ${legendMenu ? segOn : segOff}`} title="Leyenda de las esferas: interferencias por nivel, por estatus o densidad">
             {COLOR_MODES.find((o) => o.k === mode)?.icon ?? <Flame className="w-3.5 h-3.5" />}
-            {compact ? ' Leyenda' : mode === 'calor' ? ' Interferencias por nivel' : mode === 'elementos' ? ' Elementos en conflicto' : ` Interferencias por ${(COLOR_MODES.find((o) => o.k === mode)?.label ?? 'densidad').toLowerCase()}`}
+            {compact ? '' : mode === 'calor' ? ' Interferencias por nivel' : mode === 'elementos' ? ' Elementos en conflicto' : ` Interferencias por ${(COLOR_MODES.find((o) => o.k === mode)?.label ?? 'densidad').toLowerCase()}`}
             <ChevronDown className={`w-3.5 h-3.5 transition ${legendMenu ? 'rotate-180' : ''}`} />
           </button>
           {legendMenu && (
@@ -919,7 +927,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         {models.length > 0 && (
           <div className="relative ml-auto" ref={modelsMenuRef}>
             <button onClick={() => setModelsMenu(!modelsMenu)} className={`${seg} ${modelsMenu ? segOn : segOff}`} title="Modelos que integran el proyecto (mostrar, ocultar o quitar)">
-              <Layers className="w-3.5 h-3.5" /> {compact ? 'Modelos' : 'Modelos del proyecto'} ({models.length - hidden.size}/{models.length})
+              <Layers className="w-3.5 h-3.5" /> {compact ? '' : 'Modelos del proyecto '}({models.length - hidden.size}/{models.length})
               <ChevronDown className={`w-3.5 h-3.5 transition ${modelsMenu ? 'rotate-180' : ''}`} />
             </button>
             {modelsMenu && (

@@ -57,7 +57,7 @@ export function SectionTool({ sec, setSec, compact }: { sec: SectionState; setSe
       className={`flex items-center gap-1 rounded px-2.5 py-1 border font-semibold transition ${on || sec.bar ? 'bg-orange-500 text-white border-orange-400' : 'border-slate-500 text-white hover:bg-slate-700'}`}
       title="Herramientas de sección: plano X, Y, Z o caja, controladas con los pines dentro del modelo"
     >
-      <Scissors className="w-3.5 h-3.5" /> {compact ? 'Sección' : 'Sección'}
+      <Scissors className="w-3.5 h-3.5" /> Sección
     </button>
   );
 }
