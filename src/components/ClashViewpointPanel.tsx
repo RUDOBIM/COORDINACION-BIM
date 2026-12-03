@@ -27,6 +27,8 @@ interface ClashViewpointPanelProps {
   onOpenFolderSelect?: () => void;
   linkedImagesCount?: number;
   totalClashesCount?: number;
+  /** Oculta el nombre del archivo de imagen y «Vincular Carpeta» (vista dividida). */
+  hideSource?: boolean;
 }
 
 const DEFAULT_STATUS_COLORS: Record<ClashStatus, { bg: string; text: string; hex: string; dot: string }> = {
@@ -46,6 +48,7 @@ export const ClashViewpointPanel: React.FC<ClashViewpointPanelProps> = ({
   onOpenFolderSelect,
   linkedImagesCount = 0,
   totalClashesCount = 0,
+  hideSource = false,
 }) => {
   const [zoomLevel, setZoomLevel] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -167,6 +170,7 @@ export const ClashViewpointPanel: React.FC<ClashViewpointPanelProps> = ({
         </div>
 
         {/* Source Badge & Image Count */}
+        {!hideSource && (
         <div className="flex items-center gap-2 shrink-0">
           {clash.hasCustomImage && !hasImgError ? (
             <span
@@ -197,6 +201,7 @@ export const ClashViewpointPanel: React.FC<ClashViewpointPanelProps> = ({
             </button>
           )}
         </div>
+        )}
       </div>
 
       {/* Main Image Viewport with Pan & Zoom */}

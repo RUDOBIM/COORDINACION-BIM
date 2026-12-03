@@ -1027,6 +1027,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                   <ClashViewpointPanel
                     clash={selectedClash}
                     statusColors={STATUS_COLORS}
+                    hideSource
                     onOpenFolderUpload={() => folderInputRef.current?.click()}
                     onOpenVolumeModal={() => setIsImageModalOpen(true)}
                   />
@@ -1040,6 +1041,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                   <ClashViewpointPanel
                     clash={selectedClash}
                     statusColors={STATUS_COLORS}
+                    hideSource
                     onOpenFolderUpload={() => folderInputRef.current?.click()}
                     onOpenVolumeModal={() => setIsImageModalOpen(true)}
                   />

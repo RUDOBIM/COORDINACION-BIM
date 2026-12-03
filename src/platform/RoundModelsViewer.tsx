@@ -796,7 +796,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         <input ref={fileRef} type="file" multiple accept={MODEL_ACCEPT} className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; loadFiles(fl); }} />
         <input ref={dirRef} type="file" multiple className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; loadFiles(fl); }} />
         {!compact && <span className="mx-1 h-5 w-px bg-slate-700" />}
-        {viewKey !== 'general' && (
+        {viewKey !== 'general' && !compact && (
         <>
         {!compact && <span className="font-semibold text-slate-300">Esferas</span>}
         <button onClick={() => setSpheres(!spheres)} className={`${seg} ${spheres ? segOn : segOff}`} title={`Esferas: ${spheres ? 'encendidas' : 'apagadas'} (mostrar u ocultar)`}>
@@ -845,7 +845,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
           {Object.entries(PALETTES).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
         </select>
         )}
-        {viewKey !== 'general' && (mode !== 'calor' || heatBy === 'nivel') && (
+        {viewKey !== 'general' && !compact && (mode !== 'calor' || heatBy === 'nivel') && (
         <div className="relative" ref={legendMenuRef}>
           <button onClick={() => setLegendMenu(!legendMenu)} className={`${seg} ${legendMenu ? segOn : segOff}`} title="Leyenda de las esferas: interferencias por nivel, por estatus o densidad">
             {COLOR_MODES.find((o) => o.k === mode)?.icon ?? <Flame className="w-3.5 h-3.5" />}
