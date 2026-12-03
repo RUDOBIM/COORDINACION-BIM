@@ -52,8 +52,8 @@ async function needRole(db: SupabaseClient, pid: string, coordinate: boolean) {
   return r;
 }
 
-async function userName(db: SupabaseClient): Promise<{ id: string; name: string; email: string }> {
-  const { data } = await db.auth.getUser();
+async function userName(db: SupabaseClient, jwt: string): Promise<{ id: string; name: string; email: string }> {
+  const { data } = await db.auth.getUser(jwt);
   const u = data.user;
   if (!u) throw new HttpError(401, 'Sesión no válida. Vuelve a iniciar sesión.');
   const { data: p } = await db.from('profiles').select('full_name,email').eq('id', u.id).maybeSingle();
@@ -71,7 +71,7 @@ async function latestRound(db: SupabaseClient, pid: string, roundId?: string) {
 }
 
 // ------------------------------------------------------------------ acciones
-async function projects(db: SupabaseClient) {
+async function projects(db: SupabaseClient, jwt: string) {
   const { data, error } = await db.from('projects').select('id,name,code,client,disciplines').order('created_at', { ascending: false });
   fail(error);
   const out = [];
@@ -80,7 +80,7 @@ async function projects(db: SupabaseClient) {
     const { data: last } = await db.from('rounds').select('number').eq('project_id', p.id).order('number', { ascending: false }).limit(1).maybeSingle();
     out.push({ ...p, role: r, last_round: last?.number ?? 0 });
   }
-  return { projects: out, user: await userName(db) };
+  return { projects: out, user: await userName(db, jwt) };
 }
 
 // La publicación va en partes (rondas con miles de interferencias):
@@ -318,12 +318,12 @@ async function changes(db: SupabaseClient, b: any) {
   };
 }
 
-async function comment(db: SupabaseClient, b: any) {
+async function comment(db: SupabaseClient, b: any, jwt: string) {
   const pid = String(b.project_id || '');
   await needRole(db, pid, true);
   const body = String(b.body || '').trim();
   if (!body || !b.clash_key) throw new HttpError(400, 'Falta el comentario o la interferencia.');
-  const me = await userName(db);
+  const me = await userName(db, jwt);
   const r = await latestRound(db, pid, b.round_id);
   const { data, error } = await db
     .from('clash_comments')
@@ -399,13 +399,14 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
     const b = await req.json();
+    const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
     const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
       global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
       auth: { persistSession: false, autoRefreshToken: false },
     });
     switch (b.action) {
       case 'projects':
-        return json(await projects(db));
+        return json(await projects(db, jwt));
       case 'publish_begin':
         return json(await publishBegin(db, b));
       case 'publish_append':
@@ -419,7 +420,7 @@ Deno.serve(async (req) => {
       case 'changes':
         return json(await changes(db, b));
       case 'comment':
-        return json(await comment(db, b));
+        return json(await comment(db, b, jwt));
       case 'set_tracking':
         return json(await setTracking(db, b));
       case 'push_status':
