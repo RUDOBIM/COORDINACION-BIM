@@ -1,0 +1,41 @@
+BIM Loading · Convertidor NWC a GLB
+===================================
+
+Qué hace
+  Convierte modelos de Navisworks (NWC, NWD o NWF) a GLB ligeros para la plataforma de
+  coordinación (https://coordinacion.bimloading.com/) SIN abrir Navisworks:
+  · Navisworks trabaja en segundo plano (sin ventana) y usa el exportador «Exportar GLB»
+    del complemento BIM Loading.
+  · Los GLB salen en las MISMAS coordenadas que el Clash Detective (las esferas y los
+    elementos de cada interferencia coinciden).
+  · Cada elemento conserva su Element ID / GUID, categoría y nivel.
+  · Se comprimen con el optimizador de BIM Loading (Draco), igual que los GLB de Revit.
+  · Calidad automática: prueba de la más fiel a la más ligera hasta que el GLB quede
+    por debajo de 50 MB (límite por modelo de la plataforma).
+
+Requisitos
+  · Navisworks Manage 2025, 2026 o 2027 instalado y con licencia (no hace falta abrirlo).
+  · Optimizador de BIM Loading en %LOCALAPPDATA%\BIMLoading\optimizador (el mismo de Revit)
+    con Node.js. Si no está, el GLB sale sin Draco (más pesado) y en partes de máx. 42 MB.
+
+Instalar (una sola vez)
+  1. Descomprime este .zip.
+  2. Doble clic en INSTALAR_CONVERTIDOR.bat.
+     Si falta el complemento «BIM Loading» para Navisworks, también lo instala
+     (para eso Navisworks debe estar cerrado).
+  3. Se crea el acceso directo «NWC a GLB - BIM Loading» en el Escritorio y en el menú Inicio.
+
+Usar
+  1. Abre «NWC a GLB - BIM Loading».
+  2. «Agregar archivos…» o «Agregar carpeta…» (o arrastra los NWC a la lista).
+  3. Elige dónde guardar (por omisión, junto a cada NWC) y la calidad (Automática).
+  4. «Convertir». Al terminar, «Abrir carpeta».
+  5. Sube los GLB a la plataforma en «Rondas» → «Carpeta de los modelos».
+
+Calidades
+  · Media (1 cm), Ligera (3 cm), Muy ligera (10 cm), Mínima (20 cm): simplifican los
+    detalles menores a ese tamaño (tornillos, roscas, perfiles curvos). Cajas, muros,
+    losas y ductos quedan exactos.
+  · Si aun en la calidad mínima un modelo supera 50 MB, se guarda en partes
+    (_parte1.glb, _parte2.glb…). Oculta en el NWF lo que no participa en la coordinación
+    (p. ej. armado/varillas) y vuelve a convertir.
