@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import type { ClashItem } from '../types';
 import type { LoadedElement, LoadedModel } from './three/modelLoaders';
 
@@ -43,21 +44,82 @@ export function itemKeys(it?: ClashItem): string[] {
   return out;
 }
 
-const indexCache = new WeakMap<LoadedModel[], Map<string, LoadedElement>>();
-export function elementIndex(models: LoadedModel[]): Map<string, LoadedElement> {
+const indexCache = new WeakMap<LoadedModel[], Map<string, LoadedElement[]>>();
+/** Índice llave → elementos. Los Element ID de Revit se repiten entre archivos, así que una llave puede tener varios. */
+export function elementIndexAll(models: LoadedModel[]): Map<string, LoadedElement[]> {
   let map = indexCache.get(models);
   if (!map) {
     map = new Map();
-    for (const m of models) for (const e of m.elements) for (const k of elementKeys(e)) if (!map.has(k)) map.set(k, e);
+    for (const m of models)
+      for (const e of m.elements)
+        for (const k of elementKeys(e)) {
+          const l = map.get(k);
+          if (!l) map.set(k, [e]);
+          else if (!l.includes(e)) l.push(e);
+        }
     indexCache.set(models, map);
   }
   return map;
 }
+/** Compatibilidad: primer elemento de cada llave. */
+export function elementIndex(models: LoadedModel[]): Map<string, LoadedElement> {
+  const out = new Map<string, LoadedElement>();
+  elementIndexAll(models).forEach((l, k) => out.set(k, l[0]));
+  return out;
+}
 
-export function findElement(models: LoadedModel[], it?: ClashItem): LoadedElement | undefined {
-  const idx = elementIndex(models);
+const norm = (s: string) => s.toLowerCase().replace(/\.(nwc|nwd|nwf|rvt|ifc|glb|gltf|fbx|dwg)$/i, '').replace(/[^a-z0-9]/g, '');
+
+/** Archivo de origen del elemento según Navisworks (primer nodo de la ruta, p. ej. «1HH-IA-GRL.nwc»). */
+function sourceFile(it?: ClashItem): string {
+  const p = it?.path ?? [];
+  const f = p.find((n) => /\.(nwc|nwd|rvt|ifc|dwg|fbx)$/i.test(n)) ?? p[0] ?? '';
+  return norm(f);
+}
+
+/**
+ * Elemento del modelo que corresponde a un elemento de la interferencia. Con varios modelos, el mismo
+ * Element ID puede existir en archivos distintos: se elige el del archivo que indica Navisworks.
+ */
+export function pickElement(
+  cands: LoadedElement[] | undefined,
+  models: LoadedModel[],
+  it?: ClashItem,
+  near?: THREE.Vector3
+): LoadedElement | undefined {
+  if (!cands?.length) return undefined;
+  if (cands.length === 1) return cands[0];
+  const src = sourceFile(it);
+  if (src && !/navisnewclash/.test(norm((it?.path ?? [])[0] ?? ''))) {
+    const byModel = new Map(models.map((m) => [m.id, norm(m.name)]));
+    const hit = cands.find((e) => {
+      const mn = byModel.get(e.modelId) ?? '';
+      return mn && (mn === src || mn.includes(src) || src.includes(mn));
+    });
+    if (hit) return hit;
+  }
+  // el más cercano al punto de choque (o al otro elemento de la interferencia)
+  if (near) {
+    let best = cands[0], bd = Infinity;
+    for (const e of cands) {
+      const d = e.box.isEmpty() ? Infinity : e.box.distanceToPoint(near);
+      if (d < bd) (bd = d), (best = e);
+    }
+    if (bd < Infinity) return best;
+  }
+  // por nombre del elemento (p. ej. «Rectangular Duct»)
+  const nm = (it?.itemName ?? '').toLowerCase();
+  if (nm) {
+    const hit = cands.find((e) => (e.name ?? '').toLowerCase().includes(nm) || (e.category ?? '').toLowerCase().includes(nm));
+    if (hit) return hit;
+  }
+  return cands[0];
+}
+
+export function findElement(models: LoadedModel[], it?: ClashItem, near?: THREE.Vector3): LoadedElement | undefined {
+  const idx = elementIndexAll(models);
   for (const k of itemKeys(it)) {
-    const e = idx.get(k);
+    const e = pickElement(idx.get(k), models, it, near);
     if (e) return e;
   }
   return undefined;
@@ -67,8 +129,10 @@ export function findElement(models: LoadedModel[], it?: ClashItem): LoadedElemen
 export function clashGeometry(roundId: string, item1?: ClashItem, item2?: ClashItem) {
   const models = sessionCache.get(roundId) ?? [];
   if (!models.length) return null;
-  const a = findElement(models, item1);
-  const b = findElement(models, item2);
+  // si un Element ID se repite entre archivos, se elige el que toca al otro elemento de la interferencia
+  let a = findElement(models, item1);
+  const b = findElement(models, item2, a ? a.box.getCenter(new THREE.Vector3()) : undefined);
+  if (b) a = findElement(models, item1, b.box.getCenter(new THREE.Vector3()));
   if (!a && !b) return null;
   return { models, a, b };
 }

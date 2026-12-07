@@ -427,6 +427,14 @@ function parseClashItem(crEl: Element, itemNumber: 1 | 2): ClashItem {
     );
     allObjAttrs.forEach((node) => processNameValueNode(node));
 
+    // ruta real del elemento en Navisworks (archivo › nivel › … › elemento)
+    if (!path.length) {
+      objEl.querySelectorAll('pathlink > node').forEach((n) => {
+        const t = n.textContent?.trim();
+        if (t) path.push(t);
+      });
+    }
+
     const objElemId = objEl.querySelector('elementid, element_id, ElementID');
     if (objElemId) {
       const val = objElemId.getAttribute('value') || objElemId.textContent?.trim() || '';

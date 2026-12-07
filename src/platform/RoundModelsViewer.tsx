@@ -68,7 +68,7 @@ export interface ModelsViewerProps {
   onFocusGroup?: (g: string) => void;
 }
 
-import { sessionCache, overviewShown, elementKeys, itemKeys, cameraState } from './roundModelStore';
+import { sessionCache, overviewShown, elementKeys, itemKeys, pickElement, cameraState } from './roundModelStore';
 
 const UNIT_TO_M: Record<string, number> = { m: 1, cm: 0.01, mm: 0.001, ft: 0.3048, in: 0.0254, feet: 0.3048, inches: 0.0254 };
 const STATUS: Record<string, { label: string; color: string }> = {
@@ -305,14 +305,23 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
 
   // ---------------- índice de elementos ----------------
   const index = useMemo(() => {
-    const map = new Map<string, LoadedElement>();
-    models.forEach((m) => m.elements.forEach((e) => elementKeys(e).forEach((k) => !map.has(k) && map.set(k, e))));
+    // una llave puede tener varios elementos (el mismo Element ID en archivos distintos)
+    const map = new Map<string, LoadedElement[]>();
+    models.forEach((m) =>
+      m.elements.forEach((e) =>
+        elementKeys(e).forEach((k) => {
+          const l = map.get(k);
+          if (!l) map.set(k, [e]);
+          else if (!l.includes(e)) l.push(e);
+        })
+      )
+    );
     return map;
   }, [models, models.map((m) => m.transform?.scale).join()]);
 
-  const find = (it?: ClashItem) => {
+  const find = (it?: ClashItem, near?: THREE.Vector3) => {
     for (const k of itemKeys(it)) {
-      const e = index.get(k);
+      const e = pickElement(index.get(k), models, it, near);
       if (e) return e;
     }
     return undefined;
@@ -573,8 +582,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         const seen = new Set<LoadedElement>();
         let miss = 0;
         filtered.forEach((c) => {
-          const a = find(c.item1);
-          const b = find(c.item2);
+          const a = find(c.item1, posOf.get(c.id));
+          const b = find(c.item2, posOf.get(c.id));
           if (!a && !b) miss++;
           // con «Por:» elegido en esta vista, ambos elementos toman el color de la categoría de la interferencia
           const ca = mode === 'elementos' ? 0xef4444 : catColor(c);
@@ -589,8 +598,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
       v.setMarkers(spheres && !(allClashes && models.length) ? markerList() : []);
       return;
     }
-    const a = find(selectedClash.item1);
-    const b = find(selectedClash.item2);
+    const a = find(selectedClash.item1, posOf.get(selectedClash.id));
+    const b = find(selectedClash.item2, posOf.get(selectedClash.id));
     v.highlight([a && { el: a, color: 0xef4444 }, b && { el: b, color: 0x22c55e }].filter(Boolean) as any, ghost && !!(a || b));
     // con una ficha seleccionada las esferas se apagan solas; el botón On las vuelve a mostrar
     if (spheres) v.setMarkers(markerList(selectedClash.id));
@@ -621,8 +630,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   // caja automática en el clash seleccionado (elemento más pequeño + margen)
   useEffect(() => {
     if (!sec.auto || overview || !selectedClash || !models.length) return;
-    const a = find(selectedClash.item1);
-    const b = find(selectedClash.item2);
+    const a = find(selectedClash.item1, posOf.get(selectedClash.id));
+    const b = find(selectedClash.item2, posOf.get(selectedClash.id));
     const vol = (bx: THREE.Box3) => {
       const s3 = bx.getSize(new THREE.Vector3());
       return s3.x * s3.y * s3.z;
