@@ -1,5 +1,8 @@
 import React from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
+import { radialSlice } from './radialSlice';
+
+const SLICE = radialSlice(7);
 import { AssigneeStat } from '../utils/pdfReportStats';
 import { Users, Filter, RotateCcw, CheckCircle2, AlertCircle } from 'lucide-react';
 
@@ -127,6 +130,8 @@ export const AssignmentsPieChart: React.FC<AssignmentsPieChartProps> = ({
                   paddingAngle={3}
                   dataKey="value"
                   onClick={handleSliceClick}
+                  shape={SLICE}
+                  isAnimationActive={false}
                   cursor="pointer"
                 >
                   {chartData.map((entry, index) => {
@@ -137,15 +142,12 @@ export const AssignmentsPieChart: React.FC<AssignmentsPieChartProps> = ({
                         fill={entry.color}
                         stroke={isSelected ? '#0f172a' : '#ffffff'}
                         strokeWidth={isSelected ? 3 : 1.5}
-                        style={{
-                          opacity: activeAssignedFilter === 'All' || isSelected ? 1 : 0.45,
-                          transition: 'all 0.2s ease',
-                        }}
+                        opacity={activeAssignedFilter === 'All' || isSelected ? 1 : 0.45}
                       />
                     );
                   })}
                 </Pie>
-                <Tooltip content={<CustomTooltip />} />
+                <Tooltip content={<CustomTooltip />} isAnimationActive={false} offset={22} allowEscapeViewBox={{ x: true, y: true }} wrapperStyle={{ pointerEvents: 'none', zIndex: 30 }} />
               </PieChart>
             </ResponsiveContainer>
           ) : (

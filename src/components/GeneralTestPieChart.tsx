@@ -1,5 +1,8 @@
 import React from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
+import { radialSlice } from './radialSlice';
+
+const SLICE = radialSlice(7);
 import { ClashTest } from '../types';
 import { Layers, CheckCircle2, ChevronRight, BarChart3, Database, FileText } from 'lucide-react';
 
@@ -147,7 +150,7 @@ export const GeneralTestPieChart: React.FC<GeneralTestPieChartProps> = ({
             <>
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
-                  <Tooltip content={<CustomTooltip />} />
+                  <Tooltip content={<CustomTooltip />} isAnimationActive={false} offset={22} allowEscapeViewBox={{ x: true, y: true }} wrapperStyle={{ pointerEvents: 'none', zIndex: 30 }} />
                   <Pie
                     data={chartData}
                     dataKey="value"
@@ -159,6 +162,8 @@ export const GeneralTestPieChart: React.FC<GeneralTestPieChartProps> = ({
                     paddingAngle={chartData.length > 1 ? 3 : 0}
                     cursor="pointer"
                     onClick={handleSliceClick}
+                    shape={SLICE}
+                    isAnimationActive={false}
                   >
                     {chartData.map((entry) => {
                       const isSelected = selectedTestName === entry.key;
@@ -170,7 +175,7 @@ export const GeneralTestPieChart: React.FC<GeneralTestPieChartProps> = ({
                           stroke={isSelected ? '#0f172a' : '#ffffff'}
                           strokeWidth={isSelected ? 2.5 : 1.5}
                           opacity={isFaded ? 0.45 : 1}
-                          className="transition-all duration-200 hover:scale-105"
+                         
                         />
                       );
                     })}
