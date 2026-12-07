@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
+
+// selección rápida en modelos grandes: árbol BVH por geometría (se construye en segundo plano)
+(THREE.BufferGeometry.prototype as any).computeBoundsTree = computeBoundsTree;
+(THREE.BufferGeometry.prototype as any).disposeBoundsTree = disposeBoundsTree;
+THREE.Mesh.prototype.raycast = acceleratedRaycast;
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { LoadedElement, LoadedModel } from './modelLoaders';
 
@@ -28,12 +34,31 @@ export class Viewer3D {
   private markers = new THREE.Group();
   private ghostMats = new Map<THREE.Material, THREE.Material>();
   private highlighted: THREE.Mesh[] = [];
+  private fullRatio = 1;
+  private lowRes = false;
+  private idleTimer = 0;
+  /** Mientras la cámara se mueve en un modelo pesado se dibuja a menor resolución; al detenerse, a resolución completa. */
+  private moving() {
+    if (this.triCount < 1_500_000) return;
+    if (!this.lowRes) {
+      this.lowRes = true;
+      this.renderer.setPixelRatio(Math.min(1, this.fullRatio) * (this.triCount > 6_000_000 ? 0.6 : 0.8));
+    }
+    clearTimeout(this.idleTimer);
+    this.idleTimer = window.setTimeout(() => {
+      this.lowRes = false;
+      this.renderer.setPixelRatio(this.fullRatio);
+      this.dirty = true;
+    }, 180);
+  }
+  private triCount = 0;
   private ghosted = false;
   onPick?: (el: LoadedElement | null) => void;
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, logarithmicDepthBuffer: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.fullRatio = Math.min(window.devicePixelRatio, 2);
+    this.renderer.setPixelRatio(this.fullRatio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(this.renderer.domElement);
     this.renderer.domElement.style.display = 'block';
@@ -42,7 +67,10 @@ export class Viewer3D {
     this.camera.position.set(30, 25, 30);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.controls.addEventListener('change', () => (this.dirty = true));
+    this.controls.addEventListener('change', () => {
+      this.dirty = true;
+      this.moving();
+    });
     // Navegación (como Navisworks): rueda = acercar hacia el cursor · botón de la rueda = paneo ·
     // botón derecho = orbitar alrededor del punto donde se presionó (pivote) · izquierdo = orbitar / seleccionar
     this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: -1 as any };
@@ -144,9 +172,10 @@ export class Viewer3D {
     const r = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
     const rc = new THREE.Raycaster();
+    (rc as any).firstHitOnly = true;
     rc.setFromCamera(ndc, this.camera);
     const roots = [...this.models.values()].filter((m) => m.root.visible).map((m) => m.root);
-    const hit = rc.intersectObjects([...roots, this.markers], true).find((h) => (h.object as THREE.Mesh).isMesh && h.object.visible);
+    const hit = rc.intersectObjects([...roots, this.markers], true).find((h) => (h.object as THREE.Mesh).isMesh && (h.object.visible || h.object.userData.__proxied));
     return hit ? hit.point.clone() : null;
   }
 
@@ -166,11 +195,167 @@ export class Viewer3D {
   addModel(m: LoadedModel) {
     this.models.set(m.id, m);
     this.scene.add(m.root);
+    // los elementos del modelo no se mueven: matrices fijas (menos trabajo por cuadro)
+    m.root.updateMatrixWorld(true);
+    const meshes: THREE.Mesh[] = [];
+    m.root.traverse((o) => {
+      if (o !== m.root) o.matrixAutoUpdate = false;
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh && mesh.geometry) {
+        meshes.push(mesh);
+        const g = mesh.geometry;
+        this.triCount += (g.index ? g.index.count : g.getAttribute('position')?.count ?? 0) / 3;
+      }
+    });
+    this.buildBvh(meshes);
+    if (meshes.length > 1500) this.buildProxy(m, meshes);
     this.dirty = true;
+  }
+
+  /**
+   * Vista fusionada: en modelos con miles de elementos, las geometrías se juntan por material en pocos
+   * bloques (de miles de dibujos por cuadro a unas decenas). Los elementos originales quedan ocultos y se
+   * siguen usando para seleccionar, resaltar y aislar.
+   */
+  private async buildProxy(m: LoadedModel, meshes: THREE.Mesh[]) {
+    const rootInv = new THREE.Matrix4().copy(m.root.matrixWorld).invert();
+    type Grp = { mat: THREE.Material; normal: boolean; list: THREE.Mesh[]; verts: number };
+    const groups = new Map<string, Grp>();
+    const ids = new Map<THREE.Material, number>();
+    for (const mesh of meshes) {
+      const mat = mesh.userData.__baseMaterial ?? mesh.material;
+      const g = mesh.geometry;
+      const pos = g.getAttribute('position');
+      if (!mat || Array.isArray(mat) || !pos || pos.itemSize !== 3) continue;
+      const mm = mat as any;
+      if (mm.map || mm.vertexColors) continue; // texturas / multimaterial: se dibujan aparte
+      if (!ids.has(mat)) ids.set(mat, ids.size);
+      const normal = !!g.getAttribute('normal');
+      const k = ids.get(mat) + (normal ? 'n' : 'f');
+      let gr = groups.get(k);
+      if (!gr) groups.set(k, (gr = { mat, normal, list: [], verts: 0 }));
+      gr.list.push(mesh);
+    }
+    const proxy = new THREE.Group();
+    proxy.name = '__proxy';
+    proxy.userData.__proxy = true;
+    const LIMIT = 3_000_000; // vértices por bloque
+    const mtx = new THREE.Matrix4(), nmx = new THREE.Matrix3(), v = new THREE.Vector3();
+    let work = 0;
+    const flush = (gr: Grp, list: THREE.Mesh[]) => {
+      let nv = 0, ni = 0;
+      list.forEach((mesh) => {
+        const g = mesh.geometry;
+        const c = g.getAttribute('position').count;
+        nv += c;
+        ni += g.index ? g.index.count : c;
+      });
+      const P = new Float32Array(nv * 3);
+      const N = gr.normal ? new Float32Array(nv * 3) : null;
+      const I = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+      let vo = 0, io = 0;
+      list.forEach((mesh) => {
+        const g = mesh.geometry;
+        const pa = g.getAttribute('position') as THREE.BufferAttribute;
+        const na = g.getAttribute('normal') as THREE.BufferAttribute | undefined;
+        mtx.multiplyMatrices(rootInv, mesh.matrixWorld);
+        nmx.getNormalMatrix(mtx);
+        for (let i = 0; i < pa.count; i++) {
+          v.fromBufferAttribute(pa, i).applyMatrix4(mtx);
+          P[(vo + i) * 3] = v.x;
+          P[(vo + i) * 3 + 1] = v.y;
+          P[(vo + i) * 3 + 2] = v.z;
+          if (N && na) {
+            v.fromBufferAttribute(na, i).applyMatrix3(nmx).normalize();
+            N[(vo + i) * 3] = v.x;
+            N[(vo + i) * 3 + 1] = v.y;
+            N[(vo + i) * 3 + 2] = v.z;
+          }
+        }
+        if (g.index) {
+          const ia = g.index;
+          for (let i = 0; i < ia.count; i++) I[io + i] = ia.getX(i) + vo;
+          io += ia.count;
+        } else {
+          for (let i = 0; i < pa.count; i++) I[io + i] = vo + i;
+          io += pa.count;
+        }
+        vo += pa.count;
+        mesh.visible = false;
+        mesh.userData.__proxied = true;
+      });
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(P, 3));
+      if (N) geo.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+      geo.setIndex(new THREE.BufferAttribute(I, 1));
+      geo.computeBoundingSphere();
+      geo.computeBoundingBox();
+      const pm = new THREE.Mesh(geo, gr.mat);
+      pm.userData.__baseMaterial = gr.mat;
+      pm.userData.__proxyMesh = true;
+      pm.matrixAutoUpdate = false;
+      pm.raycast = () => {}; // la selección usa los elementos originales
+      proxy.add(pm);
+    };
+    for (const gr of groups.values()) {
+      if (gr.list.length < 2) continue;
+      let chunk: THREE.Mesh[] = [];
+      let cv = 0;
+      for (const mesh of gr.list) {
+        const c = mesh.geometry.getAttribute('position').count;
+        if (cv + c > LIMIT && chunk.length) {
+          flush(gr, chunk);
+          chunk = [];
+          cv = 0;
+        }
+        chunk.push(mesh);
+        cv += c;
+        work += c;
+        if (work > 400_000) {
+          work = 0;
+          await new Promise((r) => setTimeout(r, 0)); // deja respirar la página
+          if (!this.models.has(m.id)) return;
+        }
+      }
+      if (chunk.length) flush(gr, chunk);
+    }
+    if (!this.models.has(m.id)) return;
+    m.root.add(proxy);
+    proxy.updateMatrixWorld(true);
+    // si había atenuación o corte activos, los bloques los toman también
+    if (this.ghosted) proxy.children.forEach((c) => ((c as THREE.Mesh).material = this.ghostOf((c as THREE.Mesh).userData.__baseMaterial)));
+    this.dirty = true;
+  }
+
+  /** Construye los árboles BVH por partes en momentos libres, sin congelar la página. */
+  private buildBvh(meshes: THREE.Mesh[]) {
+    const seen = new Set<THREE.BufferGeometry>();
+    let i = 0;
+    const step = (deadline?: { timeRemaining(): number }) => {
+      const t0 = performance.now();
+      while (i < meshes.length && (deadline ? deadline.timeRemaining() > 2 : performance.now() - t0 < 12)) {
+        const g = meshes[i++].geometry as any;
+        if (seen.has(g) || g.boundsTree || !g.getAttribute('position')) continue;
+        seen.add(g);
+        try {
+          g.computeBoundsTree();
+        } catch {
+          /* geometría sin índice válido: se usa la selección normal */
+        }
+      }
+      if (i < meshes.length) idle(step);
+    };
+    const idle = (cb: any) => ((window as any).requestIdleCallback ? (window as any).requestIdleCallback(cb, { timeout: 500 }) : setTimeout(cb, 16));
+    idle(step);
   }
 
   removeModel(id: string) {
     const m = this.models.get(id);
+    if (m)
+      m.root.traverse((o) => {
+        const g = (o as THREE.Mesh).geometry;
+        if (g) this.triCount -= (g.index ? g.index.count : g.getAttribute('position')?.count ?? 0) / 3;
+      });
     if (m) m.root.removeFromParent();
     this.models.delete(id);
     this.dirty = true;
@@ -569,9 +754,10 @@ export class Viewer3D {
     const r = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
     const rc = new THREE.Raycaster();
+    (rc as any).firstHitOnly = true;
     rc.setFromCamera(ndc, this.camera);
     const roots = [...this.models.values()].filter((m) => m.root.visible).map((m) => m.root);
-    const hit = rc.intersectObjects(roots, true).find((h) => (h.object as THREE.Mesh).isMesh && h.object.visible);
+    const hit = rc.intersectObjects(roots, true).find((h) => (h.object as THREE.Mesh).isMesh && (h.object.visible || h.object.userData.__proxied));
     const uid = hit?.object.userData.__uid as string | undefined;
     if (!uid) return null;
     for (const m of this.models.values()) {
@@ -610,8 +796,23 @@ export class Viewer3D {
         const flat = !mesh.geometry.getAttribute('normal');
         const k = color + (flat ? 'f' : '');
         let mat = mats.get(k);
-        if (!mat) mats.set(k, (mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35, side: THREE.DoubleSide, flatShading: flat })));
+        if (!mat)
+          mats.set(
+            k,
+            (mat = new THREE.MeshStandardMaterial({
+              color,
+              emissive: color,
+              emissiveIntensity: 0.35,
+              side: THREE.DoubleSide,
+              flatShading: flat,
+              // por encima de la vista fusionada del modelo
+              polygonOffset: true,
+              polygonOffsetFactor: -2,
+              polygonOffsetUnits: -2,
+            }))
+          );
         mesh.material = mat;
+        if (mesh.userData.__proxied) mesh.visible = true;
         this.highlighted.push(mesh);
       })
     );
@@ -620,6 +821,7 @@ export class Viewer3D {
 
   clearHighlight() {
     new Set(this.highlighted.map((m) => m.material as THREE.Material)).forEach((m) => m.dispose());
+    this.highlighted.forEach((m) => m.userData.__proxied && (m.visible = false));
     this.highlighted = [];
     {
       this.models.forEach((m) =>
@@ -633,39 +835,70 @@ export class Viewer3D {
     this.dirty = true;
   }
 
-  /** Esferas de interferencias: sombreadas (3D), translúcidas y con su tamaño en metros. */
+  /**
+   * Esferas de interferencias: sombreadas (3D), translúcidas y con su tamaño en metros.
+   * Se dibujan como instancias (una sola llamada de dibujo por grupo), para miles de esferas.
+   */
   setMarkers(
     points: { p: THREE.Vector3; color: number; active?: boolean; size?: number; opacity?: number; id?: string }[],
     size = 0.15,
     alwaysOnTop = false
   ) {
-    this.markers.children.forEach((c: any) => c.material?.dispose?.());
+    this.markers.children.forEach((c: any) => {
+      c.material?.dispose?.();
+      if (c.isInstancedMesh) c.dispose?.();
+    });
     this.markers.clear();
-    const geo = this.sphereGeo ?? (this.sphereGeo = new THREE.SphereGeometry(1, 32, 20));
-    points.forEach(({ p, color, active, size: s, opacity, id }) => {
-      const m = new THREE.Mesh(
-        geo,
-        new THREE.MeshStandardMaterial({
-          color,
-          emissive: color,
-          emissiveIntensity: active ? 0.45 : 0.25,
-          roughness: 0.35,
-          metalness: 0.1,
-          transparent: true,
-          opacity: opacity ?? 0.75,
-          depthWrite: false,
-          depthTest: !alwaysOnTop,
-        })
-      );
-      m.position.copy(p);
-      m.scale.setScalar((s ?? size) * (active ? 1.5 : 1));
-      m.renderOrder = active ? 999 : 10;
-      m.userData.markerId = id;
-      this.markers.add(m);
+    const many = points.length > 3000;
+    const geo = many
+      ? (this.sphereGeoLow ?? (this.sphereGeoLow = new THREE.SphereGeometry(1, 14, 9)))
+      : (this.sphereGeo ?? (this.sphereGeo = new THREE.SphereGeometry(1, 32, 20)));
+    const mat = (opacity: number, active: boolean) =>
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0xffffff,
+        emissiveIntensity: active ? 0.45 : 0.25,
+        roughness: 0.35,
+        metalness: 0.1,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+        depthTest: !alwaysOnTop,
+      });
+    // grupos por (activa, opacidad): normalmente uno solo
+    const groups = new Map<string, typeof points>();
+    points.forEach((pt) => {
+      const k = (pt.active ? 'a' : 'n') + (pt.opacity ?? 0.75).toFixed(2);
+      const l = groups.get(k);
+      if (l) l.push(pt);
+      else groups.set(k, [pt]);
+    });
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), col = new THREE.Color();
+    groups.forEach((list, k) => {
+      const active = k[0] === 'a';
+      const material = mat(list[0].opacity ?? 0.75, active);
+      // el emisivo toma el color de cada instancia
+      material.onBeforeCompile = (sh) => {
+        sh.fragmentShader = sh.fragmentShader.replace('vec3 totalEmissiveRadiance = emissive;', 'vec3 totalEmissiveRadiance = emissive * vColor;');
+      };
+      const im = new THREE.InstancedMesh(geo, material, list.length);
+      list.forEach((pt, i) => {
+        sc.setScalar((pt.size ?? size) * (active ? 1.5 : 1));
+        m4.compose(pt.p, q, sc);
+        im.setMatrixAt(i, m4);
+        im.setColorAt(i, col.setHex(pt.color));
+      });
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
+      im.renderOrder = active ? 999 : 10;
+      im.userData.markerIds = list.map((pt) => pt.id);
+      this.markers.add(im);
     });
     this.dirty = true;
   }
 
+  private sphereGeoLow?: THREE.SphereGeometry;
   private sphereGeo?: THREE.SphereGeometry;
   private overlay: THREE.Object3D | null = null;
   onMarkerPick?: (id: string) => void;
@@ -691,8 +924,8 @@ export class Viewer3D {
     const ndc = new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
     const rc = new THREE.Raycaster();
     rc.setFromCamera(ndc, this.camera);
-    const hit = rc.intersectObjects(this.markers.children, false).find((h) => h.object.userData.markerId);
-    return (hit?.object.userData.markerId as string) ?? null;
+    const hit = rc.intersectObjects(this.markers.children, false).find((h) => h.instanceId !== undefined && h.object.userData.markerIds?.[h.instanceId]);
+    return hit ? (hit.object.userData.markerIds[hit.instanceId!] as string) : null;
   }
 
   snapshot(w = 800, h = 500, type = 'image/jpeg'): Promise<Blob> {
