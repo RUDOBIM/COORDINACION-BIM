@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useProject } from './ProjectShell';
 import { CLOUD_LIMIT, deleteRound, recoverRoundGroups, loadRoundTests, MODEL_FILE_RE, replaceRoundReport, saveRound, saveRoundXmlSources, setRoundModels, uploadRoundModels, VIEWABLE_RE } from './api';
 import { guessDiscipline } from './clashKey';
@@ -10,7 +10,7 @@ import { applyImagesToTests, buildImageMap, type ImageMap } from '../utils/image
 import type { ClashTest } from '../types';
 import { Button, Card, Empty, Field, inputCls, Modal, Progress } from './ui';
 import { navigate } from './PlatformApp';
-import { FileCode2, FolderOpen, FolderTree, Layers, Plus, Search, Trash2, Upload, Cloud, Box, Image as ImageIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, FileCode2, FolderOpen, FolderTree, Layers, Plus, Search, Trash2, Upload, Cloud, Box, Image as ImageIcon } from 'lucide-react';
 import { resolveClashImage } from '../utils/imageMatcher';
 import { supabase } from './supabase';
 import { fetchAll } from './api';
@@ -58,6 +58,118 @@ export function RoundsPanel() {
     }
   };
 
+  const [viewBy, setViewBy] = useState<'ronda' | 'test'>(() => { try { return (localStorage.getItem('roundsViewBy') as 'ronda' | 'test') || 'ronda'; } catch { return 'ronda'; } });
+  const changeView = (v: 'ronda' | 'test') => { setViewBy(v); try { localStorage.setItem('roundsViewBy', v); } catch { /* */ } };
+  const [testRows, setTestRows] = useState<{ round_id: string; name: string; summary: any; sort_order: number }[] | null>(null);
+  const [closedTests, setClosedTests] = useState<Set<string>>(new Set());
+  const roundsKey = rounds.map((r) => r.id + ':' + r.stats.total).join(',');
+  useEffect(() => {
+    if (viewBy !== 'test' || !rounds.length) return;
+    let alive = true;
+    setTestRows(null);
+    fetchAll<{ round_id: string; name: string; summary: any; sort_order: number }>((a, b) =>
+      supabase.from('clash_tests').select('round_id,name,summary,sort_order').eq('project_id', project.id).order('round_id').order('sort_order').range(a, b)
+    )
+      .then((rows) => alive && setTestRows(rows))
+      .catch((e) => { if (alive) { setTestRows([]); toast.err(e); } });
+    return () => { alive = false; };
+  }, [viewBy, roundsKey, project.id]);
+  /** Test → rondas en las que aparece (en orden de ronda) */
+  const byTest = useMemo(() => {
+    if (!testRows) return [];
+    const rById = new Map(rounds.map((r) => [r.id, r]));
+    const groups = new Map<string, { name: string; order: number; items: { round: Round; s: any }[] }>();
+    testRows.forEach((t) => {
+      const r = rById.get(t.round_id);
+      if (!r) return;
+      const key = (t.name || 'Sin nombre').trim().toLowerCase();
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = { name: (t.name || 'Sin nombre').trim(), order: t.sort_order ?? 0, items: [] }));
+      g.order = Math.min(g.order, t.sort_order ?? 0);
+      g.items.push({ round: r, s: t.summary ?? {} });
+    });
+    const out = [...groups.values()];
+    out.forEach((g) => g.items.sort((a, b) => a.round.number - b.round.number));
+    out.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'es'));
+    return out;
+  }, [testRows, rounds]);
+  const num = (v: any) => (typeof v === 'number' ? v : Number(v) || 0);
+
+  const actionsFor = (r: Round) => (
+    <>
+        {canCoordinate && (
+          <Button size="sm" variant="outline" className="mr-1" title="Sustituir el reporte XML (y sus imágenes) de esta ronda" onClick={() => setXmlFor(r)}>
+            <FileCode2 className="w-3.5 h-3.5 text-blue-600" /> XML
+          </Button>
+        )}
+        {canCoordinate && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="mr-1"
+            disabled={groupsBusy === r.id}
+            title="Recuperar los grupos de Navisworks (clash groups) desde el XML original guardado de esta ronda"
+            onClick={async () => {
+              setGroupsBusy(r.id);
+              try {
+                const res = await recoverRoundGroups(project.id, r.id);
+                if (!res.files) toast.err('Esta ronda no tiene XML original guardado. Usa «XML» para volver a cargarlo.');
+                else if (!res.groups) toast.ok(`El XML de R${r.number} no tiene grupos de Navisworks.`);
+                else toast.ok(`R${r.number}: ${res.groups} grupo(s) recuperado(s) en ${res.updated.toLocaleString('es-MX')} interferencias.`);
+              } catch (e) {
+                toast.err(e);
+              } finally {
+                setGroupsBusy('');
+              }
+            }}
+          >
+            <FolderTree className="w-3.5 h-3.5 text-amber-600" /> {groupsBusy === r.id ? 'Leyendo…' : 'Grupos'}
+          </Button>
+        )}
+        {canCoordinate && (
+          <Button size="sm" variant="outline" className="mr-1" title="Sustituir los modelos (IFC, GLB o FBX) de esta ronda" onClick={() => setModelsFor(r)}>
+            <Box className="w-3.5 h-3.5 text-violet-600" /> Modelos
+            {(r.models?.length ?? 0) > 0 && <span className="ml-0.5 text-[10px] bg-violet-100 text-violet-700 rounded px-1">{r.models!.length}</span>}
+          </Button>
+        )}
+        
+        <Button size="sm" variant="outline" onClick={() => navigate({ page: 'project', id: project.id, tab: 'detective', arg: r.id })}>
+          <Search className="w-3.5 h-3.5" /> Abrir
+        </Button>
+        {archive.handle && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-1"
+            title={exporting?.id === r.id ? exporting.msg : 'Guardar resumen, JSON y capturas en la carpeta de OneDrive'}
+            loading={exporting?.id === r.id}
+            disabled={!!exporting}
+            onClick={() => exportRound(r)}
+          >
+            <Cloud className="w-3.5 h-3.5" />
+          </Button>
+        )}
+        {canCoordinate && (
+          <button
+            className="ml-1 p-1 text-slate-400 hover:text-red-600 align-middle"
+            title="Eliminar ronda"
+            onClick={async () => {
+              if (!confirm(`¿Eliminar la ronda R${r.number} "${r.name}" con sus ${r.stats.total} interferencias? No se puede deshacer.`)) return;
+              try {
+                await deleteRound(r.id);
+                await reloadRounds();
+              } catch (e) {
+                toast.err(e);
+              }
+            }}
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        )}
+
+    </>
+  );
+
   return (
     <div className="max-w-6xl mx-auto p-4 sm:p-6 flex flex-col gap-3">
       {archive.ready && <ArchiveCard archive={archive} />}
@@ -65,14 +177,26 @@ export function RoundsPanel() {
         title="Rondas de coordinación"
         icon={<Layers className="w-4 h-4 text-blue-600" />}
         actions={
-          canCoordinate && (
+          <>
+            {rounds.length > 0 && (
+              <div className="inline-flex rounded-lg border bg-slate-50 p-0.5 text-xs mr-2">
+                <span className="px-2 py-1 text-slate-500">Agrupar por:</span>
+                {(['ronda', 'test'] as const).map((v) => (
+                  <button key={v} onClick={() => changeView(v)} className={`px-2.5 py-1 rounded-md font-semibold ${viewBy === v ? 'bg-white shadow text-blue-700' : 'text-slate-500 hover:text-slate-700'}`}>
+                    {v === 'ronda' ? 'Ronda' : 'Test'}
+                  </button>
+                ))}
+              </div>
+            )}
+          {canCoordinate && (
             <>
 
               <Button size="sm" onClick={() => setOpen(true)}>
                 <Plus className="w-3.5 h-3.5" /> Cargar reporte Navisworks
               </Button>
             </>
-          )
+          )}
+          </>
         }
       >
         {rounds.length === 0 ? (
@@ -80,6 +204,64 @@ export function RoundsPanel() {
             Cada ronda es una emisión de reportes de interferencias (XML de Navisworks) con sus imágenes y modelos. Con dos o más rondas se
             activan la comparación y las curvas de seguimiento.
           </Empty>
+        ) : viewBy === 'test' ? (
+          !testRows ? (
+            <div className="flex items-center gap-2 text-sm text-slate-500 py-6 justify-center"><Loader2 className="w-4 h-4 animate-spin" /> Leyendo tests de las rondas…</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-slate-500 border-b">
+                    <th className="py-2">#</th>
+                    <th>Ronda</th>
+                    <th>Fecha</th>
+                    <th className="text-right">Total</th>
+                    <th className="text-right text-red-600">Nuevas</th>
+                    <th className="text-right text-sky-600">Activas</th>
+                    <th className="text-right text-orange-600">Revisadas</th>
+                    <th className="text-right text-emerald-600">Aprobadas</th>
+                    <th className="text-right text-amber-600">Resueltas</th>
+                    <th />
+                  </tr>
+                </thead>
+                {byTest.map((g) => {
+                  const closed = closedTests.has(g.name);
+                  const last = g.items[g.items.length - 1];
+                  return (
+                    <tbody key={g.name}>
+                      <tr
+                        className="bg-slate-100 border-y cursor-pointer select-none hover:bg-slate-200/70"
+                        onClick={() => setClosedTests((p) => { const n = new Set(p); if (n.has(g.name)) n.delete(g.name); else n.add(g.name); return n; })}
+                      >
+                        <td colSpan={10} className="py-2 px-2">
+                          <span className="inline-flex items-center gap-2 font-semibold text-slate-800">
+                            {closed ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                            {g.name}
+                            <span className="text-[11px] font-normal text-slate-500">· {g.items.length} ronda(s) · última R{last.round.number}: {num(last.s.total).toLocaleString('es-MX')} interferencias</span>
+                          </span>
+                        </td>
+                      </tr>
+                      {!closed && g.items.map(({ round: r, s: t }) => (
+                        <tr key={r.id} className="border-b last:border-0 hover:bg-slate-50">
+                          <td className="py-2 pl-7 font-mono font-bold text-slate-500">R{r.number}</td>
+                          <td><div className="font-semibold">{r.name}</div></td>
+                          <td className="text-xs">{r.issued_at}</td>
+                          <td className="text-right tabular-nums font-bold">{num(t.total).toLocaleString('es-MX')}</td>
+                          <td className="text-right tabular-nums">{num(t.newCount)}</td>
+                          <td className="text-right tabular-nums">{num(t.activeCount)}</td>
+                          <td className="text-right tabular-nums">{num(t.reviewedCount)}</td>
+                          <td className="text-right tabular-nums">{num(t.approvedCount)}</td>
+                          <td className="text-right tabular-nums">{num(t.resolvedCount)}</td>
+                          <td className="text-right whitespace-nowrap">{actionsFor(r)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  );
+                })}
+                {!byTest.length && <tbody><tr><td colSpan={10} className="text-center text-slate-400 py-6">Las rondas no tienen tests registrados.</td></tr></tbody>}
+              </table>
+            </div>
+          )
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -120,77 +302,7 @@ export function RoundsPanel() {
                     <td className="text-right tabular-nums">{r.stats.reviewed}</td>
                     <td className="text-right tabular-nums">{r.stats.approved}</td>
                     <td className="text-right tabular-nums">{r.stats.resolved}</td>
-                    <td className="text-right whitespace-nowrap">
-                      {canCoordinate && (
-                        <Button size="sm" variant="outline" className="mr-1" title="Sustituir el reporte XML (y sus imágenes) de esta ronda" onClick={() => setXmlFor(r)}>
-                          <FileCode2 className="w-3.5 h-3.5 text-blue-600" /> XML
-                        </Button>
-                      )}
-                      {canCoordinate && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="mr-1"
-                          disabled={groupsBusy === r.id}
-                          title="Recuperar los grupos de Navisworks (clash groups) desde el XML original guardado de esta ronda"
-                          onClick={async () => {
-                            setGroupsBusy(r.id);
-                            try {
-                              const res = await recoverRoundGroups(project.id, r.id);
-                              if (!res.files) toast.err('Esta ronda no tiene XML original guardado. Usa «XML» para volver a cargarlo.');
-                              else if (!res.groups) toast.ok(`El XML de R${r.number} no tiene grupos de Navisworks.`);
-                              else toast.ok(`R${r.number}: ${res.groups} grupo(s) recuperado(s) en ${res.updated.toLocaleString('es-MX')} interferencias.`);
-                            } catch (e) {
-                              toast.err(e);
-                            } finally {
-                              setGroupsBusy('');
-                            }
-                          }}
-                        >
-                          <FolderTree className="w-3.5 h-3.5 text-amber-600" /> {groupsBusy === r.id ? 'Leyendo…' : 'Grupos'}
-                        </Button>
-                      )}
-                      {canCoordinate && (
-                        <Button size="sm" variant="outline" className="mr-1" title="Sustituir los modelos (IFC, GLB o FBX) de esta ronda" onClick={() => setModelsFor(r)}>
-                          <Box className="w-3.5 h-3.5 text-violet-600" /> Modelos
-                          {(r.models?.length ?? 0) > 0 && <span className="ml-0.5 text-[10px] bg-violet-100 text-violet-700 rounded px-1">{r.models!.length}</span>}
-                        </Button>
-                      )}
-                      
-                      <Button size="sm" variant="outline" onClick={() => navigate({ page: 'project', id: project.id, tab: 'detective', arg: r.id })}>
-                        <Search className="w-3.5 h-3.5" /> Abrir
-                      </Button>
-                      {archive.handle && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="ml-1"
-                          title={exporting?.id === r.id ? exporting.msg : 'Guardar resumen, JSON y capturas en la carpeta de OneDrive'}
-                          loading={exporting?.id === r.id}
-                          disabled={!!exporting}
-                          onClick={() => exportRound(r)}
-                        >
-                          <Cloud className="w-3.5 h-3.5" />
-                        </Button>
-                      )}
-                      {canCoordinate && (
-                        <button
-                          className="ml-1 p-1 text-slate-400 hover:text-red-600 align-middle"
-                          title="Eliminar ronda"
-                          onClick={async () => {
-                            if (!confirm(`¿Eliminar la ronda R${r.number} "${r.name}" con sus ${r.stats.total} interferencias? No se puede deshacer.`)) return;
-                            try {
-                              await deleteRound(r.id);
-                              await reloadRounds();
-                            } catch (e) {
-                              toast.err(e);
-                            }
-                          }}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </td>
+                    <td className="text-right whitespace-nowrap">{actionsFor(r)}</td>
                   </tr>
                 ))}
               </tbody>
