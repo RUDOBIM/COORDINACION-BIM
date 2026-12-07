@@ -594,7 +594,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     v.highlight([a && { el: a, color: 0xef4444 }, b && { el: b, color: 0x22c55e }].filter(Boolean) as any, ghost && !!(a || b));
     // con una ficha seleccionada las esferas se apagan solas; el botón On las vuelve a mostrar
     if (spheres) v.setMarkers(markerList(selectedClash.id));
-    else v.setMarkers(!a && !b && posOf.get(selectedClash.id) ? markerList(selectedClash.id).filter((m) => m.id === selectedClash.id) : []);
+    else v.setMarkers([]); // esferas apagadas: ninguna, ni la del clash seleccionado
     // encuadre: solo cuando cambia la interferencia (o llegan modelos), no al cambiar colores/esferas/atenuado
     const fitKey = `${selectedClash.id}|${models.length}`;
     const doFit = fittedFor.current !== fitKey;
@@ -602,7 +602,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
       if (doFit) v.fitBox(focusBox(selectedClash, a, b), 1.25);
       setNotFound(!a || !b ? `No se encontró ${!a ? `el elemento 1 (${selectedClash.item1?.itemName ?? ''})` : `el elemento 2 (${selectedClash.item2?.itemName ?? ''})`} en los modelos cargados.` : '');
     } else {
-      setNotFound('Los elementos de esta interferencia no están en los modelos cargados (se buscan por Element ID / GUID). Se muestra su punto de choque.');
+      setNotFound('Los elementos de esta interferencia no están en los modelos cargados (se buscan por Element ID / GUID). La cámara se centra en su punto de choque.');
       const p = posOf.get(selectedClash.id);
       if (p && doFit) v.fitBox(new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(4, 4, 4)), 1.25);
     }
