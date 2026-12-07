@@ -432,6 +432,7 @@ export function ProjectForm({ initial, onClose, onSaved }: { initial?: Project; 
         }}
       >
         <Field label="Nombre del proyecto"><input className={inputCls} value={f.name} onChange={set('name')} required /></Field>
+        {initial && <NavisLink id={initial.id} />}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Clave"><input className={inputCls} value={f.code} onChange={set('code')} placeholder="KOF-SU-0665" /></Field>
           <Field label="Cliente"><input className={inputCls} value={f.client} onChange={set('client')} /></Field>
@@ -485,5 +486,24 @@ export function ProjectForm({ initial, onClose, onSaved }: { initial?: Project; 
         </div>
       </form>
     </Modal>
+  );
+}
+
+/** Enlace del proyecto para vincularlo desde Navisworks (botón «Plataforma» › Vincular proyecto). */
+function NavisLink({ id }: { id: string }) {
+  const url = `https://coordinacion.bimloading.com/#/p/${id}`;
+  const [ok, setOk] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(url); } catch { const t = document.createElement('textarea'); t.value = url; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+    setOk(true);
+    setTimeout(() => setOk(false), 1800);
+  };
+  return (
+    <Field label="Enlace para Navisworks" hint="En Navisworks: pestaña BIM Loading › Plataforma › Vincular proyecto. Elige el proyecto de la lista o pega este enlace.">
+      <div className="flex gap-2">
+        <input className={inputCls + ' font-mono text-xs bg-slate-50'} value={url} readOnly onFocus={(e) => e.currentTarget.select()} />
+        <Button type="button" variant="outline" onClick={copy}>{ok ? '✓ Copiado' : 'Copiar'}</Button>
+      </div>
+    </Field>
   );
 }

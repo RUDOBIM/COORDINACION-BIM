@@ -179,41 +179,59 @@ namespace BIMLoading.WebToXml
             Launch(picked);
         }
 
-        /// <summary>Ventana para pegar el enlace del proyecto. Devuelve el enlace, "" (abrir sin proyecto) o null (cancelar).</summary>
+        /// <summary>Lista de proyectos de la plataforma. Devuelve el enlace, "" (abrir sin proyecto) o null (cancelar).</summary>
         private static string Ask(string current)
         {
+            List<Dictionary<string, object>> list;
+            try { list = Api.List(Api.Call("projects", null), "projects"); }
+            catch (OperationCanceledException) { return null; }
+            catch (Exception ex) { MessageBox.Show("No se pudo leer la lista de proyectos:\n" + ex.Message, "BIM Loading", MessageBoxButtons.OK, MessageBoxIcon.Error); return null; }
+
             Document doc = Autodesk.Navisworks.Api.Application.ActiveDocument;
             string model = doc != null && !string.IsNullOrEmpty(doc.FileName) ? Path.GetFileName(doc.FileName) : "(modelo sin guardar)";
+            string curId = current != null && current.IndexOf("#/p/", StringComparison.OrdinalIgnoreCase) >= 0 ? current.Substring(current.IndexOf("#/p/", StringComparison.OrdinalIgnoreCase) + 4).Trim('/') : null;
+
             Form f = new Form();
             f.Text = "BIM Loading · Vincular proyecto";
             f.FormBorderStyle = FormBorderStyle.FixedDialog;
             f.StartPosition = FormStartPosition.CenterScreen;
             f.MinimizeBox = false; f.MaximizeBox = false;
-            f.ClientSize = new System.Drawing.Size(560, 210);
+            f.ClientSize = new System.Drawing.Size(620, 380);
             f.Font = new System.Drawing.Font("Segoe UI", 9f);
             Label l = new Label();
-            l.SetBounds(16, 14, 528, 70);
-            l.Text = "Modelo: " + model + "\n\n1. Abre el proyecto en la plataforma de coordinación (navegador).\n2. Copia la dirección de la barra del navegador y pégala aquí:";
-            TextBox t = new TextBox();
-            t.SetBounds(16, 92, 528, 24);
-            t.Text = current ?? "";
-            Label err = new Label();
-            err.SetBounds(16, 120, 528, 20);
-            err.ForeColor = System.Drawing.Color.Firebrick;
-            Button ok = new Button(); ok.Text = "Vincular y abrir"; ok.SetBounds(16, 160, 150, 32);
-            Button home = new Button(); home.Text = "Abrir solo la plataforma"; home.SetBounds(176, 160, 190, 32);
-            Button cancel = new Button(); cancel.Text = "Cancelar"; cancel.SetBounds(444, 160, 100, 32);
-            string result = null;
-            ok.Click += delegate
+            l.SetBounds(16, 12, 588, 36);
+            l.Text = "Modelo: " + model + "\nElige el proyecto de la plataforma de coordinación (doble clic para vincular):";
+            ListView lv = new ListView();
+            lv.SetBounds(16, 52, 588, 270);
+            lv.View = View.Details; lv.FullRowSelect = true; lv.MultiSelect = false; lv.HideSelection = false; lv.GridLines = true;
+            lv.Columns.Add("Proyecto", 260); lv.Columns.Add("Número", 140); lv.Columns.Add("Cliente", 165);
+            foreach (Dictionary<string, object> p in list)
             {
-                string u = Normalize(t.Text);
-                if (u == null) { err.Text = "Pega el enlace del proyecto (debe contener #/p/…)."; return; }
-                result = u; f.Close();
+                ListViewItem it = new ListViewItem(Api.Str(p, "name") ?? "");
+                it.SubItems.Add(Api.Str(p, "code") ?? "");
+                it.SubItems.Add(Api.Str(p, "client") ?? "");
+                it.Tag = Api.Str(p, "id");
+                lv.Items.Add(it);
+                if (curId != null && string.Equals(curId, (string)it.Tag, StringComparison.OrdinalIgnoreCase)) it.Selected = true;
+            }
+            if (lv.SelectedItems.Count == 0 && lv.Items.Count > 0) lv.Items[0].Selected = true;
+            Button ok = new Button(); ok.Text = "Vincular y abrir"; ok.SetBounds(16, 334, 150, 32);
+            Button home = new Button(); home.Text = "Abrir solo la plataforma"; home.SetBounds(176, 334, 190, 32);
+            Button cancel = new Button(); cancel.Text = "Cancelar"; cancel.SetBounds(504, 334, 100, 32);
+            string result = null;
+            EventHandler pick = delegate
+            {
+                if (lv.SelectedItems.Count == 0) return;
+                result = Normalize((string)lv.SelectedItems[0].Tag);
+                if (result != null) f.Close();
             };
+            ok.Click += pick;
+            lv.DoubleClick += pick;
             home.Click += delegate { result = ""; f.Close(); };
             cancel.Click += delegate { result = null; f.Close(); };
             f.AcceptButton = ok; f.CancelButton = cancel;
-            f.Controls.AddRange(new Control[] { l, t, err, ok, home, cancel });
+            f.Controls.AddRange(new Control[] { l, lv, ok, home, cancel });
+            if (lv.Items.Count == 0) l.Text = "Modelo: " + model + "\nTu cuenta aún no participa en ningún proyecto de la plataforma.";
             f.ShowDialog();
             return result;
         }
