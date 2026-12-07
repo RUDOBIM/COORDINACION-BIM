@@ -43,6 +43,9 @@ interface MainClashTableProps {
   onAddCommentText?: (clash: ClashResult, body: string) => void;
   onEditComment?: (clash: ClashResult, commentId: string, body: string) => void;
   projectName?: string;
+  /** grupos de Navisworks: al elegir un grupo se muestran sus clashes en el modelo */
+  onSelectGroup?: (group: string) => void;
+  activeGroup?: string;
 }
 
 type SortField = 'eid1' | 'eid2' | 'name' | 'status' | 'foundDate' | 'approvedBy' | 'approvedDate' | 'assignedTo' | 'distance' | 'comments';
@@ -66,6 +69,8 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
   canEditComments,
   onAddCommentText,
   onEditComment,
+  onSelectGroup,
+  activeGroup,
 }) => {
   const editable = !!onEditClash;
   const [commentsFor, setCommentsFor] = useState<string | null>(null);
@@ -154,6 +159,35 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
   const [limit, setLimit] = useState(300);
   const selIdx = selectedClash ? processedClashes.findIndex((c) => c.id === selectedClash.id) : -1;
   const shown = Math.max(limit, selIdx + 50);
+
+  // ---- grupos de Navisworks: los clashes de cada grupo juntos, bajo su encabezado (plegable) ----
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const hasGroups = useMemo(() => processedClashes.some((c) => c.clashGroup?.trim()), [processedClashes]);
+  const rows = useMemo(() => {
+    const shownList = processedClashes.slice(0, shown);
+    if (!hasGroups) return shownList.map((c) => ({ clash: c }));
+    const order: string[] = [];
+    const by = new Map<string, ClashResult[]>();
+    shownList.forEach((c) => {
+      const g = c.clashGroup?.trim() || '';
+      if (!by.has(g)) {
+        by.set(g, []);
+        order.push(g);
+      }
+      by.get(g)!.push(c);
+    });
+    const counts = new Map<string, number>();
+    processedClashes.forEach((c) => {
+      const g = c.clashGroup?.trim() || '';
+      counts.set(g, (counts.get(g) ?? 0) + 1);
+    });
+    const out: ({ clash: ClashResult } | { group: string; count: number })[] = [];
+    order.forEach((g) => {
+      if (g) out.push({ group: g, count: counts.get(g) ?? 0 });
+      if (!g || !collapsed.has(g)) by.get(g)!.forEach((c) => out.push({ clash: c }));
+    });
+    return out;
+  }, [processedClashes, shown, hasGroups, collapsed]);
 
   const renderSortIcon = (field: SortField) => {
     if (sortField !== field) {
@@ -309,7 +343,44 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
 
           <tbody className="divide-y divide-slate-100 font-sans">
             {processedClashes.length > 0 ? (
-              processedClashes.slice(0, shown).map((clash) => {
+              rows.map((row) => {
+                if ('group' in row) {
+                  const open = !collapsed.has(row.group);
+                  const act = activeGroup === row.group;
+                  return (
+                    <tr key={'g:' + row.group} className={act ? 'bg-amber-100' : 'bg-amber-50/70'}>
+                      <td colSpan={10} className="py-1.5 px-3">
+                        <div className="flex items-center gap-2 text-xs">
+                          <button
+                            onClick={() => {
+                              const n = new Set(collapsed);
+                              if (open) n.add(row.group);
+                              else n.delete(row.group);
+                              setCollapsed(n);
+                            }}
+                            className="p-0.5 rounded hover:bg-amber-200"
+                            title={open ? 'Plegar el grupo' : 'Desplegar el grupo'}
+                          >
+                            {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                          </button>
+                          <Layers className="w-3.5 h-3.5 text-amber-700" />
+                          <b className="text-amber-900">{row.group}</b>
+                          <span className="text-[10px] font-mono text-amber-800 bg-amber-200/70 rounded px-1.5">{row.count} clash(es)</span>
+                          {onSelectGroup && (
+                            <button
+                              onClick={() => onSelectGroup(act ? '' : row.group)}
+                              className={`ml-auto flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${act ? 'bg-amber-600 text-white border-amber-600' : 'border-amber-300 text-amber-800 hover:bg-amber-100'}`}
+                              title="Ver todos los clashes del grupo en el modelo"
+                            >
+                              <Eye className="w-3 h-3" /> {act ? 'Viendo en el modelo' : 'Ver grupo en el modelo'}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                }
+                const clash = row.clash;
                 const isSelected = selectedClash?.id === clash.id;
                 const statusStyle = statusColors[clash.status] || {
                   bg: 'bg-red-600',

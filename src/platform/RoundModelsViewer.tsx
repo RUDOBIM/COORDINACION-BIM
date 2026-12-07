@@ -38,6 +38,7 @@ import {
   Search,
   MessageSquare,
   ChevronDown,
+  ChevronRight,
   Swords,
   UserCheck,
   FolderTree,
@@ -62,6 +63,9 @@ export interface ModelsViewerProps {
   toolbarExtra?: React.ReactNode;
   /** abre la ventana de comentarios de la interferencia (la misma de la tabla) */
   onOpenComments?: (c: ClashResult) => void;
+  /** grupo de Navisworks mostrado en el modelo (compartido con la tabla Clash Results List) */
+  focusGroup?: string;
+  onFocusGroup?: (g: string) => void;
 }
 
 import { sessionCache, overviewShown, elementKeys, itemKeys, cameraState } from './roundModelStore';
@@ -94,7 +98,8 @@ const COLOR_MODES: { k: Exclude<ColorMode, 'calor'>; label: string; icon: React.
   { k: 'compromiso', label: 'Compromiso', icon: <CalendarClock className="w-3.5 h-3.5" /> },
 ];
 
-export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, selectedClash, onSelectClash, units, compact, toolbarExtra, onOpenComments }: ModelsViewerProps) {
+export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, selectedClash, onSelectClash, units, compact, toolbarExtra, onOpenComments, focusGroup = '', onFocusGroup }: ModelsViewerProps) {
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Viewer3D | null>(null);
   const [models, setModels] = useState<LoadedModel[]>(() => sessionCache.get(roundId) ?? []);
@@ -394,11 +399,12 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
       if (level && levelOf.get(c.id) !== level) return false;
       if (status && c.status !== status) return false;
       if (attrFilter && attrOf && attrOf.get(c.id)?.key !== attrFilter) return false;
+      if (focusGroup && (c.clashGroup?.trim() || '') !== focusGroup) return false;
       if (s && ![c.name, c.item1?.itemName, c.item2?.itemName, c.guid, c.gridLocation, c.item1?.elementId, c.item2?.elementId].some((x) => String(x ?? '').toLowerCase().includes(s)))
         return false;
       return true;
     });
-  }, [clashes, level, status, q, levelOf, attrFilter, attrOf]);
+  }, [clashes, level, status, q, levelOf, attrFilter, attrOf, focusGroup]);
 
   const sceneSize = useMemo(() => {
     const box = new THREE.Box3();
@@ -730,8 +736,18 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
       return;
     }
     // conserva el tipo de vista (clashes, general…): solo encuadra lo filtrado
-    goOverview(!!(level || status || q || attrFilter), true);
-  }, [level, status, attrFilter]);
+    goOverview(!!(level || status || q || attrFilter || focusGroup), true);
+  }, [level, status, attrFilter, focusGroup]);
+
+  // al elegir un grupo: el modelo atenuado con los elementos de todos sus clashes resaltados (rojo / verde)
+  useEffect(() => {
+    if (!focusGroup) return;
+    setViewSel('clashes');
+    setAllClashes(true);
+    setSpheres(false);
+    setGhost(true);
+    setModeRaw('elementos');
+  }, [focusGroup]);
 
   // encuadre inicial en vista general cuando ya hay modelos
   useEffect(() => {
@@ -809,6 +825,13 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                 <span className="font-bold flex items-center gap-1.5"><ListFilter className="w-4 h-4 text-cyan-300" /> Lista de conflictos</span>
                 <span className="font-mono bg-blue-900/60 text-blue-200 rounded-full px-2">{filtered.length} de {clashes.length}</span>
               </div>
+              {focusGroup && (
+                <div className="flex items-center gap-1.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-100 px-2 py-1">
+                  <FolderTree className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate flex-1">Grupo: <b>{focusGroup}</b></span>
+                  <button onClick={() => onFocusGroup?.('')} className="text-amber-200 hover:text-white" title="Quitar el filtro de grupo">✕</button>
+                </div>
+              )}
               <div className="relative">
                 <Search className="w-3.5 h-3.5 absolute left-2 top-2 text-slate-500" />
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar nombre, elemento, ID…" className="w-full bg-slate-900 border border-slate-700 rounded pl-7 pr-2 py-1.5" />
@@ -839,11 +862,32 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                 return (
                   <React.Fragment key={c.id}>
                   {newGroup && (
-                    <div className="flex items-center gap-1.5 px-1 pt-1 text-[10px] font-bold text-amber-200 uppercase tracking-wide" title="Grupo de Navisworks">
-                      <FolderTree className="w-3 h-3" /> <span className="truncate flex-1">{grp}</span>
+                    <div className={`flex items-center gap-1 px-1 py-1 rounded text-[10px] font-bold uppercase tracking-wide ${focusGroup === grp ? 'bg-amber-500/25 text-amber-100' : 'text-amber-200'}`} title="Grupo de Navisworks">
+                      <span
+                        role="button"
+                        onClick={() => {
+                          const n = new Set(collapsedGroups);
+                          if (n.has(grp)) n.delete(grp);
+                          else n.add(grp);
+                          setCollapsedGroups(n);
+                        }}
+                        className="p-0.5 rounded hover:bg-slate-800 cursor-pointer"
+                        title={collapsedGroups.has(grp) ? 'Desplegar el grupo' : 'Plegar el grupo'}
+                      >
+                        {collapsedGroups.has(grp) ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                      </span>
+                      <span
+                        role="button"
+                        onClick={() => onFocusGroup?.(focusGroup === grp ? '' : grp)}
+                        className="flex items-center gap-1 flex-1 min-w-0 cursor-pointer hover:text-white"
+                        title="Ver todos los clashes del grupo en el modelo"
+                      >
+                        <FolderTree className="w-3 h-3 shrink-0" /> <span className="truncate">{grp}</span>
+                      </span>
                       <span className="text-slate-400 font-mono normal-case">{groupCounts.get(grp) ?? 0}</span>
                     </div>
                   )}
+                  {!(grp && collapsedGroups.has(grp)) && (
                   <button
                     data-clash={c.id}
                     onClick={() => select(c)}
@@ -909,6 +953,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                       )}
                     </div>
                   </button>
+                  )}
                   </React.Fragment>
                 );
               })}

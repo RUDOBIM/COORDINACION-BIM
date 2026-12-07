@@ -98,7 +98,7 @@ export interface DetectiveWorkspaceProps {
   onSaveExtraordinary?: (clash: ClashResult, p: { image: Blob; annotations: import('./components/AnnotationLayer').Annotation[]; fileHandle?: any }) => Promise<string | void>;
   /** nombre del usuario para las anotaciones */
   authorName?: string;
-  renderModelsViewer?: (p: { clashes: ClashResult[]; selectedClash: ClashResult | null; onSelectClash: (c: ClashResult) => void; units?: string; compact?: boolean; toolbarExtra?: React.ReactNode; onOpenComments?: (c: ClashResult) => void }) => React.ReactNode;
+  renderModelsViewer?: (p: { clashes: ClashResult[]; selectedClash: ClashResult | null; onSelectClash: (c: ClashResult) => void; units?: string; compact?: boolean; toolbarExtra?: React.ReactNode; onOpenComments?: (c: ClashResult) => void; focusGroup?: string; onFocusGroup?: (g: string) => void }) => React.ReactNode;
 }
 
 export default function App({ initialTests, initialSelectedClashId, onPersistComment, renderModelsViewer, renderClashGeometry, teamMembers, canEditFields, canEditComments, onPersistClashEdit, onPersistCommentEdit, onSaveExtraordinary, authorName, reviewStore }: DetectiveWorkspaceProps = {}) {
@@ -116,6 +116,7 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
 
   // View Controls
   const [activeViewTab, setActiveViewTab] = useState<'items' | 'comments' | 'image'>('items');
+  const [focusGroup, setFocusGroup] = useState(''); // grupo de Navisworks mostrado en el modelo
   const [visualMode, setVisualMode] = useState<'viewpoint' | 'ifc' | 'split' | 'models'>(renderModelsViewer ? 'models' : 'viewpoint');
   const [chartViewMode, setChartViewMode] = useState<'general' | 'status' | 'both'>(renderModelsViewer ? 'both' : 'general');
   const [showGeneralChart, setShowGeneralChart] = useState(true);
@@ -977,6 +978,8 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                   units: currentTest?.units,
                   toolbarExtra: viewerModeButtons(false),
                   onOpenComments: onPersistClashEdit ? (c) => setCommentsFor(c.id) : undefined,
+                  focusGroup,
+                  onFocusGroup: setFocusGroup,
                 })}
               </div>
             )}
@@ -1021,6 +1024,8 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
                     compact: true,
                     toolbarExtra: viewerModeButtons(true),
                     onOpenComments: onPersistClashEdit ? (c) => setCommentsFor(c.id) : undefined,
+                    focusGroup,
+                    onFocusGroup: setFocusGroup,
                   })}
                 </div>
                 <div className="h-[72vh] min-h-[520px] w-full">
@@ -1085,6 +1090,8 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
               setActiveViewTab={setActiveViewTab}
               onOpenImageModal={() => setIsImageModalOpen(true)}
               statusColors={STATUS_COLORS}
+              onSelectGroup={renderModelsViewer ? setFocusGroup : undefined}
+              activeGroup={focusGroup}
             />
 
             {/* Bottom Inspection View: Item 1 & Item 2 OR Comments Panel OR Viewpoint Image */}
