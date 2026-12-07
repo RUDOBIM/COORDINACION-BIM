@@ -382,6 +382,7 @@ namespace BIMLoading.WebToXml
             public bool Glb;
             public List<ModelItem> Roots; // null = todos
             public bool Separate;
+            public bool ReusePrev; // usar los modelos de la ronda anterior (sin exportar)
             public double Cell = 0.01;
         }
 
@@ -425,6 +426,10 @@ namespace BIMLoading.WebToXml
                 // 1) interferencias (+ capturas)
                 List<Dictionary<string, object>> results = new List<Dictionary<string, object>>();
                 int shots = 0, seq = 0;
+                // las capturas se suben en paralelo (4 a la vez) mientras Navisworks toma la siguiente
+                if (o.Images != 2) Api.Token(true);
+                System.Threading.SemaphoreSlim gate = new System.Threading.SemaphoreSlim(4);
+                List<System.Threading.Tasks.Task> uploads = new List<System.Threading.Tasks.Task>();
                 Dictionary<ClashTest, int> seqByTest = new Dictionary<ClashTest, int>();
                 for (int i = 0; i < rows.Count; i++)
                 {
@@ -439,7 +444,9 @@ namespace BIMLoading.WebToXml
                         if (jpg != null)
                         {
                             string path = o.ProjectId + "/navisworks/" + batch + "/" + i + ".jpg";
-                            Api.Upload("clash-images", path, jpg, "image/jpeg");
+                            byte[] data = jpg;
+                            gate.Wait();
+                            uploads.Add(System.Threading.Tasks.Task.Run(delegate { try { Api.Upload("clash-images", path, data, "image/jpeg"); } finally { gate.Release(); } }));
                             d["imagePath"] = path;
                             d["hasCustomImage"] = true;
                             shots++;
@@ -451,30 +458,58 @@ namespace BIMLoading.WebToXml
                 }
                 try { doc.Models.ResetAllTemporaryMaterials(); doc.CurrentSelection.Clear(); } catch { }
                 if (saved != null) try { doc.CurrentViewpoint.CopyFrom(saved); } catch { }
+                try { System.Threading.Tasks.Task.WaitAll(uploads.ToArray()); }
+                catch (AggregateException ae) { throw new Exception("No se pudieron subir las capturas: " + ae.InnerException.Message); }
 
                 // 2) modelo GLB (mismas coordenadas que los clashes)
+                //    · «ronda anterior»: se reutilizan sus GLB, sin exportar nada
+                //    · exportar: cada modelo (o grupo) que NO cambió desde la última publicación se reutiliza del caché
                 List<Dictionary<string, object>> models = new List<Dictionary<string, object>>();
                 string glbReport = null;
-                if (o.Glb)
+                int reusedGlb = 0, exportedGlb = 0;
+                if (o.ReusePrev)
                 {
-                    Directory.CreateDirectory(tmpDir);
-                    string stem = string.IsNullOrEmpty(doc.FileName) ? "Modelo" : Path.GetFileNameWithoutExtension(doc.FileName);
-                    stem = Safe(stem);
-                    List<string> files = ExportGlbPlugin.ExportForPublish(doc, Path.Combine(tmpDir, stem + ".glb"), o.Cell, o.Roots, o.Separate, prog, out glbReport);
-                    if (files == null) throw new OperationCanceledException();
-                    foreach (string f in files)
+                    models = GlbCache.PreviousModels(o.ProjectId);
+                    reusedGlb = models.Count;
+                }
+                else if (o.Glb)
+                {
+                    List<List<ModelItem>> groups = new List<List<ModelItem>>();
+                    List<ModelItem> chosen = o.Roots;
+                    if (chosen == null) { chosen = new List<ModelItem>(); foreach (ModelItem r in doc.Models.RootItems) chosen.Add(r); }
+                    if (o.Separate) foreach (ModelItem r in chosen) groups.Add(new List<ModelItem> { r });
+                    else groups.Add(chosen);
+                    string stem = Safe(string.IsNullOrEmpty(doc.FileName) ? "Modelo" : Path.GetFileNameWithoutExtension(doc.FileName));
+                    for (int gi = 0; gi < groups.Count; gi++)
                     {
-                        FileInfo fi = new FileInfo(f);
-                        Dictionary<string, object> m = new Dictionary<string, object>();
-                        m["name"] = fi.Name; m["format"] = "glb"; m["size"] = fi.Length; m["discipline"] = null; m["archive_path"] = null;
-                        if (fi.Length <= 50L * 1048576)
+                        List<ModelItem> grp = groups[gi];
+                        string key = GlbCache.Key(doc, o.ProjectId, o.Cell, grp);
+                        List<Dictionary<string, object>> cached = key != null ? GlbCache.Get(key) : null;
+                        if (cached != null) { models.AddRange(cached); reusedGlb += cached.Count; continue; }
+                        Directory.CreateDirectory(tmpDir);
+                        string name = o.Separate ? ExportGlbPlugin.SafeName(grp[0].DisplayName) : stem;
+                        string rep;
+                        List<string> files = ExportGlbPlugin.ExportForPublish(doc, Path.Combine(tmpDir, Safe(name) + ".glb"), o.Cell, grp.Count == chosen.Count && o.Roots == null ? null : grp, false, prog, out rep);
+                        if (files == null) throw new OperationCanceledException();
+                        glbReport = rep;
+                        List<Dictionary<string, object>> made = new List<Dictionary<string, object>>();
+                        foreach (string f in files)
                         {
-                            string path = o.ProjectId + "/rondas/navisworks_" + batch + "/" + Safe(fi.Name);
-                            Api.Upload("models", path, File.ReadAllBytes(f), "application/octet-stream");
-                            m["storage_path"] = path;
+                            FileInfo fi = new FileInfo(f);
+                            Dictionary<string, object> m = new Dictionary<string, object>();
+                            m["name"] = fi.Name; m["format"] = "glb"; m["size"] = fi.Length; m["discipline"] = null; m["archive_path"] = null;
+                            if (fi.Length <= 50L * 1048576)
+                            {
+                                string path = o.ProjectId + "/rondas/navisworks_" + batch + "/" + Safe(fi.Name);
+                                Api.Upload("models", path, File.ReadAllBytes(f), "application/octet-stream");
+                                m["storage_path"] = path;
+                            }
+                            else m["storage_path"] = null;
+                            made.Add(m);
                         }
-                        else m["storage_path"] = null;
-                        models.Add(m);
+                        models.AddRange(made);
+                        exportedGlb += made.Count;
+                        if (key != null) GlbCache.Put(key, made);
                     }
                 }
 
@@ -524,9 +559,9 @@ namespace BIMLoading.WebToXml
                 sb.AppendLine("  · Persistentes (de rondas anteriores): " + Api.Str(rc, "persistent"));
                 sb.AppendLine("  · Reabiertas (estaban resueltas): " + Api.Str(rc, "reopened"));
                 sb.AppendLine("Capturas subidas: " + shots + (shots == 0 && o.Images != 2 && NavClash.SnapshotError != null ? "  (no se pudo capturar: " + NavClash.SnapshotError + ")" : ""));
-                if (o.Glb)
+                if (o.Glb || o.ReusePrev)
                 {
-                    sb.AppendLine("Modelo GLB: " + models.Count + " archivo(s)");
+                    sb.AppendLine("Modelo GLB: " + models.Count + " archivo(s)" + (reusedGlb > 0 ? " · " + reusedGlb + " reutilizado(s) sin exportar (no cambiaron)" : "") + (exportedGlb > 0 ? " · " + exportedGlb + " exportado(s)" : ""));
                     foreach (Dictionary<string, object> m in models)
                         sb.AppendLine("  · " + m["name"] + " — " + (Convert.ToDouble(m["size"]) / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB" + (m["storage_path"] == null ? " (más de 50 MB: no se subió)" : ""));
                 }
@@ -667,7 +702,8 @@ namespace BIMLoading.WebToXml
             ci.Items.AddRange(new object[] { "Todas (más lento)", "Solo las New / Active (recomendado)", "Ninguna" });
             ci.SelectedIndex = 1;
 
-            CheckBox cg = new CheckBox(); cg.Text = "Exportar y subir el modelo GLB (mismas coordenadas que los clashes)"; cg.SetBounds(16, y, 528, 22); cg.Checked = true; y += 26;
+            CheckBox cr = new CheckBox(); cr.Text = "Usar los modelos GLB de la ronda anterior (no exporta: inmediato)"; cr.SetBounds(16, y, 528, 22); y += 24;
+            CheckBox cg = new CheckBox(); cg.Text = "Exportar y subir el modelo GLB (los modelos que no cambiaron se reutilizan)"; cg.SetBounds(16, y, 528, 22); cg.Checked = true; y += 26;
             ComboBox cq = new ComboBox(); cq.DropDownStyle = ComboBoxStyle.DropDownList; cq.SetBounds(36, y, 508, 24); y += 36;
             cq.Items.AddRange(new object[] { "Exacta", "Media (1 cm, recomendada)", "Ligera (3 cm)", "Muy ligera (10 cm)" });
             cq.SelectedIndex = 1;
@@ -678,11 +714,15 @@ namespace BIMLoading.WebToXml
             CheckedListBox cml; RadioButton mTog, mSep;
             ExportGlbPlugin.ModelPicker(doc, f, 36, y, 508, lh, out cml, out mTog, out mSep);
             y += lh + 32;
-            cg.CheckedChanged += delegate
+            EventHandler glbUi = delegate
             {
-                cq.Enabled = cg.Checked; cml.Enabled = cg.Checked;
-                bool two = cg.Checked && cml.CheckedItems.Count >= 2; mTog.Enabled = two; mSep.Enabled = two;
+                cg.Enabled = !cr.Checked;
+                bool on = cg.Checked && !cr.Checked;
+                cq.Enabled = on; cml.Enabled = on;
+                bool two = on && cml.CheckedItems.Count >= 2; mTog.Enabled = two; mSep.Enabled = two;
             };
+            cg.CheckedChanged += glbUi;
+            cr.CheckedChanged += glbUi;
 
             Label hint = new Label(); hint.SetBounds(16, y, 528, 34); hint.ForeColor = System.Drawing.Color.DimGray;
             hint.Text = "Lo OCULTO en Navisworks no se exporta al GLB. Durante la publicación Navisworks mostrará cada clash para tomar su captura."; y += 40;
@@ -709,7 +749,8 @@ namespace BIMLoading.WebToXml
                     if (asMap[i] != null) o.As[tests[i]] = asMap[i];
                 }
                 o.Images = ci.SelectedIndex;
-                o.Glb = cg.Checked;
+                o.ReusePrev = cr.Checked;
+                o.Glb = cg.Checked && !cr.Checked;
                 if (o.Glb)
                 {
                     List<ModelItem> chosen = ExportGlbPlugin.CheckedRoots(doc, cml);
@@ -725,9 +766,99 @@ namespace BIMLoading.WebToXml
             cancel.Click += delegate { f.Close(); };
             f.AcceptButton = ok; f.CancelButton = cancel;
             f.ClientSize = new System.Drawing.Size(560, y + 48);
-            f.Controls.AddRange(new Control[] { who, lp, cp, ln, tn, lo, to, lt, cl, la, ca, lainfo, li, ci, cg, cq, lm, hint, ok, cancel });
+            f.Controls.AddRange(new Control[] { who, lp, cp, ln, tn, lo, to, lt, cl, la, ca, lainfo, li, ci, cr, cg, cq, lm, hint, ok, cancel });
             f.ShowDialog();
             return res;
+        }
+    }
+
+    // ====================================================================== caché de GLB publicados
+    /// <summary>Recuerda qué GLB se subieron para cada modelo (archivo + fecha + tamaño + calidad): si el modelo
+    /// no cambió, la siguiente publicación los reutiliza en lugar de exportar y subir de nuevo.</summary>
+    internal static class GlbCache
+    {
+        private static string FileP { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BIMLoading", "glb_publicados.txt"); } }
+
+        internal static string Key(Document doc, string projectId, double cell, List<ModelItem> roots)
+        {
+            try
+            {
+                StringBuilder k = new StringBuilder(projectId + "|" + cell.ToString(CultureInfo.InvariantCulture));
+                foreach (ModelItem r in roots)
+                {
+                    string file = null;
+                    foreach (Model m in doc.Models) if (m.RootItem != null && m.RootItem.Equals(r)) { file = m.FileName; break; }
+                    if (string.IsNullOrEmpty(file) || !File.Exists(file)) return null; // sin archivo: no se puede saber si cambió
+                    FileInfo fi = new FileInfo(file);
+                    k.Append("|").Append(fi.FullName.ToLowerInvariant()).Append("*").Append(fi.LastWriteTimeUtc.Ticks).Append("*").Append(fi.Length);
+                }
+                return k.ToString();
+            }
+            catch { return null; }
+        }
+
+        private static Dictionary<string, string> Load()
+        {
+            Dictionary<string, string> d = new Dictionary<string, string>();
+            try
+            {
+                if (File.Exists(FileP))
+                    foreach (string line in File.ReadAllLines(FileP, Encoding.UTF8))
+                    {
+                        int i = line.IndexOf('\t');
+                        if (i > 0) d[line.Substring(0, i)] = line.Substring(i + 1);
+                    }
+            }
+            catch { }
+            return d;
+        }
+
+        internal static List<Dictionary<string, object>> Get(string key)
+        {
+            string json;
+            if (!Load().TryGetValue(key, out json)) return null;
+            try
+            {
+                List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
+                foreach (object o in (object[])Api.Json().DeserializeObject(json))
+                {
+                    Dictionary<string, object> m = (Dictionary<string, object>)o;
+                    string sp = Api.Str(m, "storage_path");
+                    if (sp != null && !Api.Exists("models", sp)) return null; // se borró de la plataforma
+                    list.Add(m);
+                }
+                return list.Count > 0 ? list : null;
+            }
+            catch { return null; }
+        }
+
+        internal static void Put(string key, List<Dictionary<string, object>> models)
+        {
+            try
+            {
+                Dictionary<string, string> d = Load();
+                d[key] = Api.Json().Serialize(models);
+                Directory.CreateDirectory(Path.GetDirectoryName(FileP));
+                List<string> lines = new List<string>();
+                foreach (KeyValuePair<string, string> kv in d) lines.Add(kv.Key + "\t" + kv.Value);
+                File.WriteAllLines(FileP, lines.ToArray(), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        /// <summary>Modelos de la última ronda del proyecto que tenga modelos.</summary>
+        internal static List<Dictionary<string, object>> PreviousModels(string projectId)
+        {
+            object o = Api.Get("/rest/v1/rounds?select=number,models&project_id=eq." + Uri.EscapeDataString(projectId) + "&order=number.desc&limit=20");
+            object[] arr = o as object[];
+            if (arr != null)
+                foreach (object it in arr)
+                {
+                    Dictionary<string, object> r = it as Dictionary<string, object>;
+                    List<Dictionary<string, object>> ms = r != null ? Api.List(r, "models") : null;
+                    if (ms != null && ms.Count > 0) return ms;
+                }
+            throw new Exception("Ninguna ronda anterior de este proyecto tiene modelos GLB. Desmarca «Usar los modelos de la ronda anterior» y exporta el GLB.");
         }
     }
 

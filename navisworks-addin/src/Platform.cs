@@ -157,6 +157,39 @@ namespace BIMLoading.WebToXml
         }
 
         /// <summary>Sube un archivo al almacenamiento del proyecto (bucket «models» o «clash-images»).</summary>
+        /// <summary>GET a la API REST de la plataforma (con la sesión del usuario; la seguridad la da RLS).</summary>
+        internal static object Get(string pathAndQuery)
+        {
+            string tok = Token(true);
+            if (tok == null) throw new OperationCanceledException("Inicio de sesión cancelado.");
+            HttpWebRequest rq = (HttpWebRequest)WebRequest.Create(Url + pathAndQuery);
+            rq.Method = "GET";
+            rq.Timeout = 60 * 1000;
+            rq.Headers["apikey"] = AnonKey;
+            rq.Headers["Authorization"] = "Bearer " + tok;
+            string text = Read(rq, true);
+            return string.IsNullOrEmpty(text) ? null : Json().DeserializeObject(text);
+        }
+
+        /// <summary>¿Existe el archivo en el almacenamiento de la plataforma?</summary>
+        internal static bool Exists(string bucket, string path)
+        {
+            try
+            {
+                string tok = Token(false);
+                if (tok == null) return false;
+                HttpWebRequest rq = (HttpWebRequest)WebRequest.Create(Url + "/storage/v1/object/authenticated/" + bucket + "/" + EscapePath(path));
+                rq.Method = "GET";
+                rq.AddRange(0, 0); // solo el primer byte
+                rq.Timeout = 30 * 1000;
+                rq.Headers["apikey"] = AnonKey;
+                rq.Headers["Authorization"] = "Bearer " + tok;
+                Read(rq, true);
+                return true;
+            }
+            catch { return false; }
+        }
+
         /// <summary>Tests ya publicados en el proyecto: nombre → cantidad de rondas en que aparece.</summary>
         internal static Dictionary<string, int> TestNames(string projectId)
         {

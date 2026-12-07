@@ -165,7 +165,17 @@ export async function listRounds(projectId: string): Promise<Round[]> {
 
 export async function deleteRound(id: string) {
   const { data } = await supabase.from('rounds').select('models').eq('id', id).maybeSingle();
-  const paths = ((data?.models as RoundModel[] | undefined) ?? []).map((m) => m.storage_path).filter(Boolean) as string[];
+  let paths = ((data?.models as RoundModel[] | undefined) ?? []).map((m) => m.storage_path).filter(Boolean) as string[];
+  if (paths.length) {
+    // los GLB reutilizados por otras rondas (Navisworks «ronda anterior» / sin cambios) no se borran
+    const { data: rd } = await supabase.from('rounds').select('id,project_id').eq('id', id).maybeSingle();
+    if (rd) {
+      const { data: others } = await supabase.from('rounds').select('models').eq('project_id', rd.project_id).neq('id', id);
+      const used = new Set<string>();
+      (others ?? []).forEach((o: any) => ((o.models as RoundModel[] | null) ?? []).forEach((m) => m.storage_path && used.add(m.storage_path)));
+      paths = paths.filter((p) => !used.has(p));
+    }
+  }
   if (paths.length) await supabase.storage.from('models').remove(paths);
   const { error } = await supabase.from('rounds').delete().eq('id', id);
   fail(error);
