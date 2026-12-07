@@ -218,7 +218,11 @@ export class Viewer3D {
    * siguen usando para seleccionar, resaltar y aislar.
    */
   private async buildProxy(m: LoadedModel, meshes: THREE.Mesh[]) {
+    // matrices de cada elemento respecto a la raíz, tomadas al inicio (por si la raíz se mueve mientras se fusiona)
+    m.root.updateMatrixWorld(true);
     const rootInv = new THREE.Matrix4().copy(m.root.matrixWorld).invert();
+    const rel = new Map<THREE.Mesh, THREE.Matrix4>();
+    meshes.forEach((mesh) => rel.set(mesh, new THREE.Matrix4().multiplyMatrices(rootInv, mesh.matrixWorld)));
     type Grp = { mat: THREE.Material; normal: boolean; list: THREE.Mesh[]; verts: number };
     const groups = new Map<string, Grp>();
     const ids = new Map<THREE.Material, number>();
@@ -250,6 +254,17 @@ export class Viewer3D {
         nv += c;
         ni += g.index ? g.index.count : c;
       });
+      // centro del bloque (en doble precisión): las posiciones se guardan relativas a él para no perder
+      // precisión con coordenadas georreferenciadas grandes (Float32 ≈ 7 cifras)
+      const ctr = new THREE.Vector3();
+      const bb = new THREE.Box3();
+      list.forEach((mesh) => {
+        const g = mesh.geometry;
+        if (!g.boundingBox) g.computeBoundingBox();
+        mtx.copy(rel.get(mesh)!);
+        bb.union(g.boundingBox!.clone().applyMatrix4(mtx));
+      });
+      bb.getCenter(ctr);
       const P = new Float32Array(nv * 3);
       const N = gr.normal ? new Float32Array(nv * 3) : null;
       const I = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
@@ -258,13 +273,13 @@ export class Viewer3D {
         const g = mesh.geometry;
         const pa = g.getAttribute('position') as THREE.BufferAttribute;
         const na = g.getAttribute('normal') as THREE.BufferAttribute | undefined;
-        mtx.multiplyMatrices(rootInv, mesh.matrixWorld);
+        mtx.copy(rel.get(mesh)!);
         nmx.getNormalMatrix(mtx);
         for (let i = 0; i < pa.count; i++) {
           v.fromBufferAttribute(pa, i).applyMatrix4(mtx);
-          P[(vo + i) * 3] = v.x;
-          P[(vo + i) * 3 + 1] = v.y;
-          P[(vo + i) * 3 + 2] = v.z;
+          P[(vo + i) * 3] = v.x - ctr.x;
+          P[(vo + i) * 3 + 1] = v.y - ctr.y;
+          P[(vo + i) * 3 + 2] = v.z - ctr.z;
           if (N && na) {
             v.fromBufferAttribute(na, i).applyMatrix3(nmx).normalize();
             N[(vo + i) * 3] = v.x;
@@ -293,6 +308,8 @@ export class Viewer3D {
       const pm = new THREE.Mesh(geo, gr.mat);
       pm.userData.__baseMaterial = gr.mat;
       pm.userData.__proxyMesh = true;
+      pm.position.copy(ctr);
+      pm.updateMatrix();
       pm.matrixAutoUpdate = false;
       pm.raycast = () => {}; // la selección usa los elementos originales
       proxy.add(pm);
