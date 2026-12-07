@@ -987,11 +987,6 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
             </div>
           )}
         </div>
-        {pending.length > 0 && (
-          <button onClick={() => loadRoundModels(true)} className={`${btn} bg-blue-600 hover:bg-blue-700 font-semibold`}>
-            <CloudDownload className="w-3.5 h-3.5" /> Cargar modelos de la ronda ({pending.length})
-          </button>
-        )}
         <input ref={fileRef} type="file" multiple accept={MODEL_ACCEPT} className="hidden" onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; loadFiles(fl); }} />
         <input ref={dirRef} type="file" multiple className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; loadFiles(fl); }} />
         {!compact && <span className="mx-1 h-5 w-px bg-slate-700" />}
@@ -1136,7 +1131,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
             <Layers className="w-3.5 h-3.5" /> {compact ? (onlyClash ? 'Clash' : 'Todos') : onlyClash ? 'Solo modelos en clash' : 'Todos los modelos'}
           </button>
         )}
-        {models.length > 0 && (
+        {(models.length > 0 || pending.length > 0) && (
           <div className="relative ml-auto" ref={modelsMenuRef}>
             <button onClick={() => setModelsMenu(!modelsMenu)} className={`${seg} ${modelsMenu ? segOn : segOff}`} title="Modelos que integran el proyecto (mostrar, ocultar o quitar)">
               <Layers className="w-3.5 h-3.5" /> {compact ? '' : 'Modelos del proyecto '}({models.length - hidden.size}/{models.length})
@@ -1146,6 +1141,11 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
               <div className="absolute right-0 top-full mt-1 w-[360px] max-h-[60vh] overflow-auto bg-slate-900 border border-slate-700 rounded-lg shadow-2xl z-50 text-[11px]">
                 <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-700 sticky top-0 bg-slate-900">
                   <span className="font-bold text-slate-200 flex-1">Modelos cargados</span>
+                  {pending.length > 0 && !loading && (
+                    <button className="text-amber-300 hover:underline flex items-center gap-1" title="Modelos archivados en la carpeta de OneDrive del proyecto (se leen con tu permiso)" onClick={() => loadRoundModels(true)}>
+                      <CloudDownload className="w-3 h-3" /> Cargar pendientes ({pending.length})
+                    </button>
+                  )}
                   <button className="text-cyan-300 hover:underline" onClick={() => { setHidden(new Set()); models.forEach((m) => viewerRef.current?.setModelVisible(m.id, true)); }}>Mostrar todos</button>
                   <button className="text-slate-400 hover:underline" onClick={() => { setHidden(new Set(models.map((m) => m.id))); models.forEach((m) => viewerRef.current?.setModelVisible(m.id, false)); }}>Ocultar todos</button>
                 </div>
@@ -1198,7 +1198,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
               <div className="flex justify-between w-48 text-slate-400"><span>1</span><span>{density.max} en {heatRadius.toFixed(1)} m</span></div>
             </div>
           )}
-          <SectionBar sec={sec} setSec={setSec} modelBox={() => secFrame().box} clashSelected={!!selectedClash && !overview} />
+          <SectionBar sec={sec} setSec={setSec} modelBox={() => secFrame().box} clashSelected={!!selectedClash && !overview} compact={compact} />
           {loading && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-slate-900/90 text-white text-xs rounded-lg px-4 py-2 flex items-center gap-2 shadow z-10">
               <Loader2 className="w-4 h-4 animate-spin" /> {loading.msg}
@@ -1209,7 +1209,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
               <div className="text-center text-slate-400 text-sm max-w-md px-6">
                 <Box className="w-10 h-10 mx-auto mb-2 text-slate-500" />
                 {viewable.length > 0
-                  ? `Esta ronda tiene ${viewable.length} modelo(s) registrados. Pulsa «Cargar modelos de la ronda».`
+                  ? `Esta ronda tiene ${viewable.length} modelo(s) registrados. Si no cargan solos, ábrelos en «Modelos del proyecto» → «Cargar pendientes».`
                   : 'Esta ronda no tiene modelos registrados. Elige la carpeta de modelos (IFC, GLB o FBX) para verlos y resaltar las interferencias.'}
               </div>
             </div>

@@ -13,6 +13,9 @@ export type SectionCfg =
   | { kind: 'plane'; axis: number; pos: number; flip: boolean; bounds: THREE.Box3; rot?: number }
   | { kind: 'box'; box: THREE.Box3; bounds: THREE.Box3; rot?: number };
 /** Las cajas y posiciones de la sección van en el marco del modelo: girado `rot` rad alrededor del eje vertical. */
+/** Pintar de naranja las caras interiores de los elementos cortados por la sección. */
+const CUT_FILL: boolean = false;
+
 export function boxToFrame(box: THREE.Box3, rot: number): THREE.Box3 {
   if (!rot || box.isEmpty()) return box.clone();
   const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -rot);
@@ -709,6 +712,8 @@ export class Viewer3D {
 
   /** Cara del corte en naranja: las caras interiores de los elementos cortados se pintan de color. */
   private setCutStyle(on: boolean) {
+    // sin relleno de color en el corte: se ve solo el modelo (a petición del usuario)
+    if (CUT_FILL === false) return;
     if (!on && !this.cutOn) return;
     this.cutOn = on;
     const seen = new Set<THREE.Material>();

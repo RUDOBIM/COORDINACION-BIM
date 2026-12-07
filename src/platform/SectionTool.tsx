@@ -103,11 +103,14 @@ export function SectionBar({
   setSec,
   modelBox,
   clashSelected,
+  compact,
 }: {
   sec: SectionState;
   setSec: (s: SectionState) => void;
   modelBox: () => THREE.Box3;
   clashSelected: boolean;
+  /** vista dividida: barra más pequeña */
+  compact?: boolean;
 }) {
   if (!sec.bar) return null;
   const pick = (m: SectionMode) => {
@@ -127,7 +130,7 @@ export function SectionBar({
     setSec({ ...sec, planes: sec.planes.map((p, i) => (i === a ? { ...p, flip: !p.flip } : p)) });
   };
   const btn = (active: boolean, disabled = false) =>
-    `flex flex-col items-center justify-center gap-1 w-[76px] h-[66px] rounded-lg border text-[12px] font-semibold transition ${
+    `flex flex-col items-center justify-center ${compact ? 'gap-0.5 w-[44px] h-[40px] rounded-md text-[9px] [&_svg]:w-4 [&_svg]:h-4' : 'gap-1 w-[76px] h-[66px] rounded-lg text-[12px]'} border font-semibold transition ${
       disabled
         ? 'border-transparent text-slate-500 cursor-default'
         : active
@@ -135,14 +138,14 @@ export function SectionBar({
           : 'border-transparent text-white hover:bg-white/10'
     }`;
   return (
-    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 bg-[#12233a] border border-slate-600/70 rounded-xl px-2 py-1.5 shadow-2xl select-none">
+    <div className={`absolute ${compact ? 'bottom-2 gap-0.5 px-1 py-1 rounded-lg' : 'bottom-4 gap-1 px-2 py-1.5 rounded-xl'} left-1/2 -translate-x-1/2 z-20 flex items-center bg-[#12233a] border border-slate-600/70 shadow-2xl select-none max-w-[calc(100%-12px)]`}>
       <button className={btn(sec.mode === 'x')} onClick={() => pick('x')} title="Plano de sección perpendicular al eje X (Este–Oeste). Arrastra el pin para moverlo"><IconX /> Plano X</button>
       <button className={btn(sec.mode === 'y')} onClick={() => pick('y')} title="Plano de sección perpendicular al eje Y (Norte–Sur). Arrastra el pin para moverlo"><IconY /> Plano Y</button>
       <button className={btn(sec.mode === 'z')} onClick={() => pick('z')} title="Plano de sección horizontal (eje Z, altura). Arrastra el pin para moverlo"><IconZ /> Plano Z</button>
       <button className={btn(sec.mode === 'caja')} onClick={() => pick('caja')} title="Caja de sección: arrastra los 6 pines para ajustar sus caras"><IconBox /> Caja</button>
       <button className={btn(false, !isPlane)} onClick={flip} disabled={!isPlane} title="Invertir el lado del modelo que se conserva"><ArrowLeftRight className="w-6 h-6" strokeWidth={1.6} /> Invertir</button>
       <button className={btn(false)} onClick={() => setSec({ ...sec, mode: 'off', auto: false, bar: false })} title="Quitar la sección"><Trash2 className="w-6 h-6" strokeWidth={1.6} /> Quitar</button>
-      <span className="mx-1 h-12 w-px bg-slate-600" />
+      <span className={`${compact ? "mx-0.5 h-8" : "mx-1 h-12"} w-px bg-slate-600`} />
       <button
         className={btn(sec.align)}
         onClick={() => setSec({ ...sec, align: !sec.align, box: null, auto: false, mode: sec.mode === 'caja' ? 'off' : sec.mode })}
@@ -150,7 +153,7 @@ export function SectionBar({
       >
         <IconSquare /> Alinear
       </button>
-      <span className="mx-1 h-12 w-px bg-slate-600" />
+      <span className={`${compact ? "mx-0.5 h-8" : "mx-1 h-12"} w-px bg-slate-600`} />
       <div className="flex flex-col items-center gap-1 px-1">
         <button
           className={btn(sec.auto)}
@@ -161,12 +164,12 @@ export function SectionBar({
         </button>
       </div>
       {sec.auto && (
-        <div className="flex flex-col items-start gap-1 text-[11px] text-slate-200 pr-1">
-          <span className="font-semibold">Margen</span>
-          <select value={sec.margin} onChange={(e) => setSec({ ...sec, margin: +e.target.value })} className="bg-slate-800 border border-slate-600 rounded px-1 py-0.5">
+        <div className={`flex flex-col items-start gap-1 ${compact ? 'text-[9px]' : 'text-[11px]'} text-slate-200 pr-1`}>
+          {!compact && <span className="font-semibold">Margen</span>}
+          <select value={sec.margin} onChange={(e) => setSec({ ...sec, margin: +e.target.value })} title="Margen alrededor del elemento más pequeño" className="bg-slate-800 border border-slate-600 rounded px-1 py-0.5">
             {[0, 0.1, 0.25, 0.5, 1, 1.5, 2, 3].map((m) => <option key={m} value={m}>{m.toFixed(2)} m</option>)}
           </select>
-          {!clashSelected && <span className="text-amber-300 max-w-[120px] leading-tight">Selecciona un clash</span>}
+          {!clashSelected && !compact && <span className="text-amber-300 max-w-[120px] leading-tight">Selecciona un clash</span>}
         </div>
       )}
     </div>
