@@ -410,34 +410,51 @@ async function pool<T>(tasks: (() => Promise<T>)[], n: number): Promise<T[]> {
 export async function loadRoundTests(round: Round, onProgress?: (msg: string) => void): Promise<ClashTest[]> {
   const { data: testRows, error } = await supabase.from('clash_tests').select('*').eq('round_id', round.id).order('sort_order');
   fail(error);
-  // interferencias: páginas de 1000 descargadas en paralelo (rondas con decenas de miles de clashes)
-  const { count, error: e2 } = await supabase.from('clashes').select('seq', { count: 'exact', head: true }).eq('round_id', round.id);
-  fail(e2);
-  const total = count ?? 0;
+  // interferencias: por prueba (clash test) y por tramos de «seq» (índice test_id+seq), varios a la vez.
+  // Sin OFFSET ni conteo global: con rondas de decenas de miles de clashes eran lentos y daban error 500.
+  const total = (testRows ?? []).reduce((n: number, t: any) => n + (Number(t.summary?.total) || 0), 0);
+  const fmt = (n: number) => n.toLocaleString('es-MX');
   const page = 1000;
   let got = 0;
-  onProgress?.(`Descargando interferencias… 0 de ${total.toLocaleString('es-MX')}`);
-  const pages = await pool(
-    Array.from({ length: Math.ceil(total / page) }, (_, i) => async () => {
-      for (let attempt = 0; ; attempt++) {
-        const { data, error } = await supabase
-          .from('clashes')
-          .select('test_name,clash_key,seq,data')
-          .eq('round_id', round.id)
-          .order('seq')
-          .range(i * page, i * page + page - 1);
-        if (error && attempt < 3) {
-          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
-          continue;
-        }
-        fail(error);
-        got += data?.length ?? 0;
-        onProgress?.(`Descargando interferencias… ${got.toLocaleString('es-MX')} de ${total.toLocaleString('es-MX')}`);
-        return (data ?? []) as any[];
+  onProgress?.(`Descargando interferencias… 0 de ${fmt(total)}`);
+  const fetchRange = async (testId: string, from: number) => {
+    for (let attempt = 0; ; attempt++) {
+      const { data, error } = await supabase
+        .from('clashes')
+        .select('test_name,clash_key,seq,data')
+        .eq('test_id', testId)
+        .gte('seq', from)
+        .lt('seq', from + page)
+        .order('seq');
+      if (error && attempt < 4) {
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+        continue;
       }
-    }),
-    6
-  );
+      fail(error);
+      got += data?.length ?? 0;
+      onProgress?.(`Descargando interferencias… ${fmt(got)} de ${fmt(Math.max(total, got))}`);
+      return (data ?? []) as any[];
+    }
+  };
+  const jobs: (() => Promise<any[]>)[] = [];
+  for (const t of testRows ?? []) {
+    const n = Number(t.summary?.total) || 0;
+    const ranges = Math.max(1, Math.ceil(n / page));
+    for (let k = 0; k < ranges; k++) {
+      const last = k === ranges - 1;
+      jobs.push(async () => {
+        const out = await fetchRange(t.id, k * page);
+        // si el resumen se quedó corto, sigue leyendo tramos hasta que no haya más
+        if (last) for (let from = (k + 1) * page, more = out.length > 0; more; from += page) {
+          const extra = await fetchRange(t.id, from);
+          out.push(...extra);
+          more = extra.length > 0;
+        }
+        return out;
+      });
+    }
+  }
+  const pages = await pool(jobs, 6);
   const clashes = pages.flat();
   // capturas firmadas (lotes grandes en paralelo)
   const paths = clashes.map((c) => c.data?.imagePath).filter(Boolean) as string[];
@@ -500,13 +517,28 @@ export async function loadRoundTests(round: Round, onProgress?: (msg: string) =>
 }
 
 export async function loadProjectClashes(projectId: string): Promise<ClashLite[]> {
-  return fetchAll<ClashLite>((a, b) =>
-    supabase
+  // páginas por «id» (índice project_id+id): rápido aunque el proyecto tenga decenas de miles de clashes
+  const out: ClashLite[] = [];
+  let last = '';
+  for (;;) {
+    let q = supabase
       .from('clashes')
-      .select('round_id,clash_key,status,test_name,discipline1,discipline2,grid_location,distance')
+      .select('id,round_id,clash_key,status,test_name,discipline1,discipline2,grid_location,distance')
       .eq('project_id', projectId)
-      .range(a, b)
-  );
+      .order('id')
+      .limit(1000);
+    if (last) q = q.gt('id', last);
+    const { data, error } = await q;
+    fail(error);
+    const rows = (data ?? []) as any[];
+    rows.forEach((r) => {
+      last = r.id;
+      delete r.id;
+      out.push(r as ClashLite);
+    });
+    if (rows.length < 1000) break;
+  }
+  return out;
 }
 
 export async function loadClashDetail(roundId: string, key: string): Promise<ClashResult | null> {
