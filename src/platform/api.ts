@@ -444,6 +444,55 @@ async function pool<T>(tasks: (() => Promise<T>)[], n: number): Promise<T[]> {
   return out;
 }
 
+/**
+ * Todas las interferencias de una ronda con las columnas pedidas, rápido aunque sean decenas de miles:
+ * por prueba (clash test) y por tramos de «seq» (índice test_id+seq), 6 consultas a la vez, sin OFFSET.
+ * El resultado sale en el orden de las pruebas y, dentro de cada una, por «seq».
+ */
+export async function fetchRoundClashes<T = any>(roundId: string, select: string, onProgress?: (got: number, total: number) => void, testRows?: any[]): Promise<T[]> {
+  if (!testRows) {
+    const { data, error } = await supabase.from('clash_tests').select('id,name,summary,sort_order').eq('round_id', roundId).order('sort_order');
+    fail(error);
+    testRows = data ?? [];
+  }
+  const total = testRows.reduce((n: number, t: any) => n + (Number(t.summary?.total) || 0), 0);
+  const page = 1000;
+  let got = 0;
+  onProgress?.(0, total);
+  const fetchRange = async (testId: string, from: number) => {
+    for (let attempt = 0; ; attempt++) {
+      const { data, error } = await supabase.from('clashes').select(select).eq('test_id', testId).gte('seq', from).lt('seq', from + page).order('seq');
+      if (error && attempt < 4) {
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+        continue;
+      }
+      fail(error);
+      got += data?.length ?? 0;
+      onProgress?.(got, Math.max(total, got));
+      return (data ?? []) as any[];
+    }
+  };
+  const jobs: (() => Promise<any[]>)[] = [];
+  for (const t of testRows) {
+    const n = Number(t.summary?.total) || 0;
+    const ranges = Math.max(1, Math.ceil(n / page));
+    for (let k = 0; k < ranges; k++) {
+      const last = k === ranges - 1;
+      jobs.push(async () => {
+        const out = await fetchRange(t.id, k * page);
+        if (last)
+          for (let from = (k + 1) * page, more = out.length > 0; more; from += page) {
+            const extra = await fetchRange(t.id, from);
+            out.push(...extra);
+            more = extra.length > 0;
+          }
+        return out;
+      });
+    }
+  }
+  return (await pool(jobs, 6)).flat() as T[];
+}
+
 export async function loadRoundTests(round: Round, onProgress?: (msg: string) => void): Promise<ClashTest[]> {
   const { data: testRows, error } = await supabase.from('clash_tests').select('*').eq('round_id', round.id).order('sort_order');
   fail(error);

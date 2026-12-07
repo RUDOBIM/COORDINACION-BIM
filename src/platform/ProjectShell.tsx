@@ -78,6 +78,14 @@ export function ProjectShell({ projectId, tab: rawTab, arg, session }: { project
   const reloadRounds = useCallback(async () => setRounds(await listRounds(projectId)), [projectId]);
   const reloadMembers = useCallback(async () => setMembers(await listMembers(projectId)), [projectId]);
   const [live, setLive] = useState(0);
+  // pestañas visitadas: se mantienen montadas para no recargar al regresar
+  const [visited, setVisited] = useState<Set<string>>(() => new Set([tab]));
+  useEffect(() => {
+    setVisited((v) => (v.has(tab) ? v : new Set(v).add(tab)));
+  }, [tab]);
+  const lastDetectiveArg = React.useRef(arg);
+  if (tab === 'detective') lastDetectiveArg.current = arg;
+  const detectiveArg = tab === 'detective' ? arg : lastDetectiveArg.current;
 
   // En vivo: rondas publicadas desde Navisworks, comentarios y cambios de seguimiento de otros usuarios
   useEffect(() => {
@@ -198,15 +206,27 @@ export function ProjectShell({ projectId, tab: rawTab, arg, session }: { project
           ))}
         </nav>
         <main className="flex-1 min-h-0">
-          {tab === 'resumen' && <TrackingPanel />}
-          {tab === 'rondas' && <RoundsPanel />}
-          {tab === 'detective' && <DetectiveTab arg={arg} />}
-          {tab === 'asignaciones' && <AssignmentsBoard />}
-          {tab === 'comparar' && <ComparePanel />}
-          {tab === 'reportes' && <ReportsPanel />}
-          {tab === 'transmittal' && <TransmittalPanel />}
-          {tab === 'extraordinarios' && <ExtraordinariosBoard />}
-          {tab === 'equipo' && <TeamPanel />}
+          {/* Las pestañas ya abiertas se conservan (ocultas): al volver no se descargan de nuevo
+              el modelo ni la información. Los cambios de otros usuarios llegan por la actualización en vivo. */}
+          {(
+            [
+              ['resumen', () => <TrackingPanel />],
+              ['rondas', () => <RoundsPanel />],
+              ['detective', () => <DetectiveTab arg={detectiveArg} />],
+              ['asignaciones', () => <AssignmentsBoard />],
+              ['comparar', () => <ComparePanel />],
+              ['reportes', () => <ReportsPanel />],
+              ['transmittal', () => <TransmittalPanel />],
+              ['extraordinarios', () => <ExtraordinariosBoard />],
+              ['equipo', () => <TeamPanel />],
+            ] as [string, () => React.ReactNode][]
+          ).map(([id, render]) =>
+            visited.has(id) ? (
+              <div key={id} className={tab === id ? 'contents' : 'hidden'}>
+                {render()}
+              </div>
+            ) : null
+          )}
         </main>
         {toast.node}
       </div>

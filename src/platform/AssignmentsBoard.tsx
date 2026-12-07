@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useProject } from './ProjectShell';
-import { addComment, fetchAll, listComments, listTracking, loadClashDetail, updateTracking } from './api';
+import { addComment, fetchAll, fetchRoundClashes, listComments, listTracking, loadClashDetail, updateTracking } from './api';
 import { generateClashSnapshotSvg } from '../utils/imageMatcher';
 import { ClashMiniViewer } from './ClashMiniViewer';
 import { AssignmentDonuts, type DonutDef } from './AssignmentDonuts';
@@ -57,15 +57,10 @@ export function AssignmentsBoard() {
     setRows(null);
     try {
       const [data, tr] = await Promise.all([
-        fetchAll<any>((a, b) =>
-          supabase
-            .from('clashes')
-            .select('clash_key,test_name,status,discipline1,discipline2,grid_location,distance,id:data->>id,name:data->>name,item1:data->item1->>itemName,item2:data->item2->>itemName,imagePath:data->>imagePath')
-            .eq('round_id', roundId)
-            .order('test_name')
-            .order('seq')
-            .range(a, b)
-        ),
+        fetchRoundClashes<any>(
+          roundId,
+          'clash_key,test_name,status,discipline1,discipline2,grid_location,distance,id:data->>id,name:data->>name,item1:data->item1->>itemName,item2:data->item2->>itemName,imagePath:data->>imagePath'
+        ).then((l) => l.sort((x, y) => String(x.test_name).localeCompare(String(y.test_name)))),
         listTracking(project.id),
       ]);
       const tm = new Map(tr.map((t) => [t.clash_key, t]));
