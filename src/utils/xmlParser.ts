@@ -147,7 +147,10 @@ export function parseNavisworksXML(xmlContent: string): { tests: ClashTest[]; er
         const assignedTo = crEl.getAttribute('assigned-to') || crEl.getAttribute('assignedto') || crEl.querySelector('assignedto')?.textContent || '';
         const description = crEl.querySelector('description')?.textContent || testType;
         const gridLocation = crEl.querySelector('gridlocation')?.textContent || undefined;
-        const clashGroup = crEl.getAttribute('clashgroup') || crEl.getAttribute('group') || undefined;
+        // grupo de Navisworks: <clashgroup name="…"><clashresults><clashresult …/></clashresults></clashgroup>
+        const groupEl = crEl.parentElement?.closest('clashgroup');
+        const clashGroup =
+          groupEl?.getAttribute('name') || crEl.getAttribute('clashgroup') || crEl.getAttribute('group') || undefined;
 
         // Coordinates pos3f
         let clashPoint: ClashPoint | undefined = undefined;

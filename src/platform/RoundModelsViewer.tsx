@@ -40,6 +40,7 @@ import {
   ChevronDown,
   Swords,
   UserCheck,
+  FolderTree,
   UserPlus,
   BadgeCheck,
   Flag,
@@ -76,14 +77,15 @@ const STATUS: Record<string, { label: string; color: string }> = {
 
 const hex = (c: THREE.Color) => `#${c.getHexString()}`;
 
-type AttrMode = 'responsable' | 'asignado' | 'aprobo' | 'prioridad' | 'seguimiento' | 'compromiso';
+type AttrMode = 'grupo' | 'responsable' | 'asignado' | 'aprobo' | 'prioridad' | 'seguimiento' | 'compromiso';
 type ColorMode = 'niveles' | 'estatus' | 'calor' | 'elementos' | AttrMode;
-const ATTR_MODES: AttrMode[] = ['responsable', 'asignado', 'aprobo', 'prioridad', 'seguimiento', 'compromiso'];
+const ATTR_MODES: AttrMode[] = ['grupo', 'responsable', 'asignado', 'aprobo', 'prioridad', 'seguimiento', 'compromiso'];
 const ATTR_PALETTE = ['#2563eb', '#f97316', '#16a34a', '#a855f7', '#0ea5e9', '#e11d48', '#ca8a04', '#14b8a6', '#7c3aed', '#db2777'];
 const COLOR_MODES: { k: Exclude<ColorMode, 'calor'>; label: string; icon: React.ReactNode }[] = [
   { k: 'elementos', label: 'Elemento 1 / 2', icon: <Swords className="w-3.5 h-3.5" /> },
   { k: 'niveles', label: 'Nivel', icon: <Building className="w-3.5 h-3.5" /> },
   { k: 'estatus', label: 'Estatus', icon: <CircleDot className="w-3.5 h-3.5" /> },
+  { k: 'grupo', label: 'Grupo', icon: <FolderTree className="w-3.5 h-3.5" /> },
   { k: 'responsable', label: 'Responsable', icon: <UserCheck className="w-3.5 h-3.5" /> },
   { k: 'asignado', label: 'Asignado', icon: <UserPlus className="w-3.5 h-3.5" /> },
   { k: 'aprobo', label: 'Aprobó', icon: <BadgeCheck className="w-3.5 h-3.5" /> },
@@ -201,6 +203,8 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
       switch (mode as AttrMode) {
         case 'responsable':
           return t?.responsible_email ? person(t.responsible_email, 'Sin responsable') : t?.responsible_discipline ? person(t.responsible_discipline, 'Sin responsable') : person('', 'Sin responsable');
+        case 'grupo':
+          return person(c.clashGroup, 'Sin grupo');
         case 'asignado':
           return person(c.assignedTo, 'Sin asignar');
         case 'aprobo':
@@ -789,6 +793,13 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   };
   const viewKey: string | null = overview && viewOk[viewSel] ? viewSel : null;
   const viewCur = viewOpts.find((o) => o[0] === viewKey);
+  /** Interferencias por grupo de Navisworks (para los encabezados de grupo de la lista). */
+  const groupCounts = new Map<string, number>();
+  filtered.forEach((c) => {
+    const g = c.clashGroup?.trim();
+    if (g) groupCounts.set(g, (groupCounts.get(g) ?? 0) + 1);
+  });
+
   /** Lista de conflictos (dentro del visor, o como ventana aparte en la vista dividida). */
   const asidePanel = (panel || compact) && (
 
@@ -818,14 +829,22 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
               </div>
             </div>
             <div ref={listRef} className="flex-1 overflow-y-auto p-2 flex flex-col gap-2">
-              {filtered.slice(0, 600).map((c) => {
+              {filtered.slice(0, 600).map((c, i, arr) => {
+                const grp = c.clashGroup?.trim() || '';
+                const newGroup = grp && (i === 0 || (arr[i - 1].clashGroup?.trim() || '') !== grp);
                 const lvl = levelOf.get(c.id)!;
                 const col = colors.get(lvl);
                 const active = !overview && selectedClash?.id === c.id;
                 const st = STATUS[c.status] ?? { label: c.status, color: '#94a3b8' };
                 return (
+                  <React.Fragment key={c.id}>
+                  {newGroup && (
+                    <div className="flex items-center gap-1.5 px-1 pt-1 text-[10px] font-bold text-amber-200 uppercase tracking-wide" title="Grupo de Navisworks">
+                      <FolderTree className="w-3 h-3" /> <span className="truncate flex-1">{grp}</span>
+                      <span className="text-slate-400 font-mono normal-case">{groupCounts.get(grp) ?? 0}</span>
+                    </div>
+                  )}
                   <button
-                    key={c.id}
                     data-clash={c.id}
                     onClick={() => select(c)}
                     className={`text-left rounded-lg border p-2 transition flex gap-2 ${active ? 'border-blue-500 bg-blue-950/50 ring-1 ring-blue-500' : 'border-slate-800 bg-slate-900 hover:border-slate-600'}`}
@@ -883,8 +902,14 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
                       <span className="truncate text-[10px]" title={c.item1?.itemName}><span className="inline-block w-1.5 h-1.5 rounded-full bg-red-500 mr-1" />{c.item1?.itemName}</span>
                       <span className="truncate text-[10px]" title={c.item2?.itemName}><span className="inline-block w-1.5 h-1.5 rounded-full bg-green-500 mr-1" />{c.item2?.itemName}</span>
                       {c.gridLocation && <span className="text-[9px] text-slate-500 truncate" title={c.gridLocation}>{c.gridLocation}</span>}
+                      {grp && (
+                        <span className="flex items-center gap-1 text-[9px] text-amber-200/90 truncate" title={`Grupo: ${grp}`}>
+                          <FolderTree className="w-2.5 h-2.5 shrink-0" /> <span className="truncate">{grp}</span>
+                        </span>
+                      )}
                     </div>
                   </button>
+                  </React.Fragment>
                 );
               })}
               {filtered.length > 600 && <div className="text-slate-500 p-2">Mostrando 600 de {filtered.length}. Usa los filtros.</div>}

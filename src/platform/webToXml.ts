@@ -182,6 +182,37 @@ function buildResult(doc: XMLDocument, r: ClashResult, db: DbComment[]): Element
   return cr;
 }
 
+/** Agrega un resultado respetando su grupo de Navisworks (<clashgroup>), creándolo si no existe. */
+function appendInGroup(doc: XMLDocument, wrap: Element, r: ClashResult, el: Element) {
+  const g = r.clashGroup?.trim();
+  if (!g) {
+    wrap.appendChild(el);
+    return;
+  }
+  let grp = Array.from(wrap.children).find((c) => c.tagName.toLowerCase() === 'clashgroup' && c.getAttribute('name') === g);
+  if (!grp) {
+    grp = doc.createElement('clashgroup');
+    grp.setAttribute('name', g);
+    grp.setAttribute('guid', groupGuid(g));
+    grp.setAttribute('status', r.status);
+    grp.appendChild(doc.createElement('clashresults'));
+    wrap.appendChild(grp);
+  }
+  const inner = Array.from(grp.children).find((c) => c.tagName.toLowerCase() === 'clashresults') ?? grp.appendChild(doc.createElement('clashresults'));
+  inner.appendChild(el);
+}
+
+/** GUID estable para un grupo a partir de su nombre. */
+function groupGuid(name: string) {
+  let h1 = 0x811c9dc5, h2 = 0x1234567;
+  for (let i = 0; i < name.length; i++) {
+    h1 = Math.imul(h1 ^ name.charCodeAt(i), 16777619);
+    h2 = Math.imul(h2 ^ name.charCodeAt(i), 2246822519);
+  }
+  const hex = ((h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0')).repeat(2);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
 function updateSummary(doc: XMLDocument, testEl: Element, results: ClashResult[]) {
   const s = Array.from(testEl.children).find((c) => c.tagName.toLowerCase() === 'summary') ?? testEl.insertBefore(doc.createElement('summary'), testEl.firstChild);
   const cnt = (st: ClashStatus) => String(results.filter((r) => r.status === st).length);
@@ -227,7 +258,7 @@ export function buildWebToXml(tests: ClashTest[], dbComments: DbComment[], sourc
         tEl.setAttribute('tolerance', String(t.tolerance ?? 0.001));
         tgt.appendChild(tEl);
       }
-      const resWrap = tEl.querySelector('clashresults') ?? tEl.appendChild(doc.createElement('clashresults'));
+      const resWrap = tEl.querySelector(':scope > clashresults') ?? tEl.appendChild(doc.createElement('clashresults'));
       const els = Array.from(tEl.querySelectorAll('clashresult'));
       const byGuid = new Map(els.map((e) => [(e.getAttribute('guid') || '').toLowerCase(), e]));
       const byName = new Map(els.map((e) => [e.getAttribute('name') || '', e]));
@@ -237,7 +268,7 @@ export function buildWebToXml(tests: ClashTest[], dbComments: DbComment[], sourc
           patchResult(doc, el, r, dbOf(r));
           matched++;
         } else {
-          resWrap.appendChild(buildResult(doc, r, dbOf(r)));
+          appendInGroup(doc, resWrap, r, buildResult(doc, r, dbOf(r)));
           added++;
         }
       }
@@ -270,7 +301,7 @@ export function buildWebToXml(tests: ClashTest[], dbComments: DbComment[], sourc
       tEl.appendChild(s);
       const rw = doc.createElement('clashresults');
       t.results.forEach((r) => {
-        rw.appendChild(buildResult(doc, r, dbOf(r)));
+        appendInGroup(doc, rw, r, buildResult(doc, r, dbOf(r)));
         added++;
       });
       tEl.appendChild(rw);
