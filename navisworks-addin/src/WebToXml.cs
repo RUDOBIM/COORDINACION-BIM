@@ -179,6 +179,7 @@ namespace BIMLoading.WebToXml
             Launch(picked);
         }
 
+#if BL_LINK
         /// <summary>Lista de proyectos de la plataforma. Devuelve el enlace, "" (abrir sin proyecto) o null (cancelar).</summary>
         private static string Ask(string current)
         {
@@ -203,7 +204,7 @@ namespace BIMLoading.WebToXml
             l.Text = "Modelo: " + model + "\nElige el proyecto de la plataforma de coordinación (doble clic para vincular):";
             ListView lv = new ListView();
             lv.SetBounds(16, 52, 588, 270);
-            lv.View = View.Details; lv.FullRowSelect = true; lv.MultiSelect = false; lv.HideSelection = false; lv.GridLines = true;
+            lv.View = System.Windows.Forms.View.Details; lv.FullRowSelect = true; lv.MultiSelect = false; lv.HideSelection = false; lv.GridLines = true;
             lv.Columns.Add("Proyecto", 260); lv.Columns.Add("Número", 140); lv.Columns.Add("Cliente", 165);
             foreach (Dictionary<string, object> p in list)
             {
@@ -235,6 +236,44 @@ namespace BIMLoading.WebToXml
             f.ShowDialog();
             return result;
         }
+#else
+        /// <summary>Respaldo sin enlace directo: pegar el enlace del proyecto.</summary>
+        private static string Ask(string current)
+        {
+            Form f = new Form();
+            f.Text = "BIM Loading · Vincular proyecto";
+            f.FormBorderStyle = FormBorderStyle.FixedDialog;
+            f.StartPosition = FormStartPosition.CenterScreen;
+            f.MinimizeBox = false; f.MaximizeBox = false;
+            f.ClientSize = new System.Drawing.Size(560, 170);
+            f.Font = new System.Drawing.Font("Segoe UI", 9f);
+            Label l = new Label();
+            l.SetBounds(16, 14, 528, 36);
+            l.Text = "Pega el enlace del proyecto (Plataforma › Mis proyectos › ⋮ › Editar datos y ubicación › Enlace para Navisworks):";
+            TextBox t = new TextBox();
+            t.SetBounds(16, 56, 528, 24);
+            t.Text = current ?? "";
+            Label err = new Label();
+            err.SetBounds(16, 84, 528, 20);
+            err.ForeColor = System.Drawing.Color.Firebrick;
+            Button ok = new Button(); ok.Text = "Vincular y abrir"; ok.SetBounds(16, 122, 150, 32);
+            Button home = new Button(); home.Text = "Abrir solo la plataforma"; home.SetBounds(176, 122, 190, 32);
+            Button cancel = new Button(); cancel.Text = "Cancelar"; cancel.SetBounds(444, 122, 100, 32);
+            string result = null;
+            ok.Click += delegate
+            {
+                string u = Normalize(t.Text);
+                if (u == null) { err.Text = "Pega el enlace del proyecto (debe contener #/p/…)."; return; }
+                result = u; f.Close();
+            };
+            home.Click += delegate { result = ""; f.Close(); };
+            cancel.Click += delegate { result = null; f.Close(); };
+            f.AcceptButton = ok; f.CancelButton = cancel;
+            f.Controls.AddRange(new Control[] { l, t, err, ok, home, cancel });
+            f.ShowDialog();
+            return result;
+        }
+#endif
     }
 
     [Plugin("WebToXml", "BIMLoading", DisplayName = "Web to XML", ToolTip = "Actualiza el Clash Detective con el XML «Web to XML» de la plataforma de coordinación BIM Loading")]
