@@ -334,6 +334,7 @@ namespace BIMLoading.WebToXml
         {
             public string ProjectId, ProjectName, Name, Notes;
             public List<ClashTest> Tests = new List<ClashTest>();
+            public Dictionary<ClashTest, string> As = new Dictionary<ClashTest, string>(); // test de Navisworks → test de la plataforma
             public int Images; // 0 todas, 1 solo New/Active, 2 ninguna
             public bool Glb;
             public double Cell = 0.01;
@@ -398,6 +399,7 @@ namespace BIMLoading.WebToXml
                             shots++;
                         }
                     }
+                    string asName; if (o.As.TryGetValue(row.Test, out asName)) d["testName"] = asName;
                     results.Add(d);
                     if (!prog.Update(0.45 * (i + 1) / Math.Max(1, rows.Count))) throw new OperationCanceledException();
                 }
@@ -442,7 +444,7 @@ namespace BIMLoading.WebToXml
                 foreach (ClashTest t in o.Tests)
                 {
                     Dictionary<string, object> m = new Dictionary<string, object>();
-                    m["name"] = t.DisplayName;
+                    string asT; m["name"] = o.As.TryGetValue(t, out asT) ? asT : t.DisplayName;
                     m["testType"] = t.TestType.ToString();
                     m["tolerance"] = Math.Round(t.Tolerance * scale, 6);
                     m["units"] = "m";
@@ -564,6 +566,56 @@ namespace BIMLoading.WebToXml
             CheckedListBox cl = new CheckedListBox(); cl.SetBounds(16, y, 528, 120); cl.CheckOnClick = true; y += 128;
             foreach (ClashTest t in tests) cl.Items.Add(t.DisplayName + "  (" + NavClash.Results(t).Count + ")", true);
 
+            // Agregar la ronda a un test que ya existe en la plataforma (p. ej. «Arquitectura vs Estructura»)
+            Label la = new Label(); la.SetBounds(16, y, 528, 18);
+            la.Text = "Agregar a test de la plataforma (elige un test de la lista de arriba):"; y += 20;
+            ComboBox ca = new ComboBox(); ca.DropDownStyle = ComboBoxStyle.DropDown; ca.SetBounds(16, y, 528, 24); y += 28;
+            Label lainfo = new Label(); lainfo.SetBounds(16, y, 528, 32); lainfo.ForeColor = System.Drawing.Color.DimGray; y += 36;
+            string[] asMap = new string[tests.Count];
+            Dictionary<string, int> known = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            const string NEW = "(test nuevo con el mismo nombre)";
+            bool busyCombo = false;
+            System.Action loadKnown = delegate
+            {
+                known = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                try { known = Api.TestNames(Api.Str(projects[cp.SelectedIndex], "id")); } catch { }
+                for (int i = 0; i < tests.Count; i++)
+                {
+                    string match = null;
+                    foreach (string k in known.Keys) if (string.Equals(k, tests[i].DisplayName.Trim(), StringComparison.OrdinalIgnoreCase)) match = k;
+                    asMap[i] = match;
+                }
+                busyCombo = true;
+                ca.Items.Clear();
+                ca.Items.Add(NEW);
+                foreach (KeyValuePair<string, int> kv in known) ca.Items.Add(kv.Key);
+                busyCombo = false;
+            };
+            System.Action showSel = delegate
+            {
+                int i = cl.SelectedIndex;
+                ca.Enabled = i >= 0;
+                busyCombo = true;
+                if (i < 0) { ca.Text = ""; lainfo.Text = "Selecciona un test de Clash Detective para elegir a qué test de la plataforma se agrega esta ronda."; busyCombo = false; return; }
+                ca.Text = asMap[i] ?? NEW;
+                busyCombo = false;
+                string target = asMap[i] ?? tests[i].DisplayName.Trim();
+                int c; known.TryGetValue(target, out c);
+                lainfo.Text = "«" + tests[i].DisplayName + "» → test «" + target + "»" + (c > 0 ? " · se agrega como una ronda más (ya tiene " + c + " ronda(s))." : " · test nuevo en la plataforma.");
+            };
+            ca.TextChanged += delegate
+            {
+                if (busyCombo || cl.SelectedIndex < 0) return;
+                string v = ca.Text.Trim();
+                asMap[cl.SelectedIndex] = v.Length == 0 || v == NEW ? null : v;
+                showSel();
+            };
+            cl.SelectedIndexChanged += delegate { showSel(); };
+            cp.SelectedIndexChanged += delegate { loadKnown(); showSel(); };
+            loadKnown();
+            if (tests.Count > 0) cl.SelectedIndex = 0;
+            showSel();
+
             Label li = new Label(); li.Text = "Capturas de cada interferencia"; li.SetBounds(16, y, 528, 18); y += 20;
             ComboBox ci = new ComboBox(); ci.DropDownStyle = ComboBoxStyle.DropDownList; ci.SetBounds(16, y, 528, 24); y += 32;
             ci.Items.AddRange(new object[] { "Todas (más lento)", "Solo las New / Active (recomendado)", "Ninguna" });
@@ -591,7 +643,14 @@ namespace BIMLoading.WebToXml
                 o.ProjectName = Api.Str(p, "name");
                 o.Name = tn.Text.Trim();
                 o.Notes = to.Text.Trim();
-                foreach (int i in cl.CheckedIndices) o.Tests.Add(tests[i]);
+                HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (int i in cl.CheckedIndices)
+                {
+                    string target = asMap[i] ?? tests[i].DisplayName;
+                    if (!used.Add(target.Trim())) { MessageBox.Show("Dos tests marcados van al mismo test de la plataforma («" + target + "»). Cada test solo puede recibir uno por ronda.", T); return; }
+                    o.Tests.Add(tests[i]);
+                    if (asMap[i] != null) o.As[tests[i]] = asMap[i];
+                }
                 o.Images = ci.SelectedIndex;
                 o.Glb = cg.Checked;
                 double[] cells = { 0, 0.01, 0.03, 0.1 };
@@ -602,7 +661,7 @@ namespace BIMLoading.WebToXml
             cancel.Click += delegate { f.Close(); };
             f.AcceptButton = ok; f.CancelButton = cancel;
             f.ClientSize = new System.Drawing.Size(560, y + 48);
-            f.Controls.AddRange(new Control[] { who, lp, cp, ln, tn, lo, to, lt, cl, li, ci, cg, cq, hint, ok, cancel });
+            f.Controls.AddRange(new Control[] { who, lp, cp, ln, tn, lo, to, lt, cl, la, ca, lainfo, li, ci, cg, cq, hint, ok, cancel });
             f.ShowDialog();
             return res;
         }

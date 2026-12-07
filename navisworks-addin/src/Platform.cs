@@ -157,6 +157,30 @@ namespace BIMLoading.WebToXml
         }
 
         /// <summary>Sube un archivo al almacenamiento del proyecto (bucket «models» o «clash-images»).</summary>
+        /// <summary>Tests ya publicados en el proyecto: nombre → cantidad de rondas en que aparece.</summary>
+        internal static Dictionary<string, int> TestNames(string projectId)
+        {
+            Dictionary<string, int> res = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            string tok = Token(true);
+            if (tok == null) return res;
+            HttpWebRequest rq = (HttpWebRequest)WebRequest.Create(Url + "/rest/v1/clash_tests?select=name,round_id&project_id=eq." + Uri.EscapeDataString(projectId) + "&order=sort_order&limit=5000");
+            rq.Method = "GET";
+            rq.Timeout = 60 * 1000;
+            rq.Headers["apikey"] = AnonKey;
+            rq.Headers["Authorization"] = "Bearer " + tok;
+            object o = Json().DeserializeObject(Read(rq, true));
+            object[] arr = o as object[];
+            if (arr == null) return res;
+            foreach (object it in arr)
+            {
+                Dictionary<string, object> d = it as Dictionary<string, object>;
+                string n = d != null ? (Str(d, "name") ?? "").Trim() : "";
+                if (n.Length == 0) continue;
+                int c; res.TryGetValue(n, out c); res[n] = c + 1;
+            }
+            return res;
+        }
+
         internal static void Upload(string bucket, string path, byte[] data, string contentType)
         {
             string tok = Token(true);
