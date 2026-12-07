@@ -281,21 +281,36 @@ namespace BIMLoading.WebToXml
         }
 
         /// <summary>Captura JPG de la vista actual (null si la API no la permite en esta versión).</summary>
+        internal static string SnapshotError;
+
+        /// <summary>Captura de la vista actual en JPG (w×h). 1) View.GenerateImage; 2) exportador de imagen de Navisworks (COM).</summary>
         internal static byte[] Snapshot(Document doc, int w, int h)
         {
-            object view = doc.ActiveView;
             System.Drawing.Bitmap bmp = null;
+            string err = null;
             try
             {
+                object view = doc.ActiveView;
                 Type styleT = typeof(Document).Assembly.GetType("Autodesk.Navisworks.Api.ImageGenerationStyle");
-                if (styleT != null)
+                if (view != null && styleT != null)
                 {
                     object style;
                     try { style = Enum.Parse(styleT, "ScenePlusOverlay"); } catch { style = Enum.Parse(styleT, "Scene"); }
-                    bmp = Invoke(view, "GenerateImage", style, w, h) as System.Drawing.Bitmap;
+                    MethodInfo gi = view.GetType().GetMethod("GenerateImage", new Type[] { styleT, typeof(int), typeof(int) });
+                    if (gi != null)
+                        try { bmp = gi.Invoke(view, new object[] { style, w, h }) as System.Drawing.Bitmap; }
+                        catch (Exception ex) { err = "GenerateImage: " + (ex.InnerException ?? ex).Message; }
+                    else err = "GenerateImage no disponible";
                 }
-                if (bmp == null) bmp = Invoke(view, "GenerateThumbnail", w, h) as System.Drawing.Bitmap;
-                if (bmp == null) return null;
+                if (bmp == null && view != null)
+                {
+                    MethodInfo gt = view.GetType().GetMethod("GenerateThumbnail", new Type[] { typeof(int), typeof(int) });
+                    if (gt != null)
+                        try { bmp = gt.Invoke(view, new object[] { w, h }) as System.Drawing.Bitmap; }
+                        catch (Exception ex) { err = (err != null ? err + " · " : "") + "GenerateThumbnail: " + (ex.InnerException ?? ex).Message; }
+                }
+                if (bmp == null) bmp = ComImage(w, h, ref err);
+                if (bmp == null) { SnapshotError = err ?? "sin imagen"; return null; }
                 using (MemoryStream ms = new MemoryStream())
                 {
                     System.Drawing.Imaging.ImageCodecInfo jpg = null;
@@ -307,8 +322,36 @@ namespace BIMLoading.WebToXml
                     return ms.ToArray();
                 }
             }
-            catch { return null; }
+            catch (Exception ex) { SnapshotError = ex.Message; return null; }
             finally { if (bmp != null) bmp.Dispose(); }
+        }
+
+        /// <summary>Respaldo: el exportador de imagen integrado de Navisworks («lcodpimage») y se ajusta a w×h.</summary>
+        private static System.Drawing.Bitmap ComImage(int w, int h, ref string err)
+        {
+            string tmp = Path.Combine(Path.GetTempPath(), "blg_captura_" + Guid.NewGuid().ToString("N") + ".png");
+            try
+            {
+                Autodesk.Navisworks.Api.Interop.ComApi.InwOpState10 state = Autodesk.Navisworks.Api.ComApi.ComApiBridge.State;
+                Autodesk.Navisworks.Api.Interop.ComApi.InwOaPropertyVec opts = state.GetIOPluginOptions("lcodpimage");
+                foreach (Autodesk.Navisworks.Api.Interop.ComApi.InwOaProperty opt in opts.Properties())
+                    if (opt.name == "export.image.format") opt.value = "lcodpexpng";
+                state.DriveIOPlugin("lcodpimage", tmp, opts);
+                if (!File.Exists(tmp)) { err = (err != null ? err + " · " : "") + "exportador de imagen sin archivo"; return null; }
+                System.Drawing.Bitmap res = new System.Drawing.Bitmap(w, h);
+                using (System.Drawing.Image src = System.Drawing.Image.FromFile(tmp))
+                using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(res))
+                {
+                    g.Clear(System.Drawing.Color.Black);
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    double k = Math.Min((double)w / src.Width, (double)h / src.Height);
+                    int dw = (int)(src.Width * k), dh = (int)(src.Height * k);
+                    g.DrawImage(src, (w - dw) / 2, (h - dh) / 2, dw, dh);
+                }
+                return res;
+            }
+            catch (Exception ex) { err = (err != null ? err + " · " : "") + "exportador de imagen: " + ex.Message; return null; }
+            finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
         }
 
         /// <summary>Todas las interferencias del modelo por llave y por «test / nombre».</summary>
@@ -375,6 +418,7 @@ namespace BIMLoading.WebToXml
                 double scale = UnitConversion.ScaleFactor(doc.Units, Units.Meters);
                 object grid = NavClash.ActiveGrid(doc);
                 string batch = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+                NavClash.SnapshotError = null;
                 List<NavClash.Row> rows = new List<NavClash.Row>();
                 foreach (ClashTest t in o.Tests) rows.AddRange(NavClash.Results(t));
 
@@ -479,7 +523,7 @@ namespace BIMLoading.WebToXml
                 sb.AppendLine("  · Nuevas: " + Api.Str(rc, "new_keys"));
                 sb.AppendLine("  · Persistentes (de rondas anteriores): " + Api.Str(rc, "persistent"));
                 sb.AppendLine("  · Reabiertas (estaban resueltas): " + Api.Str(rc, "reopened"));
-                sb.AppendLine("Capturas subidas: " + shots);
+                sb.AppendLine("Capturas subidas: " + shots + (shots == 0 && o.Images != 2 && NavClash.SnapshotError != null ? "  (no se pudo capturar: " + NavClash.SnapshotError + ")" : ""));
                 if (o.Glb)
                 {
                     sb.AppendLine("Modelo GLB: " + models.Count + " archivo(s)");
