@@ -97,6 +97,7 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   const viewerRef = useRef<Viewer3D | null>(null);
   const [models, setModels] = useState<LoadedModel[]>(() => sessionCache.get(roundId) ?? []);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [onlyClash, setOnlyClash] = useState(false); // mostrar solo los modelos que participan en las interferencias
   const [modelsMenu, setModelsMenu] = useState(false);
   const [allClashes, setAllClashes] = useState(false); // resaltar los elementos de todas las interferencias
   type ViewSel = 'esferas' | 'todos' | 'clashes' | 'calor' | 'general' | 'modeloClashes' | 'modeloAtenuado';
@@ -306,6 +307,23 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
       if (e) return e;
     }
     return undefined;
+  };
+
+  // ---------------- solo modelos en clash ----------------
+  /** Modelos de los elementos en conflicto: del clash seleccionado, o de las interferencias filtradas en la vista general. */
+  const clashModelIds = (list: ClashResult[]) => {
+    const ids = new Set<string>();
+    for (const c of list) {
+      const a = find(c.item1), b = find(c.item2);
+      if (a) ids.add(a.modelId);
+      if (b) ids.add(b.modelId);
+      if (ids.size === models.length) break;
+    }
+    return ids;
+  };
+  const applyVisibility = (h: Set<string>) => {
+    setHidden(h);
+    models.forEach((m) => viewerRef.current?.setModelVisible(m.id, !h.has(m.id)));
   };
 
   // ---------------- niveles, filtros, posiciones ----------------
@@ -739,6 +757,13 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     return [...m.values()].sort((x, y) => (x.key === '_none' ? 1 : y.key === '_none' ? -1 : y.count - x.count));
   }, [attrOf, clashes, level, levelOf]);
 
+  useEffect(() => {
+    if (!onlyClash || !models.length) return;
+    const ids = clashModelIds(selectedClash && !overview ? [selectedClash] : filtered);
+    if (!ids.size) return; // sin elementos encontrados: se dejan los modelos como están
+    applyVisibility(new Set(models.filter((m) => !ids.has(m.id)).map((m) => m.id)));
+  }, [onlyClash, selectedClash?.id, overview, filtered, models, index]);
+
   const btn = 'flex items-center gap-1 rounded px-2 py-1';
   const seg = 'flex items-center gap-1 rounded px-2.5 py-1 border font-semibold transition';
   const segOn = 'bg-slate-100 text-slate-900 border-white';
@@ -1028,6 +1053,19 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
         <button onClick={() => viewerRef.current?.fitAll()} className={`${btn} hover:bg-slate-700`} title="Ajustar a todo el modelo"><Maximize className="w-3.5 h-3.5" />{!compact && ' Ajustar'}</button>
         <label className="flex items-center gap-1" title="Atenuar modelo"><input type="checkbox" checked={ghost} onChange={(e) => { setGhost(e.target.checked); if (overview && allClashes && (viewSel === 'modeloClashes' || viewSel === 'modeloAtenuado' || viewSel === 'clashes' || viewSel === 'todos')) setViewSel(e.target.checked ? 'modeloAtenuado' : 'modeloClashes'); }} /> {compact ? 'Atenuar' : 'Atenuar modelo'}</label>
         <SectionTool sec={sec} setSec={setSec} compact={compact} />
+        {models.length > 1 && (
+          <button
+            onClick={() => {
+              const on = !onlyClash;
+              setOnlyClash(on);
+              if (!on) applyVisibility(new Set()); // apagar: se prenden todos los modelos
+            }}
+            className={`${seg} ${onlyClash ? 'bg-emerald-500 text-white border-emerald-400' : segOff}`}
+            title={onlyClash ? 'Prender todos los modelos' : 'Dejar prendidos solo los modelos que tienen elementos en las interferencias (del clash seleccionado o de las filtradas)'}
+          >
+            <Layers className="w-3.5 h-3.5" /> {compact ? (onlyClash ? 'Clash' : 'Todos') : onlyClash ? 'Solo modelos en clash' : 'Todos los modelos'}
+          </button>
+        )}
         {models.length > 0 && (
           <div className="relative ml-auto" ref={modelsMenuRef}>
             <button onClick={() => setModelsMenu(!modelsMenu)} className={`${seg} ${modelsMenu ? segOn : segOff}`} title="Modelos que integran el proyecto (mostrar, ocultar o quitar)">
