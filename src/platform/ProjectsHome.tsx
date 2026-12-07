@@ -295,10 +295,10 @@ export function ProjectsHome({ session }: { session: Session }) {
                             <div className="relative inline-block" onClick={(e) => e.stopPropagation()}>
                               <button onClick={() => { setShowCols(false); setShowFilter(false); setMenu(menu === p.id ? null : p.id); }} className="p-1 rounded hover:bg-slate-200"><MoreVertical className="w-4 h-4 text-slate-500" /></button>
                               {menu === p.id && (
-                                <div className="absolute right-0 mt-1 w-56 bg-white rounded-lg shadow-xl border py-1 z-40 text-left whitespace-nowrap text-xs">
-                                  <button onClick={() => openProject(p)} className="w-full text-left px-3 py-1.5 hover:bg-slate-50">Abrir proyecto</button>
-                                  <button onClick={() => { setMenu(null); setEditing(p); }} className="w-full text-left px-3 py-1.5 hover:bg-slate-50">Editar datos y ubicación</button>
-                                  {p.lat != null && <button onClick={() => { setMenu(null); setSelected(p.id); }} className="w-full text-left px-3 py-1.5 hover:bg-slate-50">Ver en el mapa</button>}
+                                <div className="absolute right-0 top-full mt-1 w-56 flex flex-col bg-white rounded-lg shadow-xl border py-1 z-40 text-left whitespace-nowrap text-xs">
+                                  <button onClick={() => openProject(p)} className="block w-full text-left px-3 py-2 hover:bg-slate-50">Abrir proyecto</button>
+                                  <button onClick={() => { setMenu(null); setEditing(p); }} className="block w-full text-left px-3 py-2 hover:bg-slate-50 border-t">Editar datos y ubicación</button>
+                                  {p.lat != null && <button onClick={() => { setMenu(null); setSelected(p.id); }} className="block w-full text-left px-3 py-2 hover:bg-slate-50 border-t">Ver en el mapa</button>}
                                 </div>
                               )}
                             </div>
