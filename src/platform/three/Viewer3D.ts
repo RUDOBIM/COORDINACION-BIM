@@ -62,6 +62,12 @@ export class Viewer3D {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(this.renderer.domElement);
     this.renderer.domElement.style.display = 'block';
+    // el botón de la rueda es paneo: evita el desplazamiento automático del navegador (mueve toda la página)
+    const noAutoScroll = (e: MouseEvent) => {
+      if (e.button === 1) e.preventDefault();
+    };
+    this.renderer.domElement.addEventListener('mousedown', noAutoScroll);
+    this.renderer.domElement.addEventListener('auxclick', noAutoScroll);
     this.scene.background = new THREE.Color('#e8edf3');
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.05, 50000);
     this.camera.position.set(30, 25, 30);
