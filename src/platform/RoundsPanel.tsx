@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useProject } from './ProjectShell';
-import { CLOUD_LIMIT, deleteRound, loadRoundTests, MODEL_FILE_RE, replaceRoundReport, saveRound, saveRoundXmlSources, setRoundModels, uploadRoundModels, VIEWABLE_RE } from './api';
+import { CLOUD_LIMIT, deleteRound, recoverRoundGroups, loadRoundTests, MODEL_FILE_RE, replaceRoundReport, saveRound, saveRoundXmlSources, setRoundModels, uploadRoundModels, VIEWABLE_RE } from './api';
 import { guessDiscipline } from './clashKey';
 import { ArchiveCard, useArchive } from './ArchiveCard';
 import { ensurePermission, roundFolderName, safeName, writeRoundArchive } from './archive';
@@ -10,7 +10,7 @@ import { applyImagesToTests, buildImageMap, type ImageMap } from '../utils/image
 import type { ClashTest } from '../types';
 import { Button, Card, Empty, Field, inputCls, Modal, Progress } from './ui';
 import { navigate } from './PlatformApp';
-import { FileCode2, FolderOpen, Layers, Plus, Search, Trash2, Upload, Cloud, Box, Image as ImageIcon } from 'lucide-react';
+import { FileCode2, FolderOpen, FolderTree, Layers, Plus, Search, Trash2, Upload, Cloud, Box, Image as ImageIcon } from 'lucide-react';
 import { resolveClashImage } from '../utils/imageMatcher';
 import { supabase } from './supabase';
 import { fetchAll } from './api';
@@ -18,6 +18,7 @@ import type { RoundModel } from './types';
 
 export function RoundsPanel() {
   const { project, rounds, reloadRounds, canCoordinate, toast } = useProject();
+  const [groupsBusy, setGroupsBusy] = useState('');
   const [open, setOpen] = useState(false);
   const archive = useArchive();
   const [exporting, setExporting] = useState<{ id: string; msg: string } | null>(null);
@@ -123,6 +124,30 @@ export function RoundsPanel() {
                       {canCoordinate && (
                         <Button size="sm" variant="outline" className="mr-1" title="Sustituir el reporte XML (y sus imágenes) de esta ronda" onClick={() => setXmlFor(r)}>
                           <FileCode2 className="w-3.5 h-3.5 text-blue-600" /> XML
+                        </Button>
+                      )}
+                      {canCoordinate && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="mr-1"
+                          disabled={groupsBusy === r.id}
+                          title="Recuperar los grupos de Navisworks (clash groups) desde el XML original guardado de esta ronda"
+                          onClick={async () => {
+                            setGroupsBusy(r.id);
+                            try {
+                              const res = await recoverRoundGroups(project.id, r.id);
+                              if (!res.files) toast.err('Esta ronda no tiene XML original guardado. Usa «XML» para volver a cargarlo.');
+                              else if (!res.groups) toast.ok(`El XML de R${r.number} no tiene grupos de Navisworks.`);
+                              else toast.ok(`R${r.number}: ${res.groups} grupo(s) recuperado(s) en ${res.updated.toLocaleString('es-MX')} interferencias.`);
+                            } catch (e) {
+                              toast.err(e);
+                            } finally {
+                              setGroupsBusy('');
+                            }
+                          }}
+                        >
+                          <FolderTree className="w-3.5 h-3.5 text-amber-600" /> {groupsBusy === r.id ? 'Leyendo…' : 'Grupos'}
                         </Button>
                       )}
                       {canCoordinate && (

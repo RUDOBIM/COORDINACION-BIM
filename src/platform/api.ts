@@ -347,6 +347,43 @@ export async function loadRoundXmlSources(projectId: string, roundId: string): P
   return out;
 }
 
+/**
+ * Recupera los grupos de Navisworks (<clashgroup>) desde los XML originales guardados de la ronda y los
+ * guarda en cada interferencia. Para rondas cargadas antes de que la plataforma leyera los grupos.
+ */
+export async function recoverRoundGroups(projectId: string, roundId: string, onProgress?: (m: string) => void) {
+  onProgress?.('Leyendo los XML guardados…');
+  const files = await loadRoundXmlSources(projectId, roundId);
+  if (!files.length) return { files: 0, groups: 0, updated: 0 };
+  const map: Record<string, string> = {};
+  const names = new Set<string>();
+  const dec = (t: string) => t.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  for (const f of files) {
+    const re = /<clashgroup\b([^>]*)>([\s\S]*?)<\/clashgroup>/gi;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(f.text))) {
+      const nm = /\bname="([^"]*)"/i.exec(m[1])?.[1];
+      if (!nm) continue;
+      const g = dec(nm);
+      names.add(g);
+      const rr = /<clashresult\b[^>]*\bguid="([^"]+)"/gi;
+      let k: RegExpExecArray | null;
+      while ((k = rr.exec(m[2]))) map[k[1]] = g;
+    }
+  }
+  const keys = Object.keys(map);
+  let updated = 0;
+  for (let i = 0; i < keys.length; i += 2000) {
+    const part: Record<string, string> = {};
+    keys.slice(i, i + 2000).forEach((k) => (part[k] = map[k]));
+    onProgress?.(`Guardando grupos… ${Math.min(i + 2000, keys.length)} de ${keys.length}`);
+    const { data, error } = await supabase.rpc('set_clash_groups', { p_round: roundId, p_map: part });
+    fail(error);
+    updated += (data as number) ?? 0;
+  }
+  return { files: files.length, groups: names.size, updated };
+}
+
 /** Deja Asignaciones y Clash Detective con la misma información (estatus, responsable, fecha). */
 export async function syncRoundTracking(roundId: string) {
   const { error } = await supabase.rpc('sync_round_tracking', { rid: roundId });
