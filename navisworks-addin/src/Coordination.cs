@@ -337,6 +337,8 @@ namespace BIMLoading.WebToXml
             public Dictionary<ClashTest, string> As = new Dictionary<ClashTest, string>(); // test de Navisworks → test de la plataforma
             public int Images; // 0 todas, 1 solo New/Active, 2 ninguna
             public bool Glb;
+            public List<ModelItem> Roots; // null = todos
+            public bool Separate;
             public double Cell = 0.01;
         }
 
@@ -414,7 +416,7 @@ namespace BIMLoading.WebToXml
                     Directory.CreateDirectory(tmpDir);
                     string stem = string.IsNullOrEmpty(doc.FileName) ? "Modelo" : Path.GetFileNameWithoutExtension(doc.FileName);
                     stem = Safe(stem);
-                    List<string> files = ExportGlbPlugin.ExportForPublish(doc, Path.Combine(tmpDir, stem + ".glb"), o.Cell, prog, out glbReport);
+                    List<string> files = ExportGlbPlugin.ExportForPublish(doc, Path.Combine(tmpDir, stem + ".glb"), o.Cell, o.Roots, o.Separate, prog, out glbReport);
                     if (files == null) throw new OperationCanceledException();
                     foreach (string f in files)
                     {
@@ -625,7 +627,18 @@ namespace BIMLoading.WebToXml
             ComboBox cq = new ComboBox(); cq.DropDownStyle = ComboBoxStyle.DropDownList; cq.SetBounds(36, y, 508, 24); y += 36;
             cq.Items.AddRange(new object[] { "Exacta", "Media (1 cm, recomendada)", "Ligera (3 cm)", "Muy ligera (10 cm)" });
             cq.SelectedIndex = 1;
-            cg.CheckedChanged += delegate { cq.Enabled = cg.Checked; };
+            Label lm = new Label(); lm.Text = "Modelos a exportar"; lm.SetBounds(36, y, 508, 18); y += 20;
+            int nModels = 0;
+            foreach (ModelItem r in doc.Models.RootItems) nModels++;
+            int lh = Math.Min(120, Math.Max(40, nModels * 17 + 6));
+            CheckedListBox cml; RadioButton mTog, mSep;
+            ExportGlbPlugin.ModelPicker(doc, f, 36, y, 508, lh, out cml, out mTog, out mSep);
+            y += lh + 32;
+            cg.CheckedChanged += delegate
+            {
+                cq.Enabled = cg.Checked; cml.Enabled = cg.Checked;
+                bool two = cg.Checked && cml.CheckedItems.Count >= 2; mTog.Enabled = two; mSep.Enabled = two;
+            };
 
             Label hint = new Label(); hint.SetBounds(16, y, 528, 34); hint.ForeColor = System.Drawing.Color.DimGray;
             hint.Text = "Lo OCULTO en Navisworks no se exporta al GLB. Durante la publicación Navisworks mostrará cada clash para tomar su captura."; y += 40;
@@ -653,6 +666,13 @@ namespace BIMLoading.WebToXml
                 }
                 o.Images = ci.SelectedIndex;
                 o.Glb = cg.Checked;
+                if (o.Glb)
+                {
+                    List<ModelItem> chosen = ExportGlbPlugin.CheckedRoots(doc, cml);
+                    if (chosen.Count == 0) { MessageBox.Show("Marca al menos un modelo para el GLB (o desmarca «Exportar y subir el modelo GLB»).", T); return; }
+                    o.Separate = chosen.Count >= 2 && mSep.Checked;
+                    o.Roots = chosen.Count < nModels || o.Separate ? chosen : null;
+                }
                 double[] cells = { 0, 0.01, 0.03, 0.1 };
                 o.Cell = cells[cq.SelectedIndex];
                 res = o;
@@ -661,7 +681,7 @@ namespace BIMLoading.WebToXml
             cancel.Click += delegate { f.Close(); };
             f.AcceptButton = ok; f.CancelButton = cancel;
             f.ClientSize = new System.Drawing.Size(560, y + 48);
-            f.Controls.AddRange(new Control[] { who, lp, cp, ln, tn, lo, to, lt, cl, la, ca, lainfo, li, ci, cg, cq, hint, ok, cancel });
+            f.Controls.AddRange(new Control[] { who, lp, cp, ln, tn, lo, to, lt, cl, la, ca, lainfo, li, ci, cg, cq, lm, hint, ok, cancel });
             f.ShowDialog();
             return res;
         }

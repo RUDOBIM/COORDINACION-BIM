@@ -389,6 +389,8 @@ namespace BIMLoading.WebToXml
             }
             string outPath;
             bool onlySel = false;
+            List<ModelItem> roots = null;   // null = todos los modelos
+            bool separate = false;
             double cell = 0.01; // simplificación: tamaño de celda en m (0 = exacta)
             if (silent)
             {
@@ -398,7 +400,16 @@ namespace BIMLoading.WebToXml
             else
             {
                 int selCount = doc.CurrentSelection.SelectedItems.Count;
-                if (!AskOptions(selCount, out onlySel, out cell)) return 0;
+                if (!AskOptions(doc, selCount, out onlySel, out cell, out roots, out separate)) return 0;
+                if (separate)
+                {
+                    FolderBrowserDialog fb = new FolderBrowserDialog();
+                    fb.Description = "Carpeta donde se guardará un GLB por cada modelo";
+                    if (!string.IsNullOrEmpty(doc.FileName)) fb.SelectedPath = Path.GetDirectoryName(doc.FileName);
+                    if (fb.ShowDialog() != DialogResult.OK) return 0;
+                    outPath = fb.SelectedPath;
+                    goto ready;
+                }
                 SaveFileDialog dlg = new SaveFileDialog();
                 dlg.Title = "Exportar GLB para la plataforma de coordinación";
                 dlg.Filter = "Modelo GLB (*.glb)|*.glb";
@@ -408,6 +419,7 @@ namespace BIMLoading.WebToXml
                 if (dlg.ShowDialog() != DialogResult.OK) return 0;
                 outPath = dlg.FileName;
             }
+        ready:
             Cell = cell;
 
             DateTime t0 = DateTime.Now;
@@ -415,7 +427,21 @@ namespace BIMLoading.WebToXml
             string report;
             try
             {
-                report = Export(doc, outPath, onlySel, prog);
+                if (separate)
+                {
+                    StringBuilder all = new StringBuilder();
+                    for (int i = 0; i < roots.Count; i++)
+                    {
+                        string file = Path.Combine(outPath, SafeName(roots[i].DisplayName) + ".glb");
+                        prog.Update(0);
+                        string r1 = Export(doc, file, false, new List<ModelItem> { roots[i] }, prog);
+                        if (r1 == null) { report = null; goto done; }
+                        all.Append("━━ Modelo " + (i + 1) + " de " + roots.Count + ": " + roots[i].DisplayName + "\n").Append(r1).Append("\n\n");
+                    }
+                    report = all.ToString().TrimEnd();
+                }
+                else report = Export(doc, outPath, onlySel, roots, prog);
+            done:;
             }
             catch (Exception ex)
             {
@@ -437,8 +463,30 @@ namespace BIMLoading.WebToXml
         /// generados (uno, o varias «_parteN» si el modelo es muy grande); null si se canceló.</summary>
         internal static List<string> ExportForPublish(Document doc, string outPath, double cell, Progress prog, out string report)
         {
+            return ExportForPublish(doc, outPath, cell, null, false, prog, out report);
+        }
+
+        /// <summary>Igual, con los modelos elegidos (null = todos) juntos en un GLB o uno por modelo.</summary>
+        internal static List<string> ExportForPublish(Document doc, string outPath, double cell, List<ModelItem> roots, bool separate, Progress prog, out string report)
+        {
             Cell = cell; Trace = null;
-            report = Export(doc, outPath, false, prog);
+            if (separate && roots != null && roots.Count > 1)
+            {
+                List<string> all = new List<string>();
+                StringBuilder rep = new StringBuilder();
+                string dir0 = Path.GetDirectoryName(outPath);
+                foreach (ModelItem r in roots)
+                {
+                    string one;
+                    List<string> f1 = ExportForPublish(doc, Path.Combine(dir0, SafeName(r.DisplayName) + ".glb"), cell, new List<ModelItem> { r }, false, prog, out one);
+                    if (f1 == null) { report = null; return null; }
+                    all.AddRange(f1);
+                    rep.Append(r.DisplayName).Append(": ").Append(one).Append("\n");
+                }
+                report = rep.ToString();
+                return all;
+            }
+            report = Export(doc, outPath, false, roots, prog);
             if (report == null) return null;
             List<string> files = new List<string>();
             if (File.Exists(outPath)) files.Add(outPath);
@@ -447,37 +495,90 @@ namespace BIMLoading.WebToXml
             return files;
         }
 
+        internal static string SafeName(string s)
+        {
+            string n = Path.GetFileNameWithoutExtension(s ?? "Modelo");
+            StringBuilder b = new StringBuilder();
+            foreach (char c in n) b.Append(Array.IndexOf(Path.GetInvalidFileNameChars(), c) >= 0 ? '_' : c);
+            string r = b.ToString().Trim();
+            return r.Length == 0 ? "Modelo" : r;
+        }
+
+        /// <summary>Lista de modelos (archivos cargados en Navisworks) con casillas y la opción juntos / por separado.</summary>
+        internal static void ModelPicker(Document doc, Control parent, int x, int y, int w, int h, out CheckedListBox list, out RadioButton together, out RadioButton apart)
+        {
+            CheckedListBox cl = new CheckedListBox(); cl.SetBounds(x, y, w, h); cl.CheckOnClick = true;
+            foreach (ModelItem r in doc.Models.RootItems) cl.Items.Add(r.DisplayName, true);
+            RadioButton rt = new RadioButton(); rt.Text = "Juntos en un solo GLB"; rt.SetBounds(x, y + h + 4, 200, 22); rt.Checked = true;
+            RadioButton ra = new RadioButton(); ra.Text = "Por separado (un GLB por modelo)"; ra.SetBounds(x + 210, y + h + 4, w - 210, 22);
+            EventHandler upd = delegate { bool two = cl.CheckedItems.Count >= 2; rt.Enabled = two; ra.Enabled = two; };
+            cl.ItemCheck += delegate { cl.BeginInvoke((MethodInvoker)delegate { upd(null, null); }); };
+            parent.Controls.AddRange(new Control[] { cl, rt, ra });
+            upd(null, null);
+            list = cl; together = rt; apart = ra;
+        }
+
+        internal static List<ModelItem> CheckedRoots(Document doc, CheckedListBox cl)
+        {
+            List<ModelItem> all = new List<ModelItem>();
+            foreach (ModelItem r in doc.Models.RootItems) all.Add(r);
+            List<ModelItem> res = new List<ModelItem>();
+            foreach (int i in cl.CheckedIndices) if (i < all.Count) res.Add(all[i]);
+            return res;
+        }
+
         private static double Cell = 0.01;
         private static bool Quant = true;
         private static long OptTris;
 
-        /// <summary>Ventana de opciones: alcance y calidad (simplificación).</summary>
-        private static bool AskOptions(int selCount, out bool onlySel, out double cell)
+        /// <summary>Ventana de opciones: modelos, alcance y calidad (simplificación).</summary>
+        private static bool AskOptions(Document doc, int selCount, out bool onlySel, out double cell, out List<ModelItem> roots, out bool separate)
         {
+            int nModels = 0;
+            foreach (ModelItem r in doc.Models.RootItems) nModels++;
+            int lh = Math.Min(160, Math.Max(44, nModels * 17 + 6));
             Form f = new Form();
             f.Text = "BIM Loading · Exportar GLB";
             f.FormBorderStyle = FormBorderStyle.FixedDialog; f.StartPosition = FormStartPosition.CenterScreen;
             f.MinimizeBox = false; f.MaximizeBox = false;
-            f.ClientSize = new System.Drawing.Size(470, 300);
             f.Font = new System.Drawing.Font("Segoe UI", 9f);
-            GroupBox g1 = new GroupBox(); g1.Text = "Qué exportar"; g1.SetBounds(12, 10, 446, 74);
-            RadioButton rAll = new RadioButton(); rAll.Text = "Todo el modelo visible (lo oculto no se exporta)"; rAll.SetBounds(12, 20, 420, 22); rAll.Checked = true;
-            RadioButton rSel = new RadioButton(); rSel.Text = "Solo la selección (" + selCount + " elemento(s))"; rSel.SetBounds(12, 44, 420, 22); rSel.Enabled = selCount > 0;
+            GroupBox g1 = new GroupBox(); g1.Text = "Qué exportar"; g1.SetBounds(12, 10, 446, 104 + lh);
+            RadioButton rAll = new RadioButton(); rAll.Text = "Modelos (lo oculto no se exporta):"; rAll.SetBounds(12, 20, 420, 22); rAll.Checked = true;
+            CheckedListBox cl; RadioButton rTog, rSep;
+            ModelPicker(doc, g1, 30, 44, 400, lh, out cl, out rTog, out rSep);
+            RadioButton rSel = new RadioButton(); rSel.Text = "Solo la selección (" + selCount + " elemento(s))"; rSel.SetBounds(12, 74 + lh, 420, 22); rSel.Enabled = selCount > 0;
             g1.Controls.AddRange(new Control[] { rAll, rSel });
-            GroupBox g2 = new GroupBox(); g2.Text = "Calidad (tamaño del archivo)"; g2.SetBounds(12, 92, 446, 150);
+            EventHandler mode = delegate { bool m = rAll.Checked; cl.Enabled = m; if (!m) { rTog.Enabled = false; rSep.Enabled = false; } else { bool two = cl.CheckedItems.Count >= 2; rTog.Enabled = two; rSep.Enabled = two; } };
+            rAll.CheckedChanged += mode; rSel.CheckedChanged += mode;
+            int dy = g1.Bottom - 84;
+            GroupBox g2 = new GroupBox(); g2.Text = "Calidad (tamaño del archivo)"; g2.SetBounds(12, 92 + dy, 446, 150);
             RadioButton q0 = new RadioButton(); q0.Text = "Exacta — geometría completa (archivo más pesado)"; q0.SetBounds(12, 20, 420, 22);
             RadioButton q1 = new RadioButton(); q1.Text = "Media — simplifica detalles menores de 1 cm (recomendada)"; q1.SetBounds(12, 44, 420, 22); q1.Checked = true;
             RadioButton q2 = new RadioButton(); q2.Text = "Ligera — simplifica detalles menores de 3 cm"; q2.SetBounds(12, 68, 420, 22);
             RadioButton q3 = new RadioButton(); q3.Text = "Muy ligera — simplifica detalles menores de 10 cm"; q3.SetBounds(12, 92, 420, 22);
             Label note = new Label(); note.Text = "Tornillos, roscas, perfiles curvos y lámina se reducen; las cajas y muros quedan exactos."; note.SetBounds(12, 118, 425, 22); note.ForeColor = System.Drawing.Color.DimGray;
             g2.Controls.AddRange(new Control[] { q0, q1, q2, q3, note });
-            Button ok = new Button(); ok.Text = "Exportar…"; ok.SetBounds(250, 256, 100, 30); ok.DialogResult = DialogResult.OK;
-            Button cancel = new Button(); cancel.Text = "Cancelar"; cancel.SetBounds(358, 256, 100, 30); cancel.DialogResult = DialogResult.Cancel;
+            Button ok = new Button(); ok.Text = "Exportar…"; ok.SetBounds(250, 256 + dy, 100, 30);
+            Button cancel = new Button(); cancel.Text = "Cancelar"; cancel.SetBounds(358, 256 + dy, 100, 30); cancel.DialogResult = DialogResult.Cancel;
+            ok.Click += delegate
+            {
+                if (rAll.Checked && cl.CheckedItems.Count == 0) { MessageBox.Show("Marca al menos un modelo.", f.Text); return; }
+                f.DialogResult = DialogResult.OK;
+            };
+            f.ClientSize = new System.Drawing.Size(470, 300 + dy);
             f.AcceptButton = ok; f.CancelButton = cancel;
             f.Controls.AddRange(new Control[] { g1, g2, ok, cancel });
             bool res = f.ShowDialog() == DialogResult.OK;
             onlySel = rSel.Checked;
             cell = q0.Checked ? 0 : q1.Checked ? 0.01 : q2.Checked ? 0.03 : 0.10;
+            roots = null; separate = false;
+            if (!onlySel)
+            {
+                List<ModelItem> chosen = CheckedRoots(doc, cl);
+                if (chosen.Count < nModels) roots = chosen;
+                separate = chosen.Count >= 2 && rSep.Checked;
+                if (separate) roots = chosen;
+            }
             return res;
         }
 
@@ -522,7 +623,7 @@ namespace BIMLoading.WebToXml
         }
 
         private static string Trace;
-        private static string Export(Document doc, string outPath, bool onlySel, Progress prog)
+        private static string Export(Document doc, string outPath, bool onlySel, List<ModelItem> roots, Progress prog)
         {
             if (Trace != null) File.AppendAllText(Trace, DateTime.Now.ToString("HH:mm:ss") + " inicio\r\n");
             double scale = UnitConversion.ScaleFactor(doc.Units, Units.Meters);
@@ -552,7 +653,7 @@ namespace BIMLoading.WebToXml
                 }
             }
             else
-                foreach (ModelItem r in doc.Models.RootItems)
+                foreach (ModelItem r in (roots != null ? (IEnumerable<ModelItem>)roots : doc.Models.RootItems))
                 {
                     x.Source = r.DisplayName;
                     Walk(r, null, x);
