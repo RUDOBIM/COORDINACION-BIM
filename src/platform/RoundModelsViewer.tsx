@@ -319,9 +319,13 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     return map;
   }, [models, models.map((m) => m.transform?.scale).join()]);
 
+  /** Puntos que vienen del punto de choque de Navisworks (no estimados): con ellos se valida la cercanía. */
+  const posFromPoint = useMemo(() => new Set<THREE.Vector3>(), []);
   const find = (it?: ClashItem, near?: THREE.Vector3) => {
+    // con punto de choque de Navisworks, el elemento debe estar a menos de 1.5 m de él
+    const strict = near && posFromPoint.has(near) ? 1.5 : undefined;
     for (const k of itemKeys(it)) {
-      const e = pickElement(index.get(k), models, it, near);
+      const e = pickElement(index.get(k), models, it, near, strict);
       if (e) return e;
     }
     return undefined;
@@ -373,8 +377,13 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
 
   const posOf = useMemo(() => {
     const m = new Map<string, THREE.Vector3>();
+    posFromPoint.clear();
     clashes.forEach((c) => {
-      if (c.clashPoint) m.set(c.id, nwToScene({ x: c.clashPoint.x * factor, y: c.clashPoint.y * factor, z: c.clashPoint.z * factor }).add(calibration));
+      if (c.clashPoint) {
+        const v = nwToScene({ x: c.clashPoint.x * factor, y: c.clashPoint.y * factor, z: c.clashPoint.z * factor }).add(calibration);
+        posFromPoint.add(v);
+        m.set(c.id, v);
+      }
       else {
         const a = find(c.item1), b = find(c.item2);
         if (a || b) {

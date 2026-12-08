@@ -85,35 +85,41 @@ export function pickElement(
   cands: LoadedElement[] | undefined,
   models: LoadedModel[],
   it?: ClashItem,
-  near?: THREE.Vector3
+  near?: THREE.Vector3,
+  maxDist?: number
 ): LoadedElement | undefined {
   if (!cands?.length) return undefined;
-  if (cands.length === 1) return cands[0];
+  let list = cands;
+  // 1) archivo de origen (NWC): si ese modelo está cargado, solo se acepta un elemento de ESE modelo.
+  //    Así un Element ID repetido en otro archivo (otra disciplina) no se pinta por error.
   const src = sourceFile(it);
   if (src && !/navisnewclash/.test(norm((it?.path ?? [])[0] ?? ''))) {
-    const byModel = new Map(models.map((m) => [m.id, norm(m.name)]));
-    const hit = cands.find((e) => {
-      const mn = byModel.get(e.modelId) ?? '';
-      return mn && (mn === src || mn.includes(src) || src.includes(mn));
-    });
-    if (hit) return hit;
+    const match = (mn: string) => !!mn && (mn === src || mn.includes(src) || src.includes(mn));
+    const own = models.filter((m) => match(norm(m.name)));
+    if (own.length) {
+      const ids = new Set(own.map((m) => m.id));
+      list = list.filter((e) => ids.has(e.modelId));
+      if (!list.length) return undefined; // el elemento no está en su modelo (p. ej. se borró): no se inventa otro
+    }
   }
-  // el más cercano al punto de choque (o al otro elemento de la interferencia)
+  // 2) punto de choque: el elemento debe tocarlo (con margen); el más cercano entre varios
   if (near) {
-    let best = cands[0], bd = Infinity;
-    for (const e of cands) {
+    let best: LoadedElement | undefined, bd = Infinity;
+    for (const e of list) {
       const d = e.box.isEmpty() ? Infinity : e.box.distanceToPoint(near);
       if (d < bd) (bd = d), (best = e);
     }
-    if (bd < Infinity) return best;
+    if (maxDist != null && bd > maxDist) return undefined; // el único con ese ID está lejos: es de otro archivo
+    if (best && bd < Infinity) return best;
   }
-  // por nombre del elemento (p. ej. «Rectangular Duct»)
+  if (list.length === 1) return list[0];
+  // 3) por nombre del elemento (p. ej. «Rectangular Duct»)
   const nm = (it?.itemName ?? '').toLowerCase();
   if (nm) {
-    const hit = cands.find((e) => (e.name ?? '').toLowerCase().includes(nm) || (e.category ?? '').toLowerCase().includes(nm));
+    const hit = list.find((e) => (e.name ?? '').toLowerCase().includes(nm) || (e.category ?? '').toLowerCase().includes(nm));
     if (hit) return hit;
   }
-  return cands[0];
+  return list[0];
 }
 
 export function findElement(models: LoadedModel[], it?: ClashItem, near?: THREE.Vector3): LoadedElement | undefined {
