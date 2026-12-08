@@ -136,17 +136,9 @@ export function RoundsPanel() {
   const syncOf = (r: Round, test?: string) =>
     syncs.find((q) => q.round_id === r.id && (!test || !q.test_name || q.test_name.toLowerCase() === test.toLowerCase()));
   const fmt = (d: string) => new Date(d).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' });
-  const requestSync = async (r: Round, test?: string) => {
-    const pend = syncs.find((q) => q.round_id === r.id && q.direction === 'to_navisworks' && !q.applied_at && (q.test_name ?? '') === (test ?? ''));
-    if (pend) return toast.ok('Ya hay una sincronización pendiente para esta ronda: Navisworks la aplicará en cuanto tenga abierto el «Panel en vivo» o pulse «Sincronizar».');
-    if (
-      !confirm(
-        `¿Sincronizar R${r.number}${test ? ` · ${test}` : ' (todos sus tests)'} hacia Navisworks?\n\n` +
-          'Se enviará lo de la plataforma: Status, Assigned To, Priority, Description, Approved By / Date Approved, Resolved By / Date Resolved y los comentarios nuevos.\n\n' +
-          'Navisworks lo aplica en Clash Detective en cuanto tenga el proyecto vinculado con el «Panel en vivo» abierto (o al pulsar «Sincronizar» allá).'
-      )
-    )
-      return;
+  const [syncFor, setSyncFor] = useState<{ round: Round; test?: string } | null>(null);
+  const requestSync = (r: Round, test?: string) => setSyncFor({ round: r, test });
+  const sendSync = async (r: Round, test?: string) => {
     const { data: u } = await supabase.auth.getUser();
     const { error } = await supabase.from('sync_requests').insert({
       project_id: project.id,
@@ -157,7 +149,11 @@ export function RoundsPanel() {
     });
     if (error) return toast.err(error);
     await loadSyncs();
-    toast.ok(`Sincronización enviada a Navisworks · R${r.number}${test ? ` · ${test}` : ''}.`);
+  };
+  const cancelSync = async (id: string) => {
+    const { error } = await supabase.from('sync_requests').delete().eq('id', id).is('applied_at', null);
+    if (error) return toast.err(error);
+    await loadSyncs();
   };
 
   const actionsFor = (r: Round, test?: string) => (
@@ -289,7 +285,7 @@ export function RoundsPanel() {
             <div className="flex items-center gap-2 text-sm text-slate-500 py-6 justify-center"><Loader2 className="w-4 h-4 animate-spin" /> Leyendo tests de las rondas…</div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full text-sm [&_th]:pl-3">
                 <thead>
                   <tr className="text-left text-xs text-slate-500 border-b">
                     <th className="py-2">#</th>
@@ -344,7 +340,7 @@ export function RoundsPanel() {
           )
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full text-sm [&_th]:pl-3">
               <thead>
                 <tr className="text-left text-xs text-slate-500 border-b">
                   <th className="py-2">#</th>
@@ -393,6 +389,17 @@ export function RoundsPanel() {
       {open && <NewRoundModal archive={archive} onClose={() => setOpen(false)} />}
       {xmlFor && <RoundXmlModal round={xmlFor} onClose={() => setXmlFor(null)} />}
       {modelsFor && <RoundModelsModal round={modelsFor} onClose={() => setModelsFor(null)} />}
+      {syncFor && (
+        <SyncModal
+          round={syncFor.round}
+          test={syncFor.test}
+          syncs={syncs.filter((q) => q.round_id === syncFor.round.id && (!syncFor.test || !q.test_name || q.test_name.toLowerCase() === syncFor.test.toLowerCase()))}
+          reload={loadSyncs}
+          onSend={() => sendSync(syncFor.round, syncFor.test)}
+          onCancelReq={cancelSync}
+          onClose={() => setSyncFor(null)}
+        />
+      )}
       {exporting && <div className="text-xs text-sky-700">{exporting.msg}</div>}
     </div>
   );
@@ -978,6 +985,163 @@ function RoundModelsModal({ round, onClose }: { round: Round; onClose: () => voi
           <Button onClick={apply} loading={!!progress} disabled={!pending}>
             Aplicar cambios{pending ? ` (${pending})` : ''}
           </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ---------------- Ventana flotante «Sincronizar» (plataforma → Navisworks) ----------------
+type SyncRow = { id: string; round_id: string; test_name: string | null; direction: string; requested_name: string | null; created_at: string; applied_at: string | null; applied_name: string | null; result?: any };
+const SYNC_FIELDS = ['Status', 'Assigned To', 'Priority', 'Description', 'Approved By', 'Date Approved', 'Resolved By', 'Date Resolved', 'Comments'];
+
+function SyncModal({
+  round,
+  test,
+  syncs,
+  reload,
+  onSend,
+  onCancelReq,
+  onClose,
+}: {
+  round: Round;
+  test?: string;
+  syncs: SyncRow[];
+  reload: () => Promise<void>;
+  onSend: () => Promise<void>;
+  onCancelReq: (id: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const pending = syncs.find((q) => q.direction === 'to_navisworks' && !q.applied_at && (q.test_name ?? '') === (test ?? ''));
+  const [sentAt, setSentAt] = useState<number | null>(pending ? new Date(pending.created_at).getTime() : null);
+  const [results, setResults] = useState<Record<string, any>>({});
+  const lastDone = syncs.find((q) => q.applied_at);
+  const justApplied = sentAt && lastDone && lastDone.direction === 'to_navisworks' && new Date(lastDone.applied_at!).getTime() >= sentAt - 2000 ? lastDone : null;
+  const fmt = (d: string) => new Date(d).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' });
+
+  // mientras espera a Navisworks, revisa cada 4 s
+  useEffect(() => {
+    if (!pending) return;
+    const t = setInterval(() => void reload(), 4000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending?.id]);
+  // resultado de las sincronizaciones aplicadas (cuántas encontró / cambió)
+  useEffect(() => {
+    const ids = syncs.filter((q) => q.applied_at && !(q.id in results)).map((q) => q.id);
+    if (!ids.length) return;
+    supabase
+      .from('sync_requests')
+      .select('id,result')
+      .in('id', ids)
+      .then(({ data }) => setResults((r) => ({ ...r, ...Object.fromEntries((data ?? []).map((x: any) => [x.id, x.result ?? {}])) })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncs]);
+
+  const step = justApplied ? 3 : pending ? 2 : 1;
+  const Step = ({ n, title, sub }: { n: number; title: string; sub: React.ReactNode }) => (
+    <div className="flex gap-3 items-start">
+      <div
+        className={`w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-xs font-bold ${
+          step > n || (n === 3 && step === 3) ? 'bg-emerald-500 text-white' : step === n ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-500'
+        }`}
+      >
+        {step > n || (n === 3 && step === 3) ? '✓' : step === n && n === 2 ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : n}
+      </div>
+      <div className="text-sm">
+        <div className="font-semibold text-slate-800">{title}</div>
+        <div className="text-xs text-slate-500">{sub}</div>
+      </div>
+    </div>
+  );
+  const res = justApplied ? results[justApplied.id] : null;
+
+  return (
+    <Modal title={`Sincronizar · R${round.number}${test ? ` · ${test}` : ''}`} onClose={onClose}>
+      <div className="space-y-4">
+        <div className="flex items-center justify-center gap-3 py-2 rounded-lg bg-slate-50 border border-slate-200">
+          <span className="px-3 py-1 rounded-md bg-blue-600 text-white text-sm font-semibold">Plataforma</span>
+          <RefreshCw className={`w-5 h-5 ${pending ? 'text-amber-500 animate-spin' : 'text-emerald-600'}`} style={pending ? { animationDuration: '2.5s' } : undefined} />
+          <span className="px-3 py-1 rounded-md bg-slate-800 text-white text-sm font-semibold">Navisworks</span>
+        </div>
+        <div>
+          <div className="text-xs font-semibold text-slate-500 mb-1.5">Se envía {test ? `el test «${test}»` : 'todos los tests de la ronda'}:</div>
+          <div className="flex flex-wrap gap-1.5">
+            {SYNC_FIELDS.map((f) => (
+              <span key={f} className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                {f}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className="space-y-3 border-t pt-3">
+          <Step n={1} title="Enviar desde la plataforma" sub={pending ? `Enviada por ${pending.requested_name ?? 'el equipo'} · ${fmt(pending.created_at)}` : 'Presiona «Enviar a Navisworks».'} />
+          <Step
+            n={2}
+            title="Navisworks la aplica en Clash Detective"
+            sub={
+              <>
+                Con el proyecto vinculado, abre el <b>Panel en vivo</b> (se aplica sola) o pulsa <b>Sincronizar</b> en la pestaña BIM Loading.
+              </>
+            }
+          />
+          <Step
+            n={3}
+            title="Aplicada"
+            sub={
+              justApplied
+                ? `${fmt(justApplied.applied_at!)}${justApplied.applied_name ? ` · ${justApplied.applied_name}` : ''}${res ? ` · ${res.found ?? 0} encontradas, ${res.changed ?? 0} con cambios, ${res.comments ?? 0} comentario(s)` : ''}. Guarda el NWF/NWD en Navisworks.`
+                : 'Aquí verás el resultado en cuanto Navisworks termine.'
+            }
+          />
+        </div>
+        {syncs.filter((q) => q.applied_at).length > 0 && (
+          <div className="border-t pt-3">
+            <div className="text-xs font-semibold text-slate-500 mb-1">Historial</div>
+            <ul className="text-xs text-slate-600 space-y-0.5 max-h-28 overflow-auto">
+              {syncs
+                .filter((q) => q.applied_at)
+                .slice(0, 6)
+                .map((q) => (
+                  <li key={q.id}>
+                    {fmt(q.applied_at!)} · {q.direction === 'to_navisworks' ? 'Plataforma → Navisworks' : 'Navisworks → Plataforma'}
+                    {q.test_name ? ` · ${q.test_name}` : ''}
+                    {q.applied_name ? ` · ${q.applied_name}` : ''}
+                  </li>
+                ))}
+            </ul>
+          </div>
+        )}
+        <div className="flex justify-between gap-2 border-t pt-3">
+          {pending ? (
+            <Button variant="outline" disabled={busy} onClick={async () => { setBusy(true); try { await onCancelReq(pending.id); setSentAt(null); } finally { setBusy(false); } }}>
+              Cancelar solicitud
+            </Button>
+          ) : (
+            <span />
+          )}
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={onClose}>
+              {pending ? 'Cerrar (sigue pendiente)' : 'Cerrar'}
+            </Button>
+            {!pending && (
+              <Button
+                loading={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    setSentAt(Date.now());
+                    await onSend();
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                <RefreshCw className="w-4 h-4" /> {justApplied ? 'Enviar otra vez' : 'Enviar a Navisworks'}
+              </Button>
+            )}
+          </div>
         </div>
       </div>
     </Modal>
