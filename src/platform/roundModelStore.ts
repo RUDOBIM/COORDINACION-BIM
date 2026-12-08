@@ -94,8 +94,9 @@ export function pickElement(
   //    Así un Element ID repetido en otro archivo (otra disciplina) no se pinta por error.
   const src = sourceFile(it);
   if (src && !/navisnewclash/.test(norm((it?.path ?? [])[0] ?? ''))) {
-    const match = (mn: string) => !!mn && (mn === src || mn.includes(src) || src.includes(mn));
-    const own = models.filter((m) => match(norm(m.name)));
+    // primero el nombre exacto (p. ej. «E_DEC» no debe confundirse con «E_DEC_ALUMBRADO», que comparte Element ID)
+    let own = models.filter((m) => norm(m.name) === src);
+    if (!own.length) own = models.filter((m) => { const mn = norm(m.name); return !!mn && (mn.includes(src) || src.includes(mn)); });
     if (own.length) {
       const ids = new Set(own.map((m) => m.id));
       list = list.filter((e) => ids.has(e.modelId));
