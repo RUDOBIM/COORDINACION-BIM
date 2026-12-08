@@ -491,7 +491,8 @@ namespace BIMLoading.WebToXml
         private class Options
         {
             public string ProjectId, ProjectName, Name, Notes;
-            public int Number; // número de la ronda nueva (0 = consecutivo)
+            public int Number; // número de la ronda dentro del test (R1, R2…) para SeqTest
+            public ClashTest SeqTest;
             public string IntoRoundId, IntoRoundLabel; // actualizar una ronda existente (null = ronda nueva)
             public List<ClashTest> Tests = new List<ClashTest>();
             public Dictionary<ClashTest, string> As = new Dictionary<ClashTest, string>(); // test de Navisworks → test de la plataforma
@@ -648,7 +649,6 @@ namespace BIMLoading.WebToXml
                 Dictionary<string, object> begin = new Dictionary<string, object>();
                 begin["project_id"] = o.ProjectId;
                 begin["name"] = o.Name;
-                if (o.Number > 0) begin["number"] = o.Number;
                 begin["notes"] = o.Notes;
                 begin["issued_at"] = DateTime.Now.ToString("yyyy-MM-dd");
                 begin["models"] = models;
@@ -659,6 +659,7 @@ namespace BIMLoading.WebToXml
                 {
                     Dictionary<string, object> m = new Dictionary<string, object>();
                     string asT; m["name"] = o.As.TryGetValue(t, out asT) ? asT : t.DisplayName;
+                    if (!replace && t == o.SeqTest && o.Number > 0) m["seq"] = o.Number; // los demás tests toman su siguiente número
                     m["testType"] = t.TestType.ToString();
                     m["tolerance"] = Math.Round(t.Tolerance * scale, 6);
                     m["units"] = "m";
@@ -693,7 +694,7 @@ namespace BIMLoading.WebToXml
 
                 StringBuilder sb = new StringBuilder();
                 if (replace) sb.AppendLine("Ronda R" + Api.Str(round, "number") + " «" + Api.Str(round, "name") + "» actualizada en «" + o.ProjectName + "» (se sustituyeron los tests publicados; los demás tests de la ronda no cambiaron).");
-                else sb.AppendLine("Ronda R" + Api.Str(round, "number") + " «" + o.Name + "» publicada en «" + o.ProjectName + "».");
+                else sb.AppendLine("Ronda «" + o.Name + "» publicada en «" + o.ProjectName + "»" + (o.SeqTest != null ? " como R" + o.Number + " del test «" + (o.As.ContainsKey(o.SeqTest) ? o.As[o.SeqTest] : o.SeqTest.DisplayName) + "»" : "") + ".");
                 sb.AppendLine();
                 sb.AppendLine("Interferencias: " + Api.Str(rc, "total"));
                 sb.AppendLine("  · Nuevas: " + Api.Str(rc, "new_keys"));
@@ -904,7 +905,7 @@ namespace BIMLoading.WebToXml
             // 3) ronda: nueva (número consecutivo o el que elijas) o actualizar una existente
             Label ld = new Label(); ld.Text = "4 · Ronda";
             ComboBox cd = new ComboBox(); cd.DropDownStyle = ComboBoxStyle.DropDownList;
-            Label lnum = new Label(); lnum.Text = "Número";
+            Label lnum = new Label(); lnum.Text = "Ronda del test";
             NumericUpDown nu = new NumericUpDown(); nu.Minimum = 1; nu.Maximum = 9999;
             Label ln = new Label(); ln.Text = "Nombre de la ronda (consecutivo o personalizado)";
             TextBox tn = new TextBox();
@@ -913,6 +914,41 @@ namespace BIMLoading.WebToXml
             string autoName = null; // nombre propuesto (si el usuario no lo cambió, se actualiza solo)
             bool busyRound = false;
             int nextNum = 1;
+            // cada test numera sus rondas: R1, R2, R3… (consecutivo del test al que va el primer test marcado)
+            Dictionary<string, HashSet<int>> seqMap = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
+            System.Func<string> primaryTarget = delegate { return null; };
+            bool seqTouched = false;
+            System.Func<string, int> nextSeqFor = delegate (string tg)
+            {
+                HashSet<int> h; int mx = 0;
+                if (tg != null && seqMap.TryGetValue(tg.Trim(), out h)) foreach (int v in h) if (v > mx) mx = v;
+                return mx + 1;
+            };
+            System.Func<string, int, bool> seqTaken = delegate (string tg, int n)
+            {
+                HashSet<int> h;
+                return tg != null && seqMap.TryGetValue(tg.Trim(), out h) && h.Contains(n);
+            };
+            System.Action loadSeqs = delegate
+            {
+                seqMap = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    object[] arr = Api.Get("/rest/v1/clash_tests?select=name,round_seq&project_id=eq." + Uri.EscapeDataString(Api.Str(projects[cp.SelectedIndex], "id")) + "&limit=10000") as object[];
+                    if (arr != null)
+                        foreach (object it in arr)
+                        {
+                            Dictionary<string, object> d = it as Dictionary<string, object>;
+                            string n = d != null ? (Api.Str(d, "name") ?? "").Trim() : "";
+                            int sq = d != null ? (int)Api.Num(d, "round_seq", 0) : 0;
+                            if (n.Length == 0 || n.StartsWith("~") || sq <= 0) continue;
+                            HashSet<int> h;
+                            if (!seqMap.TryGetValue(n, out h)) seqMap[n] = h = new HashSet<int>();
+                            h.Add(sq);
+                        }
+                }
+                catch { }
+            };
             System.Func<int, Dictionary<string, object>> roundNo = delegate (int n)
             {
                 foreach (Dictionary<string, object> r in rounds) if ((int)Api.Num(r, "number", 0) == n) return r;
@@ -932,11 +968,14 @@ namespace BIMLoading.WebToXml
                 }
                 else
                 {
+                    string tg = primaryTarget();
+                    if (!seqTouched && tg != null) nu.Value = Math.Min(nu.Maximum, nextSeqFor(tg));
                     proposal = "Ronda " + (int)nu.Value + " · " + DateTime.Now.ToString("dd/MM/yyyy");
-                    Dictionary<string, object> taken = roundNo((int)nu.Value);
-                    lninfo.Text = taken != null
-                        ? "⚠ Ya existe R" + (int)nu.Value + " «" + Api.Str(taken, "name") + "». Elige otro número, o «Actualizar R" + (int)nu.Value + "» arriba, o bórrala en la plataforma."
-                        : "Ronda nueva R" + (int)nu.Value + ". Puedes cambiar el número (p. ej. para volver a publicar una ronda borrada con su número y nombre anterior).";
+                    lninfo.Text = tg == null
+                        ? "Marca un test en la lista 2: la ronda toma el siguiente número de ese test (R1, R2, R3…)."
+                        : seqTaken(tg, (int)nu.Value)
+                            ? "⚠ El test «" + tg + "» ya tiene la R" + (int)nu.Value + ". Elige otro número, o «Actualizar» esa ronda arriba, o bórrala en la plataforma."
+                            : "Ronda nueva R" + (int)nu.Value + " del test «" + tg + "». Puedes cambiar el número (p. ej. para volver a publicar una ronda borrada).";
                 }
                 nu.Enabled = !upd;
                 if (autoName == null || tn.Text == autoName) { autoName = proposal; tn.Text = proposal; }
@@ -964,6 +1003,8 @@ namespace BIMLoading.WebToXml
                         }
                 }
                 catch { }
+                loadSeqs();
+                seqTouched = false;
                 busyRound = true;
                 nextNum = Math.Max(1, Math.Min(9999, next));
                 nu.Value = nextNum;
@@ -975,10 +1016,10 @@ namespace BIMLoading.WebToXml
             cd.SelectedIndexChanged += delegate
             {
                 if (busyRound) return;
-                if (cd.SelectedIndex == 0) { busyRound = true; nu.Value = nextNum; busyRound = false; }
+                if (cd.SelectedIndex == 0) { busyRound = true; nu.Value = nextNum; seqTouched = false; busyRound = false; }
                 refreshRound();
             };
-            nu.ValueChanged += delegate { if (!busyRound) refreshRound(); };
+            nu.ValueChanged += delegate { if (!busyRound) { seqTouched = true; refreshRound(); } };
             cp.SelectedIndexChanged += loadRounds;
             loadRounds(null, null);
 
@@ -1034,6 +1075,16 @@ namespace BIMLoading.WebToXml
             cp.SelectedIndexChanged += delegate { loadKnown(); showSel(); };
             loadKnown();
             showSel();
+            primaryTarget = delegate
+            {
+                if (cl.CheckedIndices.Count == 0) return null;
+                int i = cl.CheckedIndices[0];
+                return asMap[i] ?? tests[i].DisplayName.Trim();
+            };
+            System.Action retarget = delegate { if (cd.SelectedIndex == 0 && !busyRound) refreshRound(); };
+            cl.ItemCheck += delegate { if (f.IsHandleCreated) f.BeginInvoke((MethodInvoker)delegate { retarget(); }); };
+            ca.TextChanged += delegate { retarget(); };
+            cp.SelectedIndexChanged += delegate { retarget(); };
 
             // 6) capturas
             Label li = new Label(); li.Text = "6 · Capturas de cada interferencia";
@@ -1077,9 +1128,10 @@ namespace BIMLoading.WebToXml
                 }
                 else
                 {
-                    Dictionary<string, object> taken = roundNo((int)nu.Value);
-                    if (taken != null) { MessageBox.Show("Ya existe la ronda R" + (int)nu.Value + " «" + Api.Str(taken, "name") + "».\n\nElige otro número, o en «4 · Ronda» elige «Actualizar R" + (int)nu.Value + "», o bórrala en la plataforma y vuelve a publicar.", T); return; }
+                    string tg = primaryTarget();
+                    if (tg != null && seqTaken(tg, (int)nu.Value)) { MessageBox.Show("El test «" + tg + "» ya tiene la ronda R" + (int)nu.Value + ".\n\nElige otro número, o en «4 · Ronda» elige «Actualizar» esa ronda, o bórrala en la plataforma y vuelve a publicar.", T); return; }
                     o.Number = (int)nu.Value;
+                    if (cl.CheckedIndices.Count > 0) o.SeqTest = tests[cl.CheckedIndices[0]];
                 }
                 o.Notes = to.Text.Trim();
                 HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

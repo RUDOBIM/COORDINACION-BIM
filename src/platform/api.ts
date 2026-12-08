@@ -236,8 +236,10 @@ async function writeRoundContent(o: {
   p: (m: string, v: number) => void;
   /** capturas previas por clash_key, para conservarlas al reemplazar el XML */
   keepImages?: Map<string, string>;
+  /** consecutivo de la ronda dentro de cada test (nombre en minúsculas → número); si falta, el siguiente del test */
+  seqs?: Map<string, number>;
 }) {
-  const { projectId, roundId, roundNumber, tests, imageMap, disciplines, p, keepImages } = o;
+  const { projectId, roundId, roundNumber, tests, imageMap, disciplines, p, keepImages, seqs } = o;
     // Imágenes: url (blob) -> File
     const urlToFile = new Map<string, File>();
     Object.values(imageMap ?? {}).forEach((e) => e.file && urlToFile.set(e.url, e.file));
@@ -270,6 +272,7 @@ async function writeRoundContent(o: {
           status: t.status ?? null,
           summary: t.summary,
           sort_order: i,
+          round_seq: seqs?.get(t.name.trim().toLowerCase()) ?? (t as any).roundSeq ?? null,
         }))
       )
       .select('id,name');
@@ -417,6 +420,8 @@ export async function replaceRoundReport(o: {
   );
   const keepImages = new Map<string, string>();
   old.forEach((c) => c.data?.imagePath && keepImages.set(c.clash_key, c.data.imagePath));
+  const { data: oldTests } = await supabase.from('clash_tests').select('name,round_seq').eq('round_id', round.id);
+  const seqs = new Map<string, number>((oldTests ?? []).filter((t: any) => t.round_seq).map((t: any) => [String(t.name).trim().toLowerCase(), t.round_seq]));
   p('Quitando el reporte anterior…', 3);
   const { error: e1 } = await supabase.from('clashes').delete().eq('round_id', round.id);
   fail(e1);
@@ -431,6 +436,7 @@ export async function replaceRoundReport(o: {
     disciplines: o.disciplines,
     p,
     keepImages,
+    seqs,
   });
   const { error: e3 } = await supabase.from('rounds').update({ stats: computeRoundStats(o.tests) }).eq('id', round.id);
   await syncRoundTracking(round.id);

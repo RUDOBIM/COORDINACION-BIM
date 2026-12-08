@@ -33,7 +33,7 @@ Botón «Publicar ronda»
     1 Proyecto de la plataforma
     2 Tests de Clash Detective a publicar (ninguno marcado por defecto)
     3 Test de la plataforma al que se agrega (para el test seleccionado en la lista 2)
-    4 Ronda: nueva (número consecutivo o el que elijas) o actualizar una existente;
+    4 Ronda: nueva (cada test numera sus rondas R1, R2, R3…; se propone la siguiente del test) o actualizar una existente;
       nombre consecutivo o personalizado (sirve para volver a publicar una ronda borrada
       con su número y nombre anterior)
     5 Notas   6 Capturas

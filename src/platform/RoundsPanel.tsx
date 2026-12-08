@@ -58,27 +58,27 @@ export function RoundsPanel() {
     }
   };
 
-  const [viewBy, setViewBy] = useState<'ronda' | 'test'>(() => { try { return (localStorage.getItem('roundsViewBy') as 'ronda' | 'test') || 'ronda'; } catch { return 'ronda'; } });
+  const [viewBy, setViewBy] = useState<'ronda' | 'test'>(() => { try { return (localStorage.getItem('roundsViewBy') as 'ronda' | 'test') || 'test'; } catch { return 'ronda'; } });
   const changeView = (v: 'ronda' | 'test') => { setViewBy(v); try { localStorage.setItem('roundsViewBy', v); } catch { /* */ } };
-  const [testRows, setTestRows] = useState<{ round_id: string; name: string; summary: any; sort_order: number }[] | null>(null);
+  const [testRows, setTestRows] = useState<{ round_id: string; name: string; summary: any; sort_order: number; round_seq: number | null }[] | null>(null);
   const [closedTests, setClosedTests] = useState<Set<string>>(new Set());
   const roundsKey = rounds.map((r) => r.id + ':' + r.stats.total).join(',');
   useEffect(() => {
-    if (viewBy !== 'test' || !rounds.length) return;
+    if (!rounds.length) return;
     let alive = true;
     setTestRows(null);
-    fetchAll<{ round_id: string; name: string; summary: any; sort_order: number }>((a, b) =>
-      supabase.from('clash_tests').select('round_id,name,summary,sort_order').eq('project_id', project.id).order('round_id').order('sort_order').range(a, b)
+    fetchAll<{ round_id: string; name: string; summary: any; sort_order: number; round_seq: number | null }>((a, b) =>
+      supabase.from('clash_tests').select('round_id,name,summary,sort_order,round_seq').eq('project_id', project.id).order('round_id').order('sort_order').range(a, b)
     )
       .then((rows) => alive && setTestRows(rows))
       .catch((e) => { if (alive) { setTestRows([]); toast.err(e); } });
     return () => { alive = false; };
-  }, [viewBy, roundsKey, project.id]);
+  }, [roundsKey, project.id]);
   /** Test → rondas en las que aparece (en orden de ronda) */
   const byTest = useMemo(() => {
     if (!testRows) return [];
     const rById = new Map(rounds.map((r) => [r.id, r]));
-    const groups = new Map<string, { name: string; order: number; items: { round: Round; s: any }[] }>();
+    const groups = new Map<string, { name: string; order: number; items: { round: Round; s: any; seq: number }[] }>();
     testRows.forEach((t) => {
       const r = rById.get(t.round_id);
       if (!r) return;
@@ -86,10 +86,10 @@ export function RoundsPanel() {
       let g = groups.get(key);
       if (!g) groups.set(key, (g = { name: (t.name || 'Sin nombre').trim(), order: t.sort_order ?? 0, items: [] }));
       g.order = Math.min(g.order, t.sort_order ?? 0);
-      g.items.push({ round: r, s: t.summary ?? {} });
+      g.items.push({ round: r, s: t.summary ?? {}, seq: t.round_seq ?? 0 });
     });
     const out = [...groups.values()];
-    out.forEach((g) => g.items.sort((a, b) => a.round.number - b.round.number));
+    out.forEach((g) => g.items.sort((a, b) => (a.seq || 1e9) - (b.seq || 1e9) || a.round.number - b.round.number));
     out.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'es'));
     return out;
   }, [testRows, rounds]);
@@ -136,8 +136,11 @@ export function RoundsPanel() {
   const syncOf = (r: Round, test?: string) =>
     syncs.find((q) => q.round_id === r.id && (!test || !q.test_name || q.test_name.toLowerCase() === test.toLowerCase()));
   const fmt = (d: string) => new Date(d).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' });
-  const [syncFor, setSyncFor] = useState<{ round: Round; test?: string } | null>(null);
-  const requestSync = (r: Round, test?: string) => setSyncFor({ round: r, test });
+  const [syncFor, setSyncFor] = useState<{ round: Round; test?: string; label: string } | null>(null);
+  const requestSync = (r: Round, test?: string) => {
+    const seq = test ? testRows?.find((t) => t.round_id === r.id && t.name.trim().toLowerCase() === test.trim().toLowerCase())?.round_seq : null;
+    setSyncFor({ round: r, test, label: seq ? `R${seq}` : `#${r.number}` });
+  };
   const sendSync = async (r: Round, test?: string) => {
     const { data: u } = await supabase.auth.getUser();
     const { error } = await supabase.from('sync_requests').insert({
@@ -353,16 +356,23 @@ export function RoundsPanel() {
       <span />
     </div>
   );
-  const RoundRow = ({ r, s, test, indent }: { r: Round; s: St; test?: string; indent?: boolean }) => (
+  const RoundRow = ({ r, s, test, indent, label }: { r: Round; s: St; test?: string; indent?: boolean; label: string }) => (
     <div className={`${GRID} px-5 py-3 border-b border-slate-100 last:border-0 hover:bg-slate-50/70 ${indent ? 'lg:pl-11' : ''}`}>
       <div className="flex min-w-0 items-start gap-3">
-        <span className="mt-0.5 inline-flex h-7 min-w-[2.25rem] shrink-0 items-center justify-center rounded-md bg-slate-900 px-1.5 text-[12px] font-bold tabular-nums text-white">R{r.number}</span>
+        <span className="mt-0.5 inline-flex h-7 min-w-[2.25rem] shrink-0 items-center justify-center rounded-md bg-slate-900 px-1.5 text-[12px] font-bold tabular-nums text-white" title={test ? `Ronda ${label} del test (ronda general #${r.number})` : `Ronda general #${r.number}`}>{label}</span>
         <div className="min-w-0">
           {nameCell(r)}
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-slate-500">
             <span className="tabular-nums">{r.issued_at}</span>
             <span className={`rounded px-1.5 py-px text-[11px] font-medium ${r.source === 'web' ? 'bg-violet-50 text-violet-700' : 'bg-slate-100 text-slate-600'}`}>{r.source === 'web' ? 'Web' : 'Navisworks'}</span>
-            {!test && <span>{r.stats.tests} {r.stats.tests === 1 ? 'test' : 'tests'}</span>}
+            {!test &&
+              (testsOf.get(r.id) ?? []).map((t) => (
+                <span key={t.name} className="rounded bg-blue-50 px-1.5 py-px text-[11px] font-medium text-blue-700">
+                  {t.name}
+                  {t.round_seq ? ` · R${t.round_seq}` : ''}
+                </span>
+              ))}
+            {!test && !testsOf.get(r.id) && <span>{r.stats.tests} {r.stats.tests === 1 ? 'test' : 'tests'}</span>}
             {r.notes && <span className="truncate max-w-[22rem]" title={r.notes}>{r.notes}</span>}
           </div>
         </div>
@@ -380,6 +390,11 @@ export function RoundsPanel() {
     </div>
   );
 
+  const testsOf = useMemo(() => {
+    const m = new Map<string, { name: string; round_seq: number | null }[]>();
+    (testRows ?? []).forEach((t) => m.set(t.round_id, [...(m.get(t.round_id) ?? []), { name: t.name, round_seq: t.round_seq }]));
+    return m;
+  }, [testRows]);
   const latest = [...rounds].sort((a, b) => b.number - a.number)[0];
   const sortedRounds = [...rounds].sort((a, b) => a.number - b.number).filter((r) => match(r));
 
@@ -395,7 +410,9 @@ export function RoundsPanel() {
             <p className="mt-1 text-[13px] text-slate-500">
               {rounds.length === 0
                 ? 'Aún no hay rondas en este proyecto.'
-                : `${rounds.length} ${rounds.length === 1 ? 'ronda' : 'rondas'} registradas. La más reciente es R${latest.number} con ${nf(num(latest.stats.total))} interferencias.`}
+                : viewBy === 'test' && byTest.length
+                  ? `${byTest.length} ${byTest.length === 1 ? 'test' : 'tests'} de coordinación con ${rounds.length} ${rounds.length === 1 ? 'ronda' : 'rondas'} en total. Cada test lleva su propia numeración de rondas.`
+                  : `${rounds.length} ${rounds.length === 1 ? 'ronda registrada' : 'rondas registradas'}. La más reciente es la #${latest.number} con ${nf(num(latest.stats.total))} interferencias.`}
             </p>
           </div>
           {canCoordinate && (
@@ -411,7 +428,7 @@ export function RoundsPanel() {
         <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 bg-slate-50/60 px-5 py-2.5">
           {rounds.length > 0 && (
             <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[13px]" role="tablist" aria-label="Agrupar por">
-              {(['ronda', 'test'] as const).map((v) => (
+              {(['test', 'ronda'] as const).map((v) => (
                 <button
                   key={v}
                   role="tab"
@@ -481,22 +498,22 @@ export function RoundsPanel() {
                       </span>
                       <span className="ml-auto flex items-center gap-3">
                         {/* evolución del total por ronda */}
-                        {g.items.length > 1 && <span className="flex h-6 items-end gap-0.5" title={g.items.map((i) => `R${i.round.number}: ${num(i.s.total)}`).join('\n')}>
+                        {g.items.length > 1 && <span className="flex h-6 items-end gap-0.5" title={g.items.map((i) => `R${i.seq || i.round.number}: ${num(i.s.total)}`).join('\n')}>
                           {g.items.map((i) => (
                             <span key={i.round.id} className="w-2 rounded-sm bg-slate-300 last:bg-blue-500" style={{ height: `${Math.max(15, (num(i.s.total) / max) * 100)}%` }} />
                           ))}
                         </span>}
                         <span className="text-[12px] text-slate-600">
-                          Última R{last.round.number}: <b className="tabular-nums text-slate-900">{nf(num(last.s.total))}</b>
+                          Última R{last.seq || last.round.number}: <b className="tabular-nums text-slate-900">{nf(num(last.s.total))}</b>
                         </span>
                         {prev && delta !== 0 && (
-                          <span className={`rounded px-1.5 py-px text-[11px] font-semibold tabular-nums ${delta < 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`} title={`Respecto a R${prev.round.number}`}>
+                          <span className={`rounded px-1.5 py-px text-[11px] font-semibold tabular-nums ${delta < 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`} title={`Respecto a R${prev.seq || prev.round.number}`}>
                             {delta < 0 ? '▼' : '▲'} {nf(Math.abs(delta))}
                           </span>
                         )}
                       </span>
                     </button>
-                    {!closed && items.map(({ round: r, s }) => <RoundRow key={r.id} r={r} s={fromTest(s)} test={g.name} indent />)}
+                    {!closed && items.map(({ round: r, s, seq }) => <RoundRow key={r.id} r={r} s={fromTest(s)} test={g.name} indent label={`R${seq || r.number}`} />)}
                   </div>
                 );
               })}
@@ -507,7 +524,7 @@ export function RoundsPanel() {
           <div>
             <ColumnHeader />
             {sortedRounds.map((r) => (
-              <RoundRow key={r.id} r={r} s={fromRound(r)} />
+              <RoundRow key={r.id} r={r} s={fromRound(r)} label={`#${r.number}`} />
             ))}
             {!sortedRounds.length && <div className="py-8 text-center text-sm text-slate-400">Ninguna ronda coincide con «{query}».</div>}
           </div>
@@ -520,6 +537,7 @@ export function RoundsPanel() {
       {syncFor && (
         <SyncModal
           round={syncFor.round}
+          label={syncFor.label}
           test={syncFor.test}
           syncs={syncs.filter((q) => q.round_id === syncFor.round.id && (!syncFor.test || !q.test_name || q.test_name.toLowerCase() === syncFor.test.toLowerCase()))}
           reload={loadSyncs}
@@ -539,8 +557,58 @@ export function nextRoundNumber(rounds: { number: number }[]) {
 function NewRoundModal({ onClose, archive }: { onClose: () => void; archive: ReturnType<typeof useArchive> }) {
   const { project, rounds, reloadRounds, toast } = useProject();
   const num = nextRoundNumber(rounds);
-  const [meta, setMeta] = useState({ number: num, name: `Ronda ${num}`, issuedAt: new Date().toISOString().slice(0, 10), notes: '' });
+  const [meta, setMeta] = useState({ number: num, name: '', issuedAt: new Date().toISOString().slice(0, 10), notes: '' });
   const [tests, setTests] = useState<ClashTest[]>([]);
+
+  // ---- test de coordinación (primero el test, después la ronda): cada test numera sus rondas R1, R2, R3…
+  const NEW = '__nuevo__';
+  const [known, setKnown] = useState<{ name: string; seqs: number[] }[]>([]);
+  useEffect(() => {
+    fetchAll<{ name: string; round_seq: number | null }>((a, b) => supabase.from('clash_tests').select('name,round_seq').eq('project_id', project.id).range(a, b))
+      .then((rows) => {
+        const m = new Map<string, { name: string; seqs: number[] }>();
+        rows.forEach((r) => {
+          const n = (r.name || '').trim();
+          if (!n || n.startsWith('~')) return;
+          const k = n.toLowerCase();
+          if (!m.has(k)) m.set(k, { name: n, seqs: [] });
+          if (r.round_seq) m.get(k)!.seqs.push(r.round_seq);
+        });
+        setKnown([...m.values()].sort((a, b) => a.name.localeCompare(b.name, 'es')));
+      })
+      .catch(() => setKnown([]));
+  }, [project.id]);
+  const seqsOf = (name: string) => known.find((k) => k.name.toLowerCase() === name.trim().toLowerCase())?.seqs ?? [];
+  const nextSeq = (name: string) => Math.max(0, ...seqsOf(name)) + 1;
+  type Assign = { target: string; newName: string; seq: number; seqTouched?: boolean };
+  // asignación de cada test del XML (el primero es el que se elige arriba)
+  const [assign, setAssign] = useState<Assign[]>([{ target: NEW, newName: '', seq: 1 }]);
+  const targetName = (a: Assign) => (a.target === NEW ? a.newName.trim() : a.target);
+  const setA = (i: number, patch: Partial<Assign>) =>
+    setAssign((prev) => {
+      const out = [...prev];
+      const cur = { ...(out[i] ?? { target: NEW, newName: '', seq: 1 }), ...patch };
+      if (!cur.seqTouched || 'target' in patch || 'newName' in patch) if (!('seq' in patch)) cur.seq = nextSeq(targetName(cur) || '');
+      out[i] = cur;
+      return out;
+    });
+  // cuando llegan los tests del XML: cada uno se propone al test existente con su mismo nombre, o como test nuevo
+  useEffect(() => {
+    setAssign((prev) =>
+      tests.map((t, i) => {
+        const old = prev[i];
+        if (old && (old.target !== NEW || old.newName)) return old;
+        const k = known.find((x) => x.name.toLowerCase() === t.name.trim().toLowerCase());
+        const target = k ? k.name : NEW;
+        const newName = k ? '' : t.name.trim();
+        return { target, newName, seq: nextSeq(k ? k.name : newName) };
+      }).concat(tests.length ? [] : [prev[0] ?? { target: NEW, newName: '', seq: 1 }])
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tests.length, known.length]);
+  const main = assign[0] ?? { target: NEW, newName: '', seq: 1 };
+  const autoName = `Ronda ${main.seq}`;
+  const roundName = meta.name.trim() || autoName;
   const [imageMap, setImageMap] = useState<ImageMap>({});
   const [files, setFiles] = useState<string[]>([]);
   const [xmlFiles, setXmlFiles] = useState<File[]>([]);
@@ -611,10 +679,41 @@ function NewRoundModal({ onClose, archive }: { onClose: () => void; archive: Ret
   return (
     <Modal title="Nueva ronda desde Navisworks" onClose={progress ? () => undefined : onClose} wide>
       <div className="flex flex-col gap-4">
-        <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
-          <Field label="Número"><input type="number" min={1} className={inputCls} value={meta.number} onChange={(e) => setMeta({ ...meta, number: +e.target.value })} /></Field>
-          <div className="md:col-span-3"><Field label="Nombre"><input className={inputCls} value={meta.name} onChange={(e) => setMeta({ ...meta, name: e.target.value })} /></Field></div>
-          <div className="col-span-2"><Field label="Fecha de emisión"><input type="date" className={inputCls} value={meta.issuedAt} onChange={(e) => setMeta({ ...meta, issuedAt: e.target.value })} /></Field></div>
+        <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+          <div className="grid gap-2 md:grid-cols-2">
+            <Field label="Test de coordinación">
+              <select className={inputCls} value={main.target} onChange={(e) => setA(0, { target: e.target.value, seqTouched: false })}>
+                {known.map((k) => (
+                  <option key={k.name} value={k.name}>
+                    {k.name} · {k.seqs.length} {k.seqs.length === 1 ? 'ronda' : 'rondas'}
+                  </option>
+                ))}
+                <option value={NEW}>＋ Crear test nuevo</option>
+              </select>
+            </Field>
+            {main.target === NEW ? (
+              <Field label="Nombre del test nuevo">
+                <input className={inputCls} value={main.newName} placeholder="Ej. ESTRUCTURA VS ELECTRICA" onChange={(e) => setA(0, { newName: e.target.value.toUpperCase() })} />
+              </Field>
+            ) : (
+              <div className="flex items-end pb-2 text-xs text-slate-500">
+                Rondas existentes: {seqsOf(main.target).sort((a, b) => a - b).map((n) => `R${n}`).join(', ') || 'ninguna'}
+              </div>
+            )}
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-2 md:grid-cols-6">
+            <Field label="Ronda del test">
+              <div className="flex items-center rounded-md border border-slate-300 bg-white focus-within:ring-2 focus-within:ring-blue-500/30">
+                <span className="pl-2.5 text-sm font-bold text-slate-500">R</span>
+                <input type="number" min={1} className="w-full rounded-md bg-transparent px-1.5 py-2 text-sm focus:outline-none" value={main.seq} onChange={(e) => setA(0, { seq: Math.max(1, +e.target.value || 1), seqTouched: true })} />
+              </div>
+            </Field>
+            <div className="md:col-span-3"><Field label="Nombre de la ronda"><input className={inputCls} value={meta.name} placeholder={autoName} onChange={(e) => setMeta({ ...meta, name: e.target.value })} /></Field></div>
+            <div className="col-span-2"><Field label="Fecha de emisión"><input type="date" className={inputCls} value={meta.issuedAt} onChange={(e) => setMeta({ ...meta, issuedAt: e.target.value })} /></Field></div>
+          </div>
+          {seqsOf(targetName(main)).includes(main.seq) && (
+            <div className="mt-2 text-xs text-amber-700">Ya existe la R{main.seq} en este test. Elige otro número, o bórrala en Rondas para volver a cargarla.</div>
+          )}
         </div>
 
         <div className="grid md:grid-cols-2 gap-4">
@@ -637,9 +736,31 @@ function NewRoundModal({ onClose, archive }: { onClose: () => void; archive: Ret
             {tests.length > 0 && (
               <div className="rounded-lg bg-blue-50 border border-blue-100 p-3 text-sm">
                 <div className="font-semibold text-blue-900">{tests.length} test(s) · {total} interferencias · {withImg} con captura</div>
-                <ul className="mt-1 text-xs text-blue-800 max-h-24 overflow-auto">
-                  {tests.map((t) => <li key={t.name}>• {t.name}: {t.results.length}</li>)}
-                </ul>
+                {tests.length === 1 ? (
+                  <div className="mt-1 text-xs text-blue-800">• {tests[0].name}: {tests[0].results.length} → se carga en el test elegido arriba.</div>
+                ) : (
+                  <div className="mt-2 flex flex-col gap-1.5">
+                    <div className="text-xs text-blue-800">El XML trae varios tests: elige a qué test de la plataforma va cada uno.</div>
+                    {tests.map((t, i) => {
+                      const a = assign[i] ?? { target: NEW, newName: t.name, seq: 1 };
+                      return (
+                        <div key={t.name} className="rounded-md bg-white/80 border border-blue-100 p-1.5 text-xs">
+                          <div className="font-semibold text-slate-700 truncate" title={t.name}>{t.name} · {t.results.length}</div>
+                          <div className="mt-1 flex gap-1">
+                            <select className="flex-1 min-w-0 rounded border border-slate-300 px-1 py-0.5" value={a.target} onChange={(e) => setA(i, { target: e.target.value, seqTouched: false })}>
+                              {known.map((k) => <option key={k.name} value={k.name}>{k.name}</option>)}
+                              <option value={NEW}>＋ Test nuevo</option>
+                            </select>
+                            {a.target === NEW && <input className="flex-1 min-w-0 rounded border border-slate-300 px-1 py-0.5" value={a.newName} onChange={(e) => setA(i, { newName: e.target.value.toUpperCase() })} />}
+                            <span className="inline-flex items-center rounded border border-slate-300 bg-white px-1">
+                              R<input type="number" min={1} className="w-10 px-0.5 py-0.5 focus:outline-none" value={a.seq} onChange={(e) => setA(i, { seq: Math.max(1, +e.target.value || 1), seqTouched: true })} />
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
             {errors.map((e) => <div key={e} className="text-xs text-red-600">{e}</div>)}
@@ -706,18 +827,30 @@ function NewRoundModal({ onClose, archive }: { onClose: () => void; archive: Ret
           disabled={tests.length === 0}
           loading={!!progress}
           onClick={async () => {
-            if (rounds.some((r) => r.number === meta.number)) return toast.err(`Ya existe la ronda R${meta.number}.`);
+            // tests renombrados al test de la plataforma elegido, con su consecutivo
+            const used = new Set<string>();
+            const finalTests: ClashTest[] = [];
+            for (let i = 0; i < tests.length; i++) {
+              const a = assign[i] ?? main;
+              const tn = targetName(a);
+              if (!tn) return toast.err(`Escribe el nombre del test nuevo para «${tests[i].name}».`);
+              if (used.has(tn.toLowerCase())) return toast.err(`Dos tests del XML van al mismo test «${tn}». Cada test recibe una sola ronda.`);
+              used.add(tn.toLowerCase());
+              if (seqsOf(tn).includes(a.seq)) return toast.err(`Ya existe la R${a.seq} en el test «${tn}».`);
+              const t = tests[i];
+              finalTests.push({ ...t, name: tn, summary: t.summary ? { ...t.summary, name: tn } : t.summary, results: t.results.map((r) => ({ ...r, testName: tn })), roundSeq: a.seq } as any);
+            }
             const archiveOk = toArchive && archive.handle ? await ensurePermission(archive.handle, true) : false;
             if (toArchive && archive.handle && !archiveOk) toast.err('Sin permiso para la carpeta de OneDrive; la ronda se guardará solo en la nube.');
             try {
               const saved = await saveRound({
                 projectId: project.id,
                 number: meta.number,
-                name: meta.name,
+                name: roundName,
                 issuedAt: meta.issuedAt,
                 notes: meta.notes,
                 source: 'navisworks',
-                tests,
+                tests: finalTests,
                 imageMap,
                 disciplines: project.disciplines,
                 onProgress: (msg, pct) => setProgress({ msg, pct }),
@@ -763,7 +896,7 @@ function NewRoundModal({ onClose, archive }: { onClose: () => void; archive: Ret
                 }
               }
               await reloadRounds();
-              toast.ok(`Ronda R${meta.number} guardada con ${total} interferencias.` + (where ? ` Copia en ${archive.handle.name}\\${where}` : ''));
+              toast.ok(`${targetName(main)} · R${main.seq} guardada con ${total} interferencias.` + (where ? ` Copia en ${archive.handle.name}\\${where}` : ''));
               onClose();
             } catch (e) {
               setProgress(null);
@@ -1124,6 +1257,7 @@ const SYNC_FIELDS = ['Status', 'Assigned To', 'Priority', 'Description', 'Approv
 
 function SyncModal({
   round,
+  label,
   test,
   syncs,
   reload,
@@ -1132,6 +1266,7 @@ function SyncModal({
   onClose,
 }: {
   round: Round;
+  label: string;
   test?: string;
   syncs: SyncRow[];
   reload: () => Promise<void>;
@@ -1185,7 +1320,7 @@ function SyncModal({
   const res = justApplied ? results[justApplied.id] : null;
 
   return (
-    <Modal title={`Sincronizar · R${round.number}${test ? ` · ${test}` : ''}`} onClose={onClose}>
+    <Modal title={`Sincronizar · ${test ? `${test} · ${label}` : `Ronda ${label}`}`} onClose={onClose}>
       <div className="space-y-4">
         <div className="flex items-center justify-center gap-3 py-2 rounded-lg bg-slate-50 border border-slate-200">
           <span className="px-3 py-1 rounded-md bg-blue-600 text-white text-sm font-semibold">Plataforma</span>

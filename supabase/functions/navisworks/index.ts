@@ -148,6 +148,7 @@ async function publishBegin(db: SupabaseClient, b: any) {
         status: t.status ?? null,
         summary: {},
         sort_order: i,
+        round_seq: Number(t.seq) > 0 ? Number(t.seq) : null, // consecutivo de la ronda dentro del test (null = siguiente)
       }))
     );
     fail(tErr);
@@ -215,7 +216,7 @@ async function publishCommit(db: SupabaseClient, b: any) {
   const number = round.number;
   if (b.replace) {
     // los tests nuevos sustituyen a los del mismo nombre (sus interferencias anteriores se borran)
-    const { data: all } = await db.from('clash_tests').select('id,name,sort_order').eq('round_id', round.id);
+    const { data: all } = await db.from('clash_tests').select('id,name,sort_order,round_seq').eq('round_id', round.id);
     for (const t of (all ?? []).filter((x: any) => String(x.name).startsWith(REPL))) {
       const real = String(t.name).slice(REPL.length);
       const old = (all ?? []).filter((x: any) => x.name === real);
@@ -225,7 +226,10 @@ async function publishCommit(db: SupabaseClient, b: any) {
         const { error: e2 } = await db.from('clash_tests').delete().eq('id', o.id);
         fail(e2);
       }
-      const { error: e3 } = await db.from('clash_tests').update({ name: real, sort_order: old.length ? old[0].sort_order : t.sort_order }).eq('id', t.id);
+      const { error: e3 } = await db
+        .from('clash_tests')
+        .update({ name: real, sort_order: old.length ? old[0].sort_order : t.sort_order, round_seq: old.length ? old[0].round_seq : null })
+        .eq('id', t.id);
       fail(e3);
     }
   }
