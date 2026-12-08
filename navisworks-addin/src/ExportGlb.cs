@@ -25,6 +25,7 @@ namespace BIMLoading.WebToXml
         private class Prim
         {
             public int Material;
+            public Elem Owner;
             public List<float> Pos = new List<float>();
             public List<float> Nrm = new List<float>();
             public List<int> Idx = new List<int>();
@@ -36,7 +37,14 @@ namespace BIMLoading.WebToXml
             public string Name, ElementId, Guid, Category, Level, Source;
             public Dictionary<int, Prim> Prims = new Dictionary<int, Prim>();
             public long Simplified; // triángulos originales si se exportó como caja
+            public long Tris;       // triángulos generados hasta ahora
+            public bool Over;       // pasó el límite: no se generan más fragmentos (se exporta como caja)
         }
+
+        /// <summary>Límite por elemento: los más pesados (p. ej. todo el armado como un «Composite») dejan de
+        /// generarse al pasarlo y se exportan como su caja. Antes se generaban completos (millones de triángulos,
+        /// varios minutos) y luego se descartaban.</summary>
+        private const long MaxTriPerElement = 1500000;
 
         /// <summary>Caja (12 triángulos) con normales por cara.</summary>
         private static Prim BoxPrim(float[] mn, float[] mx, int mat)
@@ -138,6 +146,7 @@ namespace BIMLoading.WebToXml
                 int i1 = Add(ax, ay, az, n1x, n1y, n1z), i2 = Add(bx, by, bz, n2x, n2y, n2z), i3 = Add(cx, cy, cz, n3x, n3y, n3z);
                 Target.Idx.Add(i1); Target.Idx.Add(i2); Target.Idx.Add(i3);
                 Triangles++;
+                if (Target.Owner != null) Target.Owner.Tris++;
             }
 
             // Navisworks (x, y, z) → glTF (x, z, −y); vértices compartidos (0.5 mm / normal ≈ 3°)
@@ -225,7 +234,7 @@ namespace BIMLoading.WebToXml
             public List<Elem> Order = new List<Elem>();
             public Progress Prog;
             public int Visited, Geometries, ExpectedGeo = 0;
-            public long FragSeen, FragUsed;
+            public long FragSeen, FragUsed, FragSkipped;
             public Dictionary<string, Prim> Targets = new Dictionary<string, Prim>();
             public Dictionary<string, Elem> ById = new Dictionary<string, Elem>();
             public List<PathRec> Recs = new List<PathRec>();
@@ -309,7 +318,7 @@ namespace BIMLoading.WebToXml
                 x.Mats.Add(m); x.MatIdx[mk] = mi;
             }
             Prim p;
-            if (!e.Prims.TryGetValue(mi, out p)) { p = new Prim(); p.Material = mi; e.Prims[mi] = p; }
+            if (!e.Prims.TryGetValue(mi, out p)) { p = new Prim(); p.Material = mi; p.Owner = e; e.Prims[mi] = p; }
             // 1.ª pasada: solo se registra (la geometría se genera después, una vez por geometría compartida)
             ComApi.InwOaPath path = ComBridge.ToInwOaPath(it);
             string key = PathKey(path);
@@ -356,7 +365,14 @@ namespace BIMLoading.WebToXml
                     string fk = PathKey(fp);
                     FreeCom(fp);
                     Prim t;
-                    if (!covered.Contains(fk) && x.Targets.TryGetValue(fk, out t)) // instancia visible aún sin generar
+                    if (!covered.Contains(fk) && x.Targets.TryGetValue(fk, out t) && t.Owner != null && t.Owner.Tris > MaxTriPerElement)
+                    {
+                        // elemento que ya pasó el límite: no se genera (ahorra minutos en armados completos)
+                        t.Owner.Over = true;
+                        x.FragSkipped++;
+                        now.Add(fk);
+                    }
+                    else if (!covered.Contains(fk) && x.Targets.TryGetValue(fk, out t)) // instancia visible aún sin generar
                     {
                         ComApi.InwLTransform3f3 lt = (ComApi.InwLTransform3f3)(object)frag.GetLocalToWorldMatrix();
                         Array mx = (Array)(object)lt.Matrix;
@@ -469,7 +485,16 @@ namespace BIMLoading.WebToXml
         /// <summary>Igual, con los modelos elegidos (null = todos) juntos en un GLB o uno por modelo.</summary>
         internal static List<string> ExportForPublish(Document doc, string outPath, double cell, List<ModelItem> roots, bool separate, Progress prog, out string report)
         {
-            Cell = cell; Trace = null;
+            Cell = cell;
+            // registro de tiempos de cada exportación (para revisar qué modelo tarda): %TEMP%\bl_addin\publicar_*.trace
+            try
+            {
+                string td = Path.Combine(Path.GetTempPath(), "bl_addin");
+                Directory.CreateDirectory(td);
+                Trace = Path.Combine(td, "publicar_" + Path.GetFileNameWithoutExtension(outPath) + ".trace");
+                File.WriteAllText(Trace, "");
+            }
+            catch { Trace = null; }
             if (separate && roots != null && roots.Count > 1)
             {
                 List<string> all = new List<string>();
@@ -721,13 +746,12 @@ namespace BIMLoading.WebToXml
 
             // elementos gigantes (p. ej. un armado completo como un solo objeto): se exportan como su caja
             // para que el GLB sea manejable en el navegador; se listan en el resumen
-            const long MaxTriPerElement = 1500000;
             StringBuilder boxed = new StringBuilder();
             foreach (Elem e in order)
             {
                 long t = 0; int bigMat = 0; long bigT = -1;
                 foreach (Prim p in e.Prims.Values) { long pt = p.Idx.Count / 3; t += pt; if (pt > bigT) { bigT = pt; bigMat = p.Material; } }
-                if (t <= MaxTriPerElement) continue;
+                if (t <= MaxTriPerElement && !e.Over) continue;
                 float[] mn = { float.MaxValue, float.MaxValue, float.MaxValue }, mx = { float.MinValue, float.MinValue, float.MinValue };
                 foreach (Prim p in e.Prims.Values)
                     for (int i = 0; i < p.Pos.Count; i++) { int k = i % 3; if (p.Pos[i] < mn[k]) mn[k] = p.Pos[i]; if (p.Pos[i] > mx[k]) mx[k] = p.Pos[i]; }
@@ -735,7 +759,7 @@ namespace BIMLoading.WebToXml
                 e.Prims = new Dictionary<int, Prim>();
                 e.Prims[bigMat] = b;
                 e.Simplified = t;
-                boxed.Append("\n  · ").Append(e.Name).Append(e.ElementId != null ? " [" + e.ElementId + "]" : "").Append(": ").Append(t.ToString("N0")).Append(" triángulos → caja");
+                boxed.Append("\n  · ").Append(e.Name).Append(e.ElementId != null ? " [" + e.ElementId + "]" : "").Append(": ").Append(e.Over ? "más de " + MaxTriPerElement.ToString("N0") : t.ToString("N0")).Append(" triángulos → caja");
             }
 
             // ¿está el optimizador de BIM Loading (glTF-Transform + Draco, el mismo de los GLB de Revit)?
