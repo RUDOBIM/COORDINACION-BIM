@@ -10,6 +10,8 @@ export const cameraState = new Map<string, { pos: [number, number, number]; targ
 export const overviewShown = new Set<string>();
 
 /** Claves con que un elemento puede aparecer en un reporte de Navisworks. */
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(-[0-9a-f]{8})?$/i;
+
 export function elementKeys(e: LoadedElement): string[] {
   const keys = new Set<string>();
   const add = (v?: string | null) => {
@@ -18,6 +20,7 @@ export function elementKeys(e: LoadedElement): string[] {
     if (!s) return;
     keys.add(s.toLowerCase());
     const tail = s.split(':').pop()!.replace(/#\d+$/, '');
+    if (GUID_RE.test(tail)) { keys.add(tail.toLowerCase()); return; } // un GUID se compara completo (sus dígitos sueltos se repiten entre elementos)
     keys.add(tail.toLowerCase());
     const digits = tail.replace(/\D/g, '');
     if (digits.length >= 4) keys.add(digits);
@@ -34,10 +37,12 @@ export function elementKeys(e: LoadedElement): string[] {
 export function itemKeys(it?: ClashItem): string[] {
   if (!it) return [];
   const out: string[] = [];
+  // primero el GUID (único entre archivos); el Element ID solo si el GUID no está en los modelos
   [it.guid, it.id, it.elementId].forEach((v) => {
     if (!v) return;
     const s = String(v).trim();
     out.push(s.toLowerCase());
+    if (GUID_RE.test(s)) return;
     const d = s.replace(/\D/g, '');
     if (d.length >= 4) out.push(d);
   });
