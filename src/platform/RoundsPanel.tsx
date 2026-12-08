@@ -282,7 +282,7 @@ export function RoundsPanel() {
                 </tr>
               </thead>
               <tbody>
-                {[...rounds].reverse().map((r) => (
+                {[...rounds].sort((a, b) => a.number - b.number).map((r) => (
                   <tr key={r.id} className="border-b last:border-0 hover:bg-slate-50">
                     <td className="py-2 font-mono font-bold text-slate-500">R{r.number}</td>
                     <td>
