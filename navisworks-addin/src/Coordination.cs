@@ -268,6 +268,55 @@ namespace BIMLoading.WebToXml
             if (!done) Invoke(doc.ActiveView, "FocusOnCurrentSelection");
         }
 
+        /// <summary>
+        /// Encuadre de la captura igual que en la plataforma: centro en la zona donde se cruzan los dos elementos,
+        /// caja de 2.5–10 m (o 4 m en el punto de choque) y cámara en isométrico (+X, −Y, arriba) con 50° de campo.
+        /// </summary>
+        internal static void FrameLikePlatform(Document doc, ClashResult r)
+        {
+            double toM = UnitConversion.ScaleFactor(doc.Units, Units.Meters);
+            double fromM = 1.0 / toM;
+            BoundingBox3D a = null, b = null;
+            try { if (r.Item1 != null) a = r.Item1.BoundingBox(); } catch { }
+            try { if (r.Item2 != null) b = r.Item2.BoundingBox(); } catch { }
+            Point3D p = null;
+            try { p = r.Center; } catch { }
+            double cx, cy, cz, sM;
+            Func<BoundingBox3D, double> size = delegate (BoundingBox3D bx) { return Math.Max(bx.Max.X - bx.Min.X, Math.Max(bx.Max.Y - bx.Min.Y, bx.Max.Z - bx.Min.Z)) * toM; };
+            double ix0 = 0, iy0 = 0, iz0 = 0, ix1 = -1, iy1 = -1, iz1 = -1;
+            if (a != null && b != null && !a.IsEmpty && !b.IsEmpty)
+            {
+                ix0 = Math.Max(a.Min.X, b.Min.X); iy0 = Math.Max(a.Min.Y, b.Min.Y); iz0 = Math.Max(a.Min.Z, b.Min.Z);
+                ix1 = Math.Min(a.Max.X, b.Max.X); iy1 = Math.Min(a.Max.Y, b.Max.Y); iz1 = Math.Min(a.Max.Z, b.Max.Z);
+            }
+            if (ix1 >= ix0 && iy1 >= iy0 && iz1 >= iz0)
+            {
+                cx = (ix0 + ix1) / 2; cy = (iy0 + iy1) / 2; cz = (iz0 + iz1) / 2;
+                double si = Math.Max(ix1 - ix0, Math.Max(iy1 - iy0, iz1 - iz0)) * toM;
+                sM = Math.Min(10, Math.Max(2.5, si * 2));
+            }
+            else if (p != null) { cx = p.X; cy = p.Y; cz = p.Z; sM = 4; }
+            else if (a != null || b != null)
+            {
+                BoundingBox3D u = a ?? b;
+                cx = (u.Min.X + u.Max.X) / 2; cy = (u.Min.Y + u.Max.Y) / 2; cz = (u.Min.Z + u.Max.Z) / 2;
+                sM = Math.Min(10, Math.Max(2.5, Math.Min(a != null ? size(a) : double.MaxValue, b != null ? size(b) : double.MaxValue)));
+            }
+            else return;
+            // mismo cálculo que Viewer3D.fitBox(box, 1.25) con fov 50°
+            double rM = Math.Max(Math.Sqrt(3) * sM / 2, 0.5) * 1.25;
+            double distM = rM / Math.Sin(25.0 * Math.PI / 180.0);
+            double dx = 1, dy = -1, dz = 0.8, dl = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            double d = distM * fromM;
+            Viewpoint vp = doc.CurrentViewpoint.CreateCopy();
+            try { vp.Projection = ViewpointProjection.Perspective; } catch { }
+            vp.Position = new Point3D(cx + dx / dl * d, cy + dy / dl * d, cz + dz / dl * d);
+            vp.PointAt(new Point3D(cx, cy, cz));
+            try { vp.AlignUp(new Vector3D(0, 0, 1)); } catch { }
+            try { vp.HeightField = 50.0 * Math.PI / 180.0; } catch { }
+            doc.CurrentViewpoint.CopyFrom(vp);
+        }
+
         private static object Invoke(object o, string method, params object[] args)
         {
             if (o == null) return null;
@@ -497,6 +546,7 @@ namespace BIMLoading.WebToXml
                     if (shoot)
                     {
                         NavClash.Show(doc, row.Result, true);
+                        try { NavClash.FrameLikePlatform(doc, row.Result); } catch { } // misma vista que el modelo de la plataforma
                         byte[] jpg = NavClash.Snapshot(doc, 960, 640);
                         if (jpg != null)
                         {
