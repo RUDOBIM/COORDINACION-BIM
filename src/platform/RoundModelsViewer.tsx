@@ -477,7 +477,14 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   // ---------------- carga de modelos ----------------
   const addModel = (m: LoadedModel) => {
     setModels((prev) => {
-      if (prev.some((p) => p.name === m.name)) return prev;
+      const old = prev.find((p) => p.name === m.name);
+      if (old && old.sizeBytes === m.sizeBytes) return prev;
+      if (old) {
+        // versión nueva del mismo archivo (se sustituyó el GLB en la ronda): reemplaza a la anterior
+        viewerRef.current?.removeModel(old.id);
+        disposeModel(old);
+        prev = prev.filter((p) => p !== old);
+      }
       m.id = m.name;
       m.elements.forEach((e) => (e.modelId = m.id));
       viewerRef.current?.addModel(m);
@@ -507,7 +514,10 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
   };
 
   const viewable = roundModels.filter((m) => /^(ifc|glb|gltf|fbx)$/.test(m.format));
-  const pending = viewable.filter((m) => !models.some((x) => x.name === m.name.replace(/\.[^.]+$/, '')));
+  // pendiente: no cargado, o cargado con otro tamaño (se sustituyó el archivo en la ronda)
+  const pending = viewable.filter(
+    (m) => !models.some((x) => x.name === m.name.replace(/\.[^.]+$/, '') && (!m.size || !x.sizeBytes || x.sizeBytes === m.size))
+  );
 
   /** Carga los modelos registrados en la ronda: nube primero, luego carpeta de OneDrive vinculada. */
   const loadRoundModels = async (withGesture: boolean) => {
@@ -543,11 +553,17 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     setLoading(null);
   };
 
+  // carga automática de los modelos de la nube que falten: al abrir y también cuando la ronda cambia sus modelos
+  // (p. ej. se sustituyeron los GLB) o llegan después de montar el visor. Cada archivo se intenta una vez.
+  const triedPaths = useRef(new Set<string>());
+  const pendingKey = pending.map((m) => `${m.storage_path}|${m.size}`).join(',');
   useEffect(() => {
-    if (autoTried.current) return;
     autoTried.current = true;
-    if (pending.some((m) => m.storage_path)) loadRoundModels(false);
-  }, []);
+    const todo = pending.filter((m) => m.storage_path && !triedPaths.current.has(`${m.storage_path}|${m.size}`));
+    if (!todo.length || loading) return;
+    todo.forEach((m) => triedPaths.current.add(`${m.storage_path}|${m.size}`));
+    loadRoundModels(false);
+  }, [pendingKey]);
 
   // ---------------- dibujo ----------------
   /** Color de la categoría de una interferencia según «Por:» (nivel, estatus, responsable…, o densidad). */
