@@ -29,13 +29,19 @@ Enlace directo con la plataforma (versión 2)
 
 Botón «Publicar ronda»
   Crea la ronda siguiente en la plataforma directo desde Clash Detective, sin exportar XML:
-  · Eliges el proyecto, el nombre de la ronda y los tests a publicar.
+  Orden de la ventana:
+    1 Proyecto de la plataforma
+    2 Test de la plataforma al que se agrega (para el test seleccionado en la lista 5)
+    3 Ronda: nueva (número consecutivo o el que elijas) o actualizar una existente;
+      nombre consecutivo o personalizado (sirve para volver a publicar una ronda borrada
+      con su número y nombre anterior)
+    4 Notas   5 Tests de Clash Detective (ninguno marcado por defecto)   6 Capturas
   · Interferencias con estatus, asignado, aprobado, distancia, punto, rejilla, elementos (Element ID /
     GUID / categoría / nivel / archivo) y comentarios de Navisworks.
   · Capturas: todas, solo New / Active (recomendado) o ninguna. Navisworks muestra cada clash en
     rojo / verde para tomarla; al terminar regresa a tu vista.
-  · Modelo GLB (opcional): se exporta con «Exportar GLB» y se sube a la ronda (mismas coordenadas:
-    las esferas caen en su lugar). Lo OCULTO no se exporta.
+  · Se publica sin modelo GLB; los modelos se suben aparte en la plataforma (Rondas › Modelos)
+    o con «Exportar GLB». Si actualizas una ronda, conserva sus modelos.
   · La plataforma calcula nuevas, persistentes y reabiertas, igual que al cargar un XML.
   · Si algo falla a medias, la ronda se borra sola: no quedan rondas incompletas.
 
