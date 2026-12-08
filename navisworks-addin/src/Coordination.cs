@@ -407,6 +407,7 @@ namespace BIMLoading.WebToXml
 
             Options o = Ask(doc, tests, projects);
             if (o == null) return 0;
+            if (!AskModels(doc, o)) return 0;
             PlatformLink.SetLink(o.ProjectId);
             string result = null;
             Progress prog = Autodesk.Navisworks.Api.Application.BeginProgress(T, "Leyendo Clash Detective…");
@@ -423,7 +424,57 @@ namespace BIMLoading.WebToXml
                 List<NavClash.Row> rows = new List<NavClash.Row>();
                 foreach (ClashTest t in o.Tests) rows.AddRange(NavClash.Results(t));
 
-                // 1) interferencias (+ capturas)
+                // 1) modelos GLB primero (mismas coordenadas que los clashes)
+                //    · «ronda anterior»: se reutilizan sus GLB, sin exportar nada
+                //    · exportar: los modelos elegidos, juntos en un GLB o uno por modelo
+                List<Dictionary<string, object>> models = new List<Dictionary<string, object>>();
+                string glbReport = null;
+                int reusedGlb = 0, exportedGlb = 0;
+                if (o.ReusePrev)
+                {
+                    int pn;
+                    models = GlbCache.PreviousModels(o.ProjectId, out pn) ?? new List<Dictionary<string, object>>();
+                    reusedGlb = models.Count;
+                }
+                else if (o.Glb)
+                {
+                    List<List<ModelItem>> groups = new List<List<ModelItem>>();
+                    List<ModelItem> chosen = o.Roots;
+                    if (chosen == null) { chosen = new List<ModelItem>(); foreach (ModelItem r in doc.Models.RootItems) chosen.Add(r); }
+                    if (o.Separate) foreach (ModelItem r in chosen) groups.Add(new List<ModelItem> { r });
+                    else groups.Add(chosen);
+                    string stem = Safe(string.IsNullOrEmpty(doc.FileName) ? "Modelo" : Path.GetFileNameWithoutExtension(doc.FileName));
+                    for (int gi = 0; gi < groups.Count; gi++)
+                    {
+                        List<ModelItem> grp = groups[gi];
+                        Directory.CreateDirectory(tmpDir);
+                        string name = o.Separate ? ExportGlbPlugin.SafeName(grp[0].DisplayName) : stem;
+                        string rep;
+                        prog.Update(0.02);
+                        List<string> files = ExportGlbPlugin.ExportForPublish(doc, Path.Combine(tmpDir, Safe(name) + ".glb"), o.Cell, grp.Count == chosen.Count && o.Roots == null ? null : grp, false, prog, out rep);
+                        if (files == null) throw new OperationCanceledException();
+                        glbReport = rep;
+                        List<Dictionary<string, object>> made = new List<Dictionary<string, object>>();
+                        foreach (string f in files)
+                        {
+                            FileInfo fi = new FileInfo(f);
+                            Dictionary<string, object> m = new Dictionary<string, object>();
+                            m["name"] = fi.Name; m["format"] = "glb"; m["size"] = fi.Length; m["discipline"] = null; m["archive_path"] = null;
+                            if (fi.Length <= 50L * 1048576)
+                            {
+                                string path = o.ProjectId + "/rondas/navisworks_" + batch + "/" + Safe(fi.Name);
+                                Api.Upload("models", path, File.ReadAllBytes(f), "application/octet-stream");
+                                m["storage_path"] = path;
+                            }
+                            else m["storage_path"] = null;
+                            made.Add(m);
+                        }
+                        models.AddRange(made);
+                        exportedGlb += made.Count;
+                    }
+                }
+
+                // 2) interferencias (+ capturas)
                 List<Dictionary<string, object>> results = new List<Dictionary<string, object>>();
                 int shots = 0, seq = 0;
                 // las capturas se suben en paralelo (4 a la vez) mientras Navisworks toma la siguiente
@@ -460,58 +511,6 @@ namespace BIMLoading.WebToXml
                 if (saved != null) try { doc.CurrentViewpoint.CopyFrom(saved); } catch { }
                 try { System.Threading.Tasks.Task.WaitAll(uploads.ToArray()); }
                 catch (AggregateException ae) { throw new Exception("No se pudieron subir las capturas: " + ae.InnerException.Message); }
-
-                // 2) modelo GLB (mismas coordenadas que los clashes)
-                //    · «ronda anterior»: se reutilizan sus GLB, sin exportar nada
-                //    · exportar: cada modelo (o grupo) que NO cambió desde la última publicación se reutiliza del caché
-                List<Dictionary<string, object>> models = new List<Dictionary<string, object>>();
-                string glbReport = null;
-                int reusedGlb = 0, exportedGlb = 0;
-                if (o.ReusePrev)
-                {
-                    models = GlbCache.PreviousModels(o.ProjectId);
-                    reusedGlb = models.Count;
-                }
-                else if (o.Glb)
-                {
-                    List<List<ModelItem>> groups = new List<List<ModelItem>>();
-                    List<ModelItem> chosen = o.Roots;
-                    if (chosen == null) { chosen = new List<ModelItem>(); foreach (ModelItem r in doc.Models.RootItems) chosen.Add(r); }
-                    if (o.Separate) foreach (ModelItem r in chosen) groups.Add(new List<ModelItem> { r });
-                    else groups.Add(chosen);
-                    string stem = Safe(string.IsNullOrEmpty(doc.FileName) ? "Modelo" : Path.GetFileNameWithoutExtension(doc.FileName));
-                    for (int gi = 0; gi < groups.Count; gi++)
-                    {
-                        List<ModelItem> grp = groups[gi];
-                        string key = GlbCache.Key(doc, o.ProjectId, o.Cell, grp);
-                        List<Dictionary<string, object>> cached = key != null ? GlbCache.Get(key) : null;
-                        if (cached != null) { models.AddRange(cached); reusedGlb += cached.Count; continue; }
-                        Directory.CreateDirectory(tmpDir);
-                        string name = o.Separate ? ExportGlbPlugin.SafeName(grp[0].DisplayName) : stem;
-                        string rep;
-                        List<string> files = ExportGlbPlugin.ExportForPublish(doc, Path.Combine(tmpDir, Safe(name) + ".glb"), o.Cell, grp.Count == chosen.Count && o.Roots == null ? null : grp, false, prog, out rep);
-                        if (files == null) throw new OperationCanceledException();
-                        glbReport = rep;
-                        List<Dictionary<string, object>> made = new List<Dictionary<string, object>>();
-                        foreach (string f in files)
-                        {
-                            FileInfo fi = new FileInfo(f);
-                            Dictionary<string, object> m = new Dictionary<string, object>();
-                            m["name"] = fi.Name; m["format"] = "glb"; m["size"] = fi.Length; m["discipline"] = null; m["archive_path"] = null;
-                            if (fi.Length <= 50L * 1048576)
-                            {
-                                string path = o.ProjectId + "/rondas/navisworks_" + batch + "/" + Safe(fi.Name);
-                                Api.Upload("models", path, File.ReadAllBytes(f), "application/octet-stream");
-                                m["storage_path"] = path;
-                            }
-                            else m["storage_path"] = null;
-                            made.Add(m);
-                        }
-                        models.AddRange(made);
-                        exportedGlb += made.Count;
-                        if (key != null) GlbCache.Put(key, made);
-                    }
-                }
 
                 // 3) ronda en la plataforma (por partes)
                 prog.Update(0.9);
@@ -602,6 +601,73 @@ namespace BIMLoading.WebToXml
             StringBuilder b = new StringBuilder();
             foreach (char c in s) b.Append(char.IsLetterOrDigit(c) && c < 128 || c == '.' || c == '-' || c == '_' ? c : '_');
             return b.ToString();
+        }
+
+        /// <summary>Paso 2: ¿reutilizar los modelos GLB que ya están en la plataforma? Si no, cuáles exportar y cómo.</summary>
+        private static bool AskModels(Document doc, Options o)
+        {
+            int prevNum;
+            List<Dictionary<string, object>> prev = null;
+            try { prev = GlbCache.PreviousModels(o.ProjectId, out prevNum); }
+            catch (OperationCanceledException) { return false; }
+            catch { prevNum = 0; }
+            if (prev != null)
+            {
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("La ronda R" + prevNum + " ya tiene " + prev.Count + " modelo(s) GLB en la plataforma:");
+                foreach (Dictionary<string, object> m in prev) sb.AppendLine("  · " + Api.Str(m, "name"));
+                sb.AppendLine();
+                sb.AppendLine("¿Reutilizar estos modelos en la nueva ronda?");
+                sb.AppendLine();
+                sb.AppendLine("Sí  = reutilizarlos (no se exporta nada: inmediato)");
+                sb.Append("No = exportar ahora los modelos de Navisworks");
+                DialogResult r = MessageBox.Show(sb.ToString(), T + " · Modelos", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (r == DialogResult.Cancel) return false;
+                if (r == DialogResult.Yes) { o.ReusePrev = true; o.Glb = false; return true; }
+            }
+
+            // exportar: modelos, juntos o por separado, y calidad
+            Form f = new Form();
+            f.Text = T + " · Exportar modelos GLB";
+            f.FormBorderStyle = FormBorderStyle.FixedDialog; f.StartPosition = FormStartPosition.CenterScreen;
+            f.MinimizeBox = false; f.MaximizeBox = false;
+            f.Font = new System.Drawing.Font("Segoe UI", 9f);
+            int y = 12;
+            Label l1 = new Label(); l1.SetBounds(16, y, 528, 34);
+            l1.Text = "Primero se exportan y suben los modelos (mismas coordenadas que los clashes); después las interferencias con sus capturas."; y += 40;
+            Label lm = new Label(); lm.Text = "Modelos a exportar (lo OCULTO en Navisworks no se exporta)"; lm.SetBounds(16, y, 528, 18); y += 20;
+            int nModels = 0;
+            foreach (ModelItem r in doc.Models.RootItems) nModels++;
+            int lh = Math.Min(160, Math.Max(40, nModels * 17 + 6));
+            CheckedListBox cml; RadioButton mTog, mSep;
+            ExportGlbPlugin.ModelPicker(doc, f, 16, y, 528, lh, out cml, out mTog, out mSep);
+            y += lh + 34;
+            Label lq = new Label(); lq.Text = "Calidad"; lq.SetBounds(16, y, 528, 18); y += 20;
+            ComboBox cq = new ComboBox(); cq.DropDownStyle = ComboBoxStyle.DropDownList; cq.SetBounds(16, y, 528, 24); y += 40;
+            cq.Items.AddRange(new object[] { "Exacta", "Media (1 cm, recomendada)", "Ligera (3 cm)", "Muy ligera (10 cm)" });
+            cq.SelectedIndex = 1;
+            Button ok = new Button(); ok.Text = "Exportar y publicar"; ok.SetBounds(16, y, 160, 34);
+            Button none = new Button(); none.Text = "Publicar sin modelo"; none.SetBounds(186, y, 160, 34);
+            Button cancel = new Button(); cancel.Text = "Cancelar"; cancel.SetBounds(444, y, 100, 34);
+            bool res = false;
+            ok.Click += delegate
+            {
+                List<ModelItem> chosen = ExportGlbPlugin.CheckedRoots(doc, cml);
+                if (chosen.Count == 0) { MessageBox.Show("Marca al menos un modelo (o usa «Publicar sin modelo»).", f.Text); return; }
+                o.Glb = true; o.ReusePrev = false;
+                o.Separate = chosen.Count >= 2 && mSep.Checked;
+                o.Roots = chosen.Count < nModels || o.Separate ? chosen : null;
+                double[] cells = { 0, 0.01, 0.03, 0.1 };
+                o.Cell = cells[cq.SelectedIndex];
+                res = true; f.Close();
+            };
+            none.Click += delegate { o.Glb = false; o.ReusePrev = false; res = true; f.Close(); };
+            cancel.Click += delegate { res = false; f.Close(); };
+            f.AcceptButton = ok; f.CancelButton = cancel;
+            f.ClientSize = new System.Drawing.Size(560, y + 48);
+            f.Controls.AddRange(new Control[] { l1, lm, lq, cq, ok, none, cancel });
+            f.ShowDialog();
+            return res;
         }
 
         private static Options Ask(Document doc, List<ClashTest> tests, List<Dictionary<string, object>> projects)
@@ -702,32 +768,10 @@ namespace BIMLoading.WebToXml
             ci.Items.AddRange(new object[] { "Todas (más lento)", "Solo las New / Active (recomendado)", "Ninguna" });
             ci.SelectedIndex = 1;
 
-            CheckBox cr = new CheckBox(); cr.Text = "Usar los modelos GLB de la ronda anterior (no exporta: inmediato)"; cr.SetBounds(16, y, 528, 22); y += 24;
-            CheckBox cg = new CheckBox(); cg.Text = "Exportar y subir el modelo GLB (los modelos que no cambiaron se reutilizan)"; cg.SetBounds(16, y, 528, 22); cg.Checked = true; y += 26;
-            ComboBox cq = new ComboBox(); cq.DropDownStyle = ComboBoxStyle.DropDownList; cq.SetBounds(36, y, 508, 24); y += 36;
-            cq.Items.AddRange(new object[] { "Exacta", "Media (1 cm, recomendada)", "Ligera (3 cm)", "Muy ligera (10 cm)" });
-            cq.SelectedIndex = 1;
-            Label lm = new Label(); lm.Text = "Modelos a exportar"; lm.SetBounds(36, y, 508, 18); y += 20;
-            int nModels = 0;
-            foreach (ModelItem r in doc.Models.RootItems) nModels++;
-            int lh = Math.Min(120, Math.Max(40, nModels * 17 + 6));
-            CheckedListBox cml; RadioButton mTog, mSep;
-            ExportGlbPlugin.ModelPicker(doc, f, 36, y, 508, lh, out cml, out mTog, out mSep);
-            y += lh + 32;
-            EventHandler glbUi = delegate
-            {
-                cg.Enabled = !cr.Checked;
-                bool on = cg.Checked && !cr.Checked;
-                cq.Enabled = on; cml.Enabled = on;
-                bool two = on && cml.CheckedItems.Count >= 2; mTog.Enabled = two; mSep.Enabled = two;
-            };
-            cg.CheckedChanged += glbUi;
-            cr.CheckedChanged += glbUi;
-
             Label hint = new Label(); hint.SetBounds(16, y, 528, 34); hint.ForeColor = System.Drawing.Color.DimGray;
-            hint.Text = "Lo OCULTO en Navisworks no se exporta al GLB. Durante la publicación Navisworks mostrará cada clash para tomar su captura."; y += 40;
+            hint.Text = "Al continuar se pregunta por los modelos GLB (reutilizar los existentes o exportarlos). Después se publican las interferencias con sus capturas."; y += 40;
 
-            Button ok = new Button(); ok.Text = "Publicar ronda"; ok.SetBounds(16, y, 150, 34);
+            Button ok = new Button(); ok.Text = "Continuar…"; ok.SetBounds(16, y, 150, 34);
             Button cancel = new Button(); cancel.Text = "Cancelar"; cancel.SetBounds(444, y, 100, 34);
             Options res = null;
             ok.Click += delegate
@@ -749,24 +793,13 @@ namespace BIMLoading.WebToXml
                     if (asMap[i] != null) o.As[tests[i]] = asMap[i];
                 }
                 o.Images = ci.SelectedIndex;
-                o.ReusePrev = cr.Checked;
-                o.Glb = cg.Checked && !cr.Checked;
-                if (o.Glb)
-                {
-                    List<ModelItem> chosen = ExportGlbPlugin.CheckedRoots(doc, cml);
-                    if (chosen.Count == 0) { MessageBox.Show("Marca al menos un modelo para el GLB (o desmarca «Exportar y subir el modelo GLB»).", T); return; }
-                    o.Separate = chosen.Count >= 2 && mSep.Checked;
-                    o.Roots = chosen.Count < nModels || o.Separate ? chosen : null;
-                }
-                double[] cells = { 0, 0.01, 0.03, 0.1 };
-                o.Cell = cells[cq.SelectedIndex];
                 res = o;
                 f.Close();
             };
             cancel.Click += delegate { f.Close(); };
             f.AcceptButton = ok; f.CancelButton = cancel;
             f.ClientSize = new System.Drawing.Size(560, y + 48);
-            f.Controls.AddRange(new Control[] { who, lp, cp, ln, tn, lo, to, lt, cl, la, ca, lainfo, li, ci, cr, cg, cq, lm, hint, ok, cancel });
+            f.Controls.AddRange(new Control[] { who, lp, cp, ln, tn, lo, to, lt, cl, la, ca, lainfo, li, ci, hint, ok, cancel });
             f.ShowDialog();
             return res;
         }
@@ -847,8 +880,9 @@ namespace BIMLoading.WebToXml
         }
 
         /// <summary>Modelos de la última ronda del proyecto que tenga modelos.</summary>
-        internal static List<Dictionary<string, object>> PreviousModels(string projectId)
+        internal static List<Dictionary<string, object>> PreviousModels(string projectId, out int number)
         {
+            number = 0;
             object o = Api.Get("/rest/v1/rounds?select=number,models&project_id=eq." + Uri.EscapeDataString(projectId) + "&order=number.desc&limit=20");
             object[] arr = o as object[];
             if (arr != null)
@@ -856,9 +890,9 @@ namespace BIMLoading.WebToXml
                 {
                     Dictionary<string, object> r = it as Dictionary<string, object>;
                     List<Dictionary<string, object>> ms = r != null ? Api.List(r, "models") : null;
-                    if (ms != null && ms.Count > 0) return ms;
+                    if (ms != null && ms.Count > 0) { number = (int)Api.Num(r, "number", 0); return ms; }
                 }
-            throw new Exception("Ninguna ronda anterior de este proyecto tiene modelos GLB. Desmarca «Usar los modelos de la ronda anterior» y exporta el GLB.");
+            return null;
         }
     }
 
