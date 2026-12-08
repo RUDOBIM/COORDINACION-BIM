@@ -132,6 +132,15 @@ function elementNodeOf(m: THREE.Mesh, scene: THREE.Object3D): THREE.Object3D {
   const p = m.parent;
   if (!p || p === scene) return m;
   if (!p.children.every((c) => (c as THREE.Mesh).isMesh)) return m;
+  // hijos con identificador BIM propio y distinto (GUID / Element ID) son elementos distintos aunque se llamen
+  // igual (p. ej. columnas o registros anidados que comparten nombre y Element ID): no se juntan
+  const idOf = (c: THREE.Object3D) => {
+    const u = (c.userData ?? {}) as Record<string, unknown>;
+    const v = u.guid ?? u.uniqueid ?? u.UniqueId ?? u.ifcguid ?? u.globalid ?? u.elementid ?? u.ElementId;
+    return v == null ? '' : String(v);
+  };
+  const own = idOf(m);
+  if (own && p.children.some((c) => c !== m && idOf(c) && idOf(c) !== own)) return m;
   const base = p.name.replace(/[_\s]+$/, '');
   const derived = (c: THREE.Object3D) => !c.name || (!!base && c.name.startsWith(base));
   // varias primitivas con el mismo nombre = un solo objeto; un hijo único solo se agrupa si su nombre deriva del padre
