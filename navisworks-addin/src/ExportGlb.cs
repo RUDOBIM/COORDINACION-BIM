@@ -279,7 +279,7 @@ namespace BIMLoading.WebToXml
             x.ById[k] = e;
             e.ElementId = parent.ElementId;
             e.Guid = guid;
-            e.Name = !string.IsNullOrEmpty(it.DisplayName) ? it.DisplayName : parent.Name;
+            e.Name = parent.Name;
             e.Category = parent.Category;
             e.Level = parent.Level;
             e.Source = x.Source;
@@ -288,7 +288,7 @@ namespace BIMLoading.WebToXml
         }
 
         /// <summary>Recorre el árbol de arriba abajo: omite lo oculto, hereda el elemento (antecesor con Element ID) y genera la geometría al pasar.</summary>
-        private static void Walk(ModelItem it, Elem owner, Ctx x)
+        private static void Walk(ModelItem it, Elem owner, Ctx x, string g = null)
         {
             if (x.Cancel || it.IsHidden) return;
             x.Visited++;
@@ -304,26 +304,23 @@ namespace BIMLoading.WebToXml
                 string id = ElementIdOf(it);
                 // los subnodos «Composite» repiten el Element ID de su elemento: se quedan en el mismo
                 if (id != null && (owner == null || owner.ElementId != id)) owner = MakeElem(it, id, x);
-                else if (owner != null)
-                {
-                    // subelemento con GUID propio (p. ej. columnas o registros de un grupo / familia anidada que
-                    // Navisworks cuelga de un mismo Element ID): es un elemento aparte, como en el clash de Navisworks
-                    string g = null;
-                    try { if (it.InstanceGuid != Guid.Empty) g = it.InstanceGuid.ToString(); } catch { }
-                    if (g != null && !string.Equals(g, owner.Guid, StringComparison.OrdinalIgnoreCase)) owner = MakeSub(it, owner, g, x);
-                }
+                // GUID más profundo de la ruta (el mismo que Navisworks reporta en el clash)
+                try { if (it.InstanceGuid != Guid.Empty) g = it.InstanceGuid.ToString(); } catch { }
             }
             if (it.HasGeometry)
             {
                 x.Geometries++;
                 Elem e = owner ?? MakeElem(it, null, x);
+                // un mismo Element ID con varios GUID (columnas o registros anidados / agrupados): cada GUID es un
+                // elemento aparte, igual que en el clash de Navisworks
+                if (owner != null && g != null && !string.Equals(g, owner.Guid, StringComparison.OrdinalIgnoreCase)) e = MakeSub(it, owner, g, x);
                 AddGeometry(it, e, x);
             }
             // los hijos se leen primero (el enumerador usa el hermano anterior) y se liberan al terminar
             List<ModelItem> kids = new List<ModelItem>(it.Children);
             for (int i = 0; i < kids.Count; i++)
             {
-                if (!x.Cancel) Walk(kids[i], owner, x);
+                if (!x.Cancel) Walk(kids[i], owner, x, g);
                 Free(kids[i]);
             }
         }
