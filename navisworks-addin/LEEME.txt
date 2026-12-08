@@ -47,7 +47,8 @@ Botón «Publicar ronda»
   · Si algo falla a medias, la ronda se borra sola: no quedan rondas incompletas.
 
 Botón «Traer seguimiento»
-  Aplica a Clash Detective lo que el equipo registró en la última ronda de la plataforma: estatus,
+  Eliges 1) el test y 2) la ronda (la más reciente por defecto) y aplica a Clash Detective lo que
+  el equipo registró en la plataforma para ese test en esa ronda: estatus,
   asignado a, aprobado por y fecha, y comentarios nuevos (no borra nada). Reemplaza a «Web to XML»
   sin descargar archivos. Guarda el NWF/NWD después.
 

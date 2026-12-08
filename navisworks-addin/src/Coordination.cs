@@ -1211,23 +1211,107 @@ namespace BIMLoading.WebToXml
             if (doc == null || doc.IsClear) { MessageBox.Show("Abre primero un modelo en Navisworks.", T); return 0; }
             string pid = ProjectOrAsk();
             if (pid == null) return 0;
+            // 1) elegir test  2) elegir ronda
+            string testName, roundId;
+            try { if (!PickTestRound(doc, pid, out testName, out roundId)) return 0; }
+            catch (OperationCanceledException) { return 0; }
+            catch (Exception ex) { MessageBox.Show("No se pudo leer la plataforma:\n" + ex.Message, T, MessageBoxButtons.OK, MessageBoxIcon.Error); return 0; }
             Dictionary<string, object> res;
             try
             {
                 Dictionary<string, object> body = new Dictionary<string, object>();
                 body["project_id"] = pid;
+                body["round_id"] = roundId;
                 res = Api.Call("pull", body);
             }
             catch (OperationCanceledException) { return 0; }
             catch (Exception ex) { MessageBox.Show("No se pudo leer la plataforma:\n" + ex.Message, T, MessageBoxButtons.OK, MessageBoxIcon.Error); return 0; }
             Dictionary<string, object> round = Api.Obj(res, "round");
-            if (round == null) { MessageBox.Show("El proyecto aún no tiene rondas en la plataforma.", T); return 0; }
-            List<Dictionary<string, object>> rows = Api.List(res, "clashes");
-            if (MessageBox.Show("Se aplicará al Clash Detective lo que el equipo registró en la plataforma para la ronda R" + Api.Str(round, "number") + " «" + Api.Str(round, "name") + "» (" + rows.Count + " interferencias):\n\n· Estatus, Asignado a, Aprobado por y fecha\n· Comentarios nuevos (no se borra nada)\n\nSe recomienda guardar una copia del NWF/NWD antes. ¿Continuar?", T, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return 0;
+            if (round == null) { MessageBox.Show("La ronda ya no existe en la plataforma.", T); return 0; }
+            List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+            foreach (Dictionary<string, object> c in Api.List(res, "clashes"))
+                if (string.Equals((Api.Str(c, "test_name") ?? "").Trim(), testName, StringComparison.OrdinalIgnoreCase)) rows.Add(c);
+            if (rows.Count == 0) { MessageBox.Show("El test «" + testName + "» no tiene interferencias en la ronda R" + Api.Str(round, "number") + ".", T); return 0; }
+            if (MessageBox.Show("Se aplicará al Clash Detective lo que el equipo registró en la plataforma para el test «" + testName + "», ronda R" + Api.Str(round, "number") + " «" + Api.Str(round, "name") + "» (" + rows.Count + " interferencias):\n\n· Estatus, Asignado a, Aprobado por y fecha\n· Comentarios nuevos (no se borra nada)\n\nSe recomienda guardar una copia del NWF/NWD antes. ¿Continuar?", T, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return 0;
             int found, missing, changed, comments;
             ApplyRows(doc, rows, out found, out missing, out changed, out comments);
             MessageBox.Show("Ronda R" + Api.Str(round, "number") + ": " + found + " interferencias encontradas en este modelo.\n\n· Con cambios aplicados: " + changed + "\n· Comentarios agregados: " + comments + (missing > 0 ? "\n\nNo están en este modelo: " + missing + " (de otros tests o ya no existen)." : "") + "\n\nGuarda el NWF/NWD para conservar los cambios.", T, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
+        }
+
+        /// <summary>Ventana: 1) test de la plataforma, 2) ronda de ese test (la más reciente por defecto).</summary>
+        private static bool PickTestRound(Document doc, string pid, out string testName, out string roundId)
+        {
+            testName = null; roundId = null;
+            string q = Uri.EscapeDataString(pid);
+            Dictionary<string, Dictionary<string, object>> roundById = new Dictionary<string, Dictionary<string, object>>();
+            object[] ra = Api.Get("/rest/v1/rounds?select=id,number,name,issued_at&project_id=eq." + q + "&order=number.desc") as object[];
+            if (ra != null) foreach (object it in ra) { Dictionary<string, object> r = it as Dictionary<string, object>; if (r != null) roundById[Api.Str(r, "id")] = r; }
+            if (roundById.Count == 0) { MessageBox.Show("El proyecto aún no tiene rondas en la plataforma.", T); return false; }
+            // test → rondas donde aparece (con su número de interferencias)
+            SortedDictionary<string, List<KeyValuePair<Dictionary<string, object>, int>>> byTest =
+                new SortedDictionary<string, List<KeyValuePair<Dictionary<string, object>, int>>>(StringComparer.OrdinalIgnoreCase);
+            object[] ta = Api.Get("/rest/v1/clash_tests?select=name,round_id,summary&project_id=eq." + q) as object[];
+            if (ta != null)
+                foreach (object it in ta)
+                {
+                    Dictionary<string, object> t = it as Dictionary<string, object>;
+                    if (t == null) continue;
+                    string n = (Api.Str(t, "name") ?? "").Trim();
+                    Dictionary<string, object> r;
+                    if (n.Length == 0 || n.StartsWith("~") || !roundById.TryGetValue(Api.Str(t, "round_id") ?? "", out r)) continue;
+                    Dictionary<string, object> sm = Api.Obj(t, "summary");
+                    int total = sm != null ? (int)Api.Num(sm, "total", 0) : 0;
+                    List<KeyValuePair<Dictionary<string, object>, int>> l;
+                    if (!byTest.TryGetValue(n, out l)) byTest[n] = l = new List<KeyValuePair<Dictionary<string, object>, int>>();
+                    l.Add(new KeyValuePair<Dictionary<string, object>, int>(r, total));
+                }
+            if (byTest.Count == 0) { MessageBox.Show("El proyecto aún no tiene tests publicados en la plataforma.", T); return false; }
+            foreach (List<KeyValuePair<Dictionary<string, object>, int>> l in byTest.Values)
+                l.Sort(delegate (KeyValuePair<Dictionary<string, object>, int> a, KeyValuePair<Dictionary<string, object>, int> b)
+                { return Api.Num(b.Key, "number", 0).CompareTo(Api.Num(a.Key, "number", 0)); });
+
+            Form f = new Form();
+            f.Text = T; f.FormBorderStyle = FormBorderStyle.FixedDialog; f.StartPosition = FormStartPosition.CenterScreen;
+            f.MinimizeBox = false; f.MaximizeBox = false; f.Font = new System.Drawing.Font("Segoe UI", 9f);
+            int y = 12;
+            Label l1 = new Label(); l1.Text = "1 · Test de la plataforma"; l1.SetBounds(16, y, 488, 18); y += 20;
+            ComboBox ct = new ComboBox(); ct.DropDownStyle = ComboBoxStyle.DropDownList; ct.SetBounds(16, y, 488, 24); y += 34;
+            Label l2 = new Label(); l2.Text = "2 · Ronda"; l2.SetBounds(16, y, 488, 18); y += 20;
+            ComboBox cr = new ComboBox(); cr.DropDownStyle = ComboBoxStyle.DropDownList; cr.SetBounds(16, y, 488, 24); y += 34;
+            Label info = new Label(); info.ForeColor = System.Drawing.Color.DimGray; info.SetBounds(16, y, 488, 34); y += 40;
+            info.Text = "Se aplican a Clash Detective el estatus, asignado, aprobado y los comentarios nuevos de ese test en esa ronda.";
+            Button ok = new Button(); ok.Text = "Traer seguimiento"; ok.SetBounds(16, y, 150, 32);
+            Button cancel = new Button(); cancel.Text = "Cancelar"; cancel.SetBounds(404, y, 100, 32);
+            f.ClientSize = new System.Drawing.Size(520, y + 46);
+
+            List<string> names = new List<string>(byTest.Keys);
+            HashSet<string> inDoc = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try { foreach (ClashTest t in NavClash.Tests(doc)) inDoc.Add((t.DisplayName ?? "").Trim()); } catch { }
+            int selT = 0;
+            for (int i = 0; i < names.Count; i++)
+            {
+                ct.Items.Add(names[i] + (inDoc.Contains(names[i]) ? "" : "   (no está en este modelo)"));
+                if (selT == 0 && inDoc.Contains(names[i])) selT = i;
+            }
+            ct.SelectedIndexChanged += delegate
+            {
+                cr.Items.Clear();
+                foreach (KeyValuePair<Dictionary<string, object>, int> kv in byTest[names[ct.SelectedIndex]])
+                    cr.Items.Add("R" + Api.Str(kv.Key, "number") + " · " + Api.Str(kv.Key, "name") + "  (" + Api.Str(kv.Key, "issued_at") + ") · " + kv.Value + " interferencias");
+                if (cr.Items.Count > 0) cr.SelectedIndex = 0;
+            };
+            ct.SelectedIndex = selT;
+            bool accepted = false;
+            ok.Click += delegate { if (cr.SelectedIndex < 0) return; accepted = true; f.Close(); };
+            cancel.Click += delegate { f.Close(); };
+            f.AcceptButton = ok; f.CancelButton = cancel;
+            f.Controls.AddRange(new Control[] { l1, ct, l2, cr, info, ok, cancel });
+            f.ShowDialog();
+            if (!accepted) return false;
+            testName = names[ct.SelectedIndex];
+            roundId = Api.Str(byTest[testName][cr.SelectedIndex].Key, "id");
+            return true;
         }
 
         internal static void ApplyRows(Document doc, List<Dictionary<string, object>> rows, out int found, out int missing, out int changed, out int comments)
