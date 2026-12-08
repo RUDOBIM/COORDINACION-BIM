@@ -67,4 +67,4 @@ $xml = @"
 $components</ApplicationPackage>
 "@
 [IO.File]::WriteAllText((Join-Path $bundle 'PackageContents.xml'), $xml, (New-Object System.Text.UTF8Encoding($false)))
-Fin ("Complemento BIM Loading instalado.`n`n" + $log.ToString() + "`nAbre Navisworks Manage, ve a la pestaña «BIM Loading»:`n· Plataforma: Plataforma, Vincular proyecto, Panel en vivo`n· Coordinación: Publicar ronda, Sincronizar`n· M3D: Exportar GLB · Importar: Web to XML · Cuenta: Sesión") 'Information'
+Fin ("Complemento BIM Loading instalado.`n`n" + $log.ToString() + "`nAbre Navisworks Manage, ve a la pestaña «BIM Loading»:`n· Plataforma: Sesión, Plataforma, Vincular proyecto, Panel en vivo`n· Coordinación: Publicar ronda, Sincronizar`n· M3D: Exportar GLB · Importar: Web to XML") 'Information'

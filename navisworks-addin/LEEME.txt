@@ -17,9 +17,9 @@ Instalar (una sola vez)
      Se compila e instala solo para las versiones de Navisworks Manage que tengas (2025, 2026, 2027).
 
 Pestaña «BIM Loading»:
-  · Plataforma: Plataforma, Vincular proyecto, Panel en vivo
+  · Plataforma: Sesión, Plataforma, Vincular proyecto, Panel en vivo
   · Coordinación: Publicar ronda, Sincronizar   (enlace directo, sin archivos)
-  · M3D: Exportar GLB · Importar: Web to XML · Cuenta: Sesión
+  · M3D: Exportar GLB · Importar: Web to XML
 
 Enlace directo con la plataforma (versión 2)
   La primera vez que uses un botón de «Coordinación» o el «Panel en vivo» te pide iniciar sesión con

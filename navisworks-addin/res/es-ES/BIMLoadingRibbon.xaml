@@ -5,6 +5,7 @@
   <RibbonTab Id="ID_BIMLoading_Tab" KeyTip="BL">
     <RibbonPanel x:Uid="ID_BL_Panel_Plataforma">
       <RibbonPanelSource x:Uid="ID_BL_PanelSource_Plataforma" Title="Plataforma" KeyTip="P">
+        <local:NWRibbonButton x:Uid="ID_BL_Sesion" Id="ID_BL_Sesion" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="X" />
         <local:NWRibbonButton x:Uid="ID_BL_Plataforma" Id="ID_BL_Plataforma" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="P" />
         <local:NWRibbonButton x:Uid="ID_BL_Vincular" Id="ID_BL_Vincular" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="V" />
         <local:NWRibbonButton x:Uid="ID_BL_Panel" Id="ID_BL_Panel" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="E" />
@@ -24,11 +25,6 @@
     <RibbonPanel x:Uid="ID_BL_Panel_Importar">
       <RibbonPanelSource x:Uid="ID_BL_PanelSource_Importar" Title="Importar" KeyTip="I">
         <local:NWRibbonButton x:Uid="ID_BL_WebToXml" Id="ID_BL_WebToXml" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="W" />
-      </RibbonPanelSource>
-    </RibbonPanel>
-    <RibbonPanel x:Uid="ID_BL_Panel_Cuenta">
-      <RibbonPanelSource x:Uid="ID_BL_PanelSource_Cuenta" Title="Cuenta" KeyTip="U">
-        <local:NWRibbonButton x:Uid="ID_BL_Sesion" Id="ID_BL_Sesion" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="X" />
       </RibbonPanelSource>
     </RibbonPanel>
   </RibbonTab>
