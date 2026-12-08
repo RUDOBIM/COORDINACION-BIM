@@ -710,8 +710,12 @@ namespace BIMLoading.WebToXml
         }
 
         /// <summary>Paso 2: ¿reutilizar los modelos GLB que ya están en la plataforma? Si no, cuáles exportar y cómo.</summary>
+        /// <summary>Por ahora no se pregunta por los modelos: se publica sin modelo (true = volver a preguntar).</summary>
+        private const bool AskForModels = false;
+
         private static bool AskModels(Document doc, Options o)
         {
+            if (!AskForModels) { o.Glb = false; o.ReusePrev = false; o.ReuseRest = null; return true; }
             int prevNum;
             DateTime prevAt = DateTime.MinValue;
             List<Dictionary<string, object>> prev = null;
@@ -955,9 +959,9 @@ namespace BIMLoading.WebToXml
             ci.SelectedIndex = 1;
 
             Label hint = new Label(); hint.SetBounds(16, y, 528, 34); hint.ForeColor = System.Drawing.Color.DimGray;
-            hint.Text = "Al continuar se pregunta por los modelos GLB (reutilizar los existentes o exportarlos). Después se publican las interferencias con sus capturas."; y += 40;
+            hint.Text = "Se publican las interferencias con sus capturas, sin modelo GLB (si actualizas una ronda, conserva sus modelos). Los modelos se suben aparte en la plataforma (Rondas › Modelos)."; y += 40;
 
-            Button ok = new Button(); ok.Text = "Continuar…"; ok.SetBounds(16, y, 150, 34);
+            Button ok = new Button(); ok.Text = "Publicar"; ok.SetBounds(16, y, 150, 34);
             Button cancel = new Button(); cancel.Text = "Cancelar"; cancel.SetBounds(444, y, 100, 34);
             Options res = null;
             ok.Click += delegate
