@@ -88,11 +88,36 @@ async function projects(db: SupabaseClient, jwt: string) {
 //   publish_append → agrega un bloque de interferencias (≈ 1 000 por llamada)
 //   publish_commit → calcula estadísticas, seguimiento (nuevas / persistentes / reabiertas) y sincroniza
 //   publish_abort  → borra la ronda si algo falló a medias
+// Con into_round_id se ACTUALIZA una ronda existente: los tests publicados se cargan aparte (prefijo REPL) y
+// en publish_commit sustituyen a los tests del mismo nombre de esa ronda; los demás tests de la ronda no cambian.
+const REPL = '~reemplazo~';
 async function publishBegin(db: SupabaseClient, b: any) {
   const pid = String(b.project_id || '');
   await needRole(db, pid, true);
   const tests: any[] = b.tests ?? [];
   if (!tests.length) throw new HttpError(400, 'No hay tests de Clash Detective para publicar.');
+  if (b.into_round_id) {
+    const round = await roundOf(db, pid, String(b.into_round_id));
+    // restos de un intento anterior que se cortó
+    await dropReplacements(db, round.id);
+    const { data: mx } = await db.from('clash_tests').select('sort_order').eq('round_id', round.id).order('sort_order', { ascending: false }).limit(1).maybeSingle();
+    const base = ((mx?.sort_order as number) ?? 0) + 1;
+    const { error: tErr } = await db.from('clash_tests').insert(
+      tests.map((t, i) => ({
+        round_id: round.id,
+        project_id: pid,
+        name: REPL + String(t.name),
+        test_type: t.testType || 'Hard',
+        tolerance: typeof t.tolerance === 'number' ? t.tolerance : null,
+        units: t.units || 'm',
+        status: t.status ?? null,
+        summary: {},
+        sort_order: base + i,
+      }))
+    );
+    fail(tErr);
+    return { ok: true, round, replace: true };
+  }
   const { data: last } = await db.from('rounds').select('number').eq('project_id', pid).order('number', { ascending: false }).limit(1).maybeSingle();
   const number = Number(b.number) > 0 ? Number(b.number) : (last?.number ?? 0) + 1;
   const { data: round, error } = await db
@@ -133,6 +158,14 @@ async function publishBegin(db: SupabaseClient, b: any) {
   return { ok: true, round };
 }
 
+async function dropReplacements(db: SupabaseClient, roundId: string) {
+  const { data: tmp } = await db.from('clash_tests').select('id').eq('round_id', roundId).like('name', REPL + '%');
+  const ids = (tmp ?? []).map((t: any) => t.id);
+  if (!ids.length) return;
+  await db.from('clashes').delete().in('test_id', ids);
+  await db.from('clash_tests').delete().in('id', ids);
+}
+
 async function roundOf(db: SupabaseClient, pid: string, rid: string) {
   const { data, error } = await db.from('rounds').select('id,number,name,project_id').eq('id', rid).eq('project_id', pid).maybeSingle();
   fail(error);
@@ -149,13 +182,14 @@ async function publishAppend(db: SupabaseClient, b: any) {
   const { data: testRows, error: tErr } = await db.from('clash_tests').select('id,name').eq('round_id', round.id);
   fail(tErr);
   const testId = new Map((testRows ?? []).map((r: any) => [r.name, r.id]));
+  const pre = b.replace ? REPL : '';
   const rows = (b.results ?? []).map((raw: any) => {
     const r = { ...raw, testName: String(raw.testName), status: normStatus(raw.status), comments: raw.comments ?? [] };
-    if (!testId.has(r.testName)) throw new HttpError(400, `Test desconocido: ${r.testName}`);
+    if (!testId.has(pre + r.testName)) throw new HttpError(400, `Test desconocido: ${r.testName}`);
     return {
       round_id: round.id,
       project_id: pid,
-      test_id: testId.get(r.testName),
+      test_id: testId.get(pre + r.testName),
       test_name: r.testName,
       clash_key: clashMatchKey(r),
       seq: Number(raw.seq) || 0,
@@ -179,6 +213,22 @@ async function publishCommit(db: SupabaseClient, b: any) {
   await needRole(db, pid, true);
   const round = await roundOf(db, pid, String(b.round_id || ''));
   const number = round.number;
+  if (b.replace) {
+    // los tests nuevos sustituyen a los del mismo nombre (sus interferencias anteriores se borran)
+    const { data: all } = await db.from('clash_tests').select('id,name,sort_order').eq('round_id', round.id);
+    for (const t of (all ?? []).filter((x: any) => String(x.name).startsWith(REPL))) {
+      const real = String(t.name).slice(REPL.length);
+      const old = (all ?? []).filter((x: any) => x.name === real);
+      for (const o of old) {
+        const { error: e1 } = await db.from('clashes').delete().eq('test_id', o.id);
+        fail(e1);
+        const { error: e2 } = await db.from('clash_tests').delete().eq('id', o.id);
+        fail(e2);
+      }
+      const { error: e3 } = await db.from('clash_tests').update({ name: real, sort_order: old.length ? old[0].sort_order : t.sort_order }).eq('id', t.id);
+      fail(e3);
+    }
+  }
   const rows = await fetchAll<{ clash_key: string; test_name: string; status: string }>((a, z) =>
     db.from('clashes').select('clash_key,test_name,status').eq('round_id', round.id).order('seq').range(a, z)
   );
@@ -233,6 +283,12 @@ async function publishCommit(db: SupabaseClient, b: any) {
 async function publishAbort(db: SupabaseClient, b: any) {
   const pid = String(b.project_id || '');
   await needRole(db, pid, true);
+  if (b.replace) {
+    // actualización de una ronda existente: solo se quita lo nuevo; la ronda queda como estaba
+    const round = await roundOf(db, pid, String(b.round_id || ''));
+    await dropReplacements(db, round.id);
+    return { ok: true };
+  }
   const { error } = await db.from('rounds').delete().eq('id', String(b.round_id || '')).eq('project_id', pid);
   fail(error);
   return { ok: true };

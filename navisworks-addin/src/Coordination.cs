@@ -425,6 +425,7 @@ namespace BIMLoading.WebToXml
         private class Options
         {
             public string ProjectId, ProjectName, Name, Notes;
+            public string IntoRoundId, IntoRoundLabel; // actualizar una ronda existente (null = ronda nueva)
             public List<ClashTest> Tests = new List<ClashTest>();
             public Dictionary<ClashTest, string> As = new Dictionary<ClashTest, string>(); // test de Navisworks → test de la plataforma
             public int Images; // 0 todas, 1 solo New/Active, 2 ninguna
@@ -579,6 +580,8 @@ namespace BIMLoading.WebToXml
                 begin["notes"] = o.Notes;
                 begin["issued_at"] = DateTime.Now.ToString("yyyy-MM-dd");
                 begin["models"] = models;
+                bool replace = o.IntoRoundId != null;
+                if (replace) begin["into_round_id"] = o.IntoRoundId;
                 List<Dictionary<string, object>> tmeta = new List<Dictionary<string, object>>();
                 foreach (ClashTest t in o.Tests)
                 {
@@ -599,6 +602,7 @@ namespace BIMLoading.WebToXml
                     Dictionary<string, object> ap = new Dictionary<string, object>();
                     ap["project_id"] = o.ProjectId;
                     ap["round_id"] = roundId;
+                    if (replace) ap["replace"] = true;
                     ap["results"] = results.GetRange(i, Math.Min(500, results.Count - i));
                     Api.Call("publish_append", ap);
                     if (!prog.Update(0.9 + 0.08 * (i + 500) / Math.Max(1, results.Count))) throw new OperationCanceledException();
@@ -606,11 +610,17 @@ namespace BIMLoading.WebToXml
                 Dictionary<string, object> cm = new Dictionary<string, object>();
                 cm["project_id"] = o.ProjectId;
                 cm["round_id"] = roundId;
+                if (replace)
+                {
+                    cm["replace"] = true;
+                    if (models.Count > 0) cm["models"] = models; // sin modelo: la ronda conserva los suyos
+                }
                 Dictionary<string, object> rc = Api.Call("publish_commit", cm);
                 roundId = null; // ya no se debe borrar
 
                 StringBuilder sb = new StringBuilder();
-                sb.AppendLine("Ronda R" + Api.Str(round, "number") + " «" + o.Name + "» publicada en «" + o.ProjectName + "».");
+                if (replace) sb.AppendLine("Ronda R" + Api.Str(round, "number") + " «" + Api.Str(round, "name") + "» actualizada en «" + o.ProjectName + "» (se sustituyeron los tests publicados; los demás tests de la ronda no cambiaron).");
+                else sb.AppendLine("Ronda R" + Api.Str(round, "number") + " «" + o.Name + "» publicada en «" + o.ProjectName + "».");
                 sb.AppendLine();
                 sb.AppendLine("Interferencias: " + Api.Str(rc, "total"));
                 sb.AppendLine("  · Nuevas: " + Api.Str(rc, "new_keys"));
@@ -639,11 +649,12 @@ namespace BIMLoading.WebToXml
                     {
                         Dictionary<string, object> ab = new Dictionary<string, object>();
                         ab["project_id"] = o.ProjectId; ab["round_id"] = roundId;
+                        if (o.IntoRoundId != null) ab["replace"] = true; // solo se quita lo nuevo: la ronda queda como estaba
                         Api.Call("publish_abort", ab);
                     }
                     catch { }
                 if (!(ex is OperationCanceledException))
-                    MessageBox.Show("No se pudo publicar la ronda:\n" + ex.Message + "\n\nNo quedó ninguna ronda a medias en la plataforma.", T, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("No se pudo publicar la ronda:\n" + ex.Message + (o.IntoRoundId != null ? "\n\nLa ronda existente quedó como estaba." : "\n\nNo quedó ninguna ronda a medias en la plataforma."), T, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
@@ -807,12 +818,40 @@ namespace BIMLoading.WebToXml
             }
             cp.SelectedIndex = sel;
 
+            // destino: ronda nueva o actualizar una ronda existente (sustituye solo los tests que se publican)
+            Label ld = new Label(); ld.Text = "Destino"; ld.SetBounds(16, y, 528, 18); y += 20;
+            ComboBox cd = new ComboBox(); cd.DropDownStyle = ComboBoxStyle.DropDownList; cd.SetBounds(16, y, 528, 24); y += 32;
+            List<Dictionary<string, object>> rounds = new List<Dictionary<string, object>>();
             Label ln = new Label(); ln.Text = "Nombre de la ronda"; ln.SetBounds(16, y, 528, 18); y += 20;
             TextBox tn = new TextBox(); tn.SetBounds(16, y, 528, 24); y += 32;
             EventHandler setName = delegate
             {
                 int next = (int)Api.Num(projects[cp.SelectedIndex], "last_round", 0) + 1;
                 tn.Text = "Ronda " + next + " · " + DateTime.Now.ToString("dd/MM/yyyy");
+                rounds.Clear();
+                cd.Items.Clear();
+                cd.Items.Add("Ronda nueva (R" + next + ")");
+                try
+                {
+                    object ro = Api.Get("/rest/v1/rounds?select=id,number,name,issued_at&project_id=eq." + Uri.EscapeDataString(Api.Str(projects[cp.SelectedIndex], "id")) + "&order=number.desc");
+                    object[] arr = ro as object[];
+                    if (arr != null)
+                        foreach (object it in arr)
+                        {
+                            Dictionary<string, object> rr0 = it as Dictionary<string, object>;
+                            if (rr0 == null) continue;
+                            rounds.Add(rr0);
+                            cd.Items.Add("Actualizar R" + Api.Str(rr0, "number") + " · " + Api.Str(rr0, "name") + "  (" + Api.Str(rr0, "issued_at") + ")");
+                        }
+                }
+                catch { }
+                cd.SelectedIndex = 0;
+            };
+            cd.SelectedIndexChanged += delegate
+            {
+                bool upd = cd.SelectedIndex > 0;
+                tn.Enabled = !upd;
+                ln.Text = upd ? "Nombre de la ronda (se conserva el de la ronda que se actualiza)" : "Nombre de la ronda";
             };
             cp.SelectedIndexChanged += setName;
             setName(null, null);
@@ -888,12 +927,20 @@ namespace BIMLoading.WebToXml
             ok.Click += delegate
             {
                 if (cl.CheckedIndices.Count == 0) { MessageBox.Show("Marca al menos un test.", T); return; }
-                if (tn.Text.Trim().Length == 0) { MessageBox.Show("Escribe el nombre de la ronda.", T); return; }
+                if (cd.SelectedIndex == 0 && tn.Text.Trim().Length == 0) { MessageBox.Show("Escribe el nombre de la ronda.", T); return; }
                 Options o = new Options();
                 Dictionary<string, object> p = projects[cp.SelectedIndex];
                 o.ProjectId = Api.Str(p, "id");
                 o.ProjectName = Api.Str(p, "name");
                 o.Name = tn.Text.Trim();
+                if (cd.SelectedIndex > 0)
+                {
+                    Dictionary<string, object> rr = rounds[cd.SelectedIndex - 1];
+                    o.IntoRoundId = Api.Str(rr, "id");
+                    o.IntoRoundLabel = "R" + Api.Str(rr, "number") + " · " + Api.Str(rr, "name");
+                    o.Name = Api.Str(rr, "name");
+                    if (MessageBox.Show("Se actualizará la ronda " + o.IntoRoundLabel + ":\n\nLos tests marcados sustituyen a los del mismo nombre en esa ronda (sus interferencias anteriores se reemplazan). Los demás tests de la ronda no cambian y NO se crea una ronda nueva.\n\nEl seguimiento, responsables y comentarios se conservan (van con cada interferencia).\n\n¿Continuar?", T, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+                }
                 o.Notes = to.Text.Trim();
                 HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (int i in cl.CheckedIndices)
@@ -910,7 +957,7 @@ namespace BIMLoading.WebToXml
             cancel.Click += delegate { f.Close(); };
             f.AcceptButton = ok; f.CancelButton = cancel;
             f.ClientSize = new System.Drawing.Size(560, y + 48);
-            f.Controls.AddRange(new Control[] { who, lp, cp, ln, tn, lo, to, lt, cl, la, ca, lainfo, li, ci, hint, ok, cancel });
+            f.Controls.AddRange(new Control[] { who, lp, cp, ld, cd, ln, tn, lo, to, lt, cl, la, ca, lainfo, li, ci, hint, ok, cancel });
             f.ShowDialog();
             return res;
         }
