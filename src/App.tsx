@@ -462,6 +462,10 @@ export default function App({ initialTests, initialSelectedClashId, onPersistCom
       }))
     );
   const handleEditClash = (clash: ClashResult, patch: Partial<ClashResult>) => {
+    // como en Navisworks: al resolver / aprobar se registra quién y cuándo (si aún no hay)
+    const today = new Date().toISOString().slice(0, 10);
+    if (patch.status === 'resolved' && !clash.resolvedBy) patch = { ...patch, resolvedBy: getCurrentUserName() || undefined, resolvedDate: clash.resolvedDate || today };
+    if (patch.status === 'approved' && !clash.approvedBy) patch = { ...patch, approvedBy: getCurrentUserName() || undefined, approvedDate: clash.approvedDate || today };
     patchClash(clash.id, (r) => ({ ...r, ...patch }));
     void onPersistClashEdit?.(clash, patch);
   };

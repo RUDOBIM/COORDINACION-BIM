@@ -308,12 +308,16 @@ async function pull(db: SupabaseClient, b: any) {
     db
       .from('clashes')
       .select(
-        'clash_key,test_name,status,distance,grid_location,guid:data->>guid,name:data->>name,assignedTo:data->>assignedTo,approvedBy:data->>approvedBy,approvedDate:data->>approvedDate,clashPoint:data->clashPoint,imagePath:data->>imagePath'
+        'clash_key,test_name,status,distance,grid_location,guid:data->>guid,name:data->>name,assignedTo:data->>assignedTo,approvedBy:data->>approvedBy,approvedDate:data->>approvedDate,resolvedBy:data->>resolvedBy,resolvedDate:data->>resolvedDate,priority:data->>priority,description:data->>description,clashPoint:data->clashPoint,imagePath:data->>imagePath'
       )
       .eq('round_id', round.id)
       .order('seq')
       .range(a, z)
   );
+  if (b.test_name) {
+    const tn = String(b.test_name).trim().toLowerCase();
+    for (let i = clashes.length - 1; i >= 0; i--) if (String(clashes[i].test_name ?? '').trim().toLowerCase() !== tn) clashes.splice(i, 1);
+  }
   const tracking = await fetchAll<any>((a, z) =>
     db
       .from('clash_tracking')
@@ -365,9 +369,18 @@ async function changes(db: SupabaseClient, b: any) {
     .limit(1000);
   fail(e2);
   const { data: last } = await db.from('rounds').select('id,number,name').eq('project_id', pid).order('number', { ascending: false }).limit(1).maybeSingle();
+  const { data: sync } = await db
+    .from('sync_requests')
+    .select('id,round_id,test_name,requested_name,created_at')
+    .eq('project_id', pid)
+    .eq('direction', 'to_navisworks')
+    .is('applied_at', null)
+    .order('created_at')
+    .limit(20);
   return {
     server_time: now,
     latest_round: last ?? null,
+    sync_requests: sync ?? [],
     tracking: trk ?? [],
     comments: (com ?? []).map((m: any) => ({
       id: m.id,
@@ -414,36 +427,76 @@ async function setTracking(db: SupabaseClient, b: any) {
   return { ok: true, updated: keys.length };
 }
 
-async function pushStatus(db: SupabaseClient, b: any) {
+const SYNC_FIELDS = ['assignedTo', 'approvedBy', 'approvedDate', 'resolvedBy', 'resolvedDate', 'description', 'priority'] as const;
+const stripRound = (t: string) => String(t ?? '').replace(/^\[R\d+\]\s*/, '').trim();
+
+// Navisworks → plataforma: Assigned To, Approved By / Date, Resolved By / Date, Status, Priority, Description y comentarios nuevos
+async function pushStatus(db: SupabaseClient, b: any, jwt: string) {
   const pid = String(b.project_id || '');
   await needRole(db, pid, true);
   const round = await latestRound(db, pid, b.round_id);
   if (!round) throw new HttpError(400, 'El proyecto no tiene rondas.');
-  const items: { clash_key: string; status?: string; assignedTo?: string; approvedBy?: string; approvedDate?: string }[] = b.items ?? [];
-  const byKey = new Map(items.map((i) => [i.clash_key, i]));
+  const testName = b.test_name ? String(b.test_name).trim().toLowerCase() : null;
+  const items: any[] = b.items ?? [];
+  const byKey = new Map(items.map((i) => [String(i.clash_key), i]));
   const keys = [...byKey.keys()];
   let changed = 0;
+  const matched: { key: string; data: any; it: any }[] = [];
   for (let i = 0; i < keys.length; i += 200) {
-    const { data, error } = await db.from('clashes').select('id,clash_key,status,data').eq('round_id', round.id).in('clash_key', keys.slice(i, i + 200));
+    const { data, error } = await db.from('clashes').select('id,clash_key,test_name,status,data').eq('round_id', round.id).in('clash_key', keys.slice(i, i + 200));
     fail(error);
     for (const row of data ?? []) {
+      if (testName && String(row.test_name ?? '').trim().toLowerCase() !== testName) continue;
       const it = byKey.get(row.clash_key)!;
       const d = { ...(row.data as any) };
+      matched.push({ key: row.clash_key, data: d, it });
       let dirty = false;
       if (it.status && normStatus(it.status) !== row.status) {
         d.status = normStatus(it.status);
         dirty = true;
       }
-      for (const f of ['assignedTo', 'approvedBy', 'approvedDate'] as const)
-        if (it[f] !== undefined && (it[f] || '') !== (d[f] || '')) {
-          d[f] = it[f] || undefined;
+      for (const f of SYNC_FIELDS)
+        if (it[f] !== undefined && String(it[f] ?? '') !== String(d[f] ?? '')) {
+          d[f] = it[f] === '' || it[f] === null ? undefined : it[f];
           dirty = true;
         }
       if (!dirty) continue;
-      const { error: e2 } = await db.from('clashes').update({ data: d, status: d.status }).eq('id', row.id);
+      const { error: e2 } = await db.from('clashes').update({ data: d, status: d.status ?? row.status }).eq('id', row.id);
       fail(e2);
       changed++;
     }
+  }
+  // comentarios de Navisworks que la plataforma aún no tiene
+  let commentsAdded = 0;
+  const withComments = matched.filter((m) => Array.isArray(m.it.comments) && m.it.comments.length);
+  if (withComments.length) {
+    const me = await userName(db, jwt);
+    const have = new Map<string, Set<string>>();
+    const ck = withComments.map((m) => m.key);
+    for (let i = 0; i < ck.length; i += 200) {
+      const { data } = await db.from('clash_comments').select('clash_key,body').eq('project_id', pid).in('clash_key', ck.slice(i, i + 200));
+      for (const c of data ?? []) {
+        if (!have.has(c.clash_key)) have.set(c.clash_key, new Set());
+        have.get(c.clash_key)!.add(stripRound(c.body));
+      }
+    }
+    const rows: any[] = [];
+    for (const m of withComments) {
+      const set = have.get(m.key) ?? new Set<string>();
+      for (const c of m.data.comments ?? []) set.add(stripRound(c.body)); // los que ya venían del XML / publicación
+      for (const c of m.it.comments) {
+        const body = stripRound(c.body);
+        if (!body || set.has(body)) continue;
+        set.add(body);
+        rows.push({ project_id: pid, clash_key: m.key, body, author_id: me.id, author_name: c.author || me.name, round_number: round.number });
+      }
+      have.set(m.key, set);
+    }
+    for (let i = 0; i < rows.length; i += 200) {
+      const { error } = await db.from('clash_comments').insert(rows.slice(i, i + 200));
+      fail(error);
+    }
+    commentsAdded = rows.length;
   }
   if (changed) {
     // conteos por estatus de la ronda
@@ -452,8 +505,36 @@ async function pushStatus(db: SupabaseClient, b: any) {
     const st: any = { ...(r?.stats ?? {}), total: rows.length, new: 0, active: 0, reviewed: 0, approved: 0, resolved: 0 };
     rows.forEach((x) => x.status in st && st[x.status]++);
     await db.from('rounds').update({ stats: st }).eq('id', round.id);
+    const { error: sErr } = await db.rpc('sync_round_tracking', { rid: round.id });
+    if (sErr) console.warn('sync_round_tracking', sErr.message);
   }
-  return { ok: true, round, changed };
+  // historial de sincronizaciones
+  const me = await userName(db, jwt).catch(() => null);
+  await db.from('sync_requests').insert({
+    project_id: pid,
+    round_id: round.id,
+    test_name: b.test_name ?? null,
+    direction: 'to_platform',
+    requested_name: me?.name ?? null,
+    applied_at: new Date().toISOString(),
+    applied_name: me?.name ?? null,
+    result: { matched: matched.length, changed, comments: commentsAdded },
+  });
+  return { ok: true, round, matched: matched.length, changed, comments_added: commentsAdded };
+}
+
+// Navisworks avisa que ya aplicó una sincronización pedida desde la plataforma
+async function syncDone(db: SupabaseClient, b: any, jwt: string) {
+  const pid = String(b.project_id || '');
+  await needRole(db, pid, true);
+  const me = await userName(db, jwt);
+  const { error } = await db
+    .from('sync_requests')
+    .update({ applied_at: new Date().toISOString(), applied_name: me.name, result: b.result ?? null })
+    .eq('project_id', pid)
+    .eq('id', String(b.id || ''));
+  fail(error);
+  return { ok: true };
 }
 
 Deno.serve(async (req) => {
@@ -485,7 +566,9 @@ Deno.serve(async (req) => {
       case 'set_tracking':
         return json(await setTracking(db, b));
       case 'push_status':
-        return json(await pushStatus(db, b));
+        return json(await pushStatus(db, b, jwt));
+      case 'sync_done':
+        return json(await syncDone(db, b, jwt));
       default:
         return json({ error: `Acción desconocida: ${b.action}` }, 400);
     }

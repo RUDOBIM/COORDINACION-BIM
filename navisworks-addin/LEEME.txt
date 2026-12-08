@@ -46,6 +46,16 @@ Botón «Publicar ronda»
   · La plataforma calcula nuevas, persistentes y reabiertas, igual que al cargar un XML.
   · Si algo falla a medias, la ronda se borra sola: no quedan rondas incompletas.
 
+Botón «Sincronizar» (Navisworks ↔ plataforma)
+  Campos: Assigned To, Date Approved, Approved By, Date Resolved, Resolved By, Status, Priority,
+  Description y Comments.
+  · En Navisworks: eliges el test y la ronda y lo de Clash Detective se comparte en la plataforma
+    (Navisworks manda). Si la plataforma había pedido sincronizar, primero te ofrece aplicarlo.
+  · En la plataforma (Rondas › Sincronizar): lo de la plataforma se envía a Navisworks. Se aplica solo
+    en Clash Detective cuando el «Panel en vivo» está abierto con el proyecto vinculado, o al pulsar
+    «Sincronizar» en Navisworks. Guarda el NWF/NWD después.
+  · «Date Resolved»: Navisworks la pone él mismo al cambiar a Resolved (su API no permite escribirla).
+
 Botón «Traer seguimiento»
   Eliges 1) el test y 2) la ronda (la más reciente por defecto) y aplica a Clash Detective lo que
   el equipo registró en la plataforma para ese test en esa ronda: estatus,

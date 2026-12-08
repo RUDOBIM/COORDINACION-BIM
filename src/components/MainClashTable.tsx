@@ -37,7 +37,7 @@ interface MainClashTableProps {
   members?: string[];
   /** plataforma: permite editar Approved By, Approved Date y Assigned To */
   canEditFields?: boolean;
-  onEditClash?: (clash: ClashResult, patch: Partial<Pick<ClashResult, 'approvedBy' | 'approvedDate' | 'assignedTo' | 'status'>>) => void;
+  onEditClash?: (clash: ClashResult, patch: Partial<Pick<ClashResult, 'approvedBy' | 'approvedDate' | 'assignedTo' | 'status' | 'resolvedBy' | 'resolvedDate' | 'priority' | 'description'>>) => void;
   /** plataforma: comentarios editables desde la celda */
   canEditComments?: boolean;
   onAddCommentText?: (clash: ClashResult, body: string) => void;
@@ -318,6 +318,10 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
                 </div>
               </th>
 
+              <th className="py-2.5 px-2.5 border-r border-slate-100 text-center w-16" title="Priority (prioridad de Navisworks)">Priority</th>
+              <th className="py-2.5 px-2.5 border-r border-slate-100">Resolved By</th>
+              <th className="py-2.5 px-2.5 border-r border-slate-100">Date Resolved</th>
+              <th className="py-2.5 px-2.5 border-r border-slate-100 min-w-[140px]">Description</th>
               {/* NEW COLUMN: Comentarios (Comments) next to Assigned To */}
               <th
                 onClick={() => handleSort('comments')}
@@ -349,7 +353,7 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
                   const act = activeGroup === row.group;
                   return (
                     <tr key={'g:' + row.group} className={act ? 'bg-amber-100' : 'bg-amber-50/70'}>
-                      <td colSpan={10} className="py-1.5 px-3">
+                      <td colSpan={14} className="py-1.5 px-3">
                         <div className="flex items-center gap-2 text-xs">
                           <button
                             onClick={() => {
@@ -509,6 +513,71 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
                       )}
                     </td>
 
+                    {/* Priority */}
+                    <td className="py-2 px-2 border-r border-slate-100 text-[11px] text-center">
+                      {editable ? (
+                        <input
+                          type="number"
+                          min={0}
+                          defaultValue={clash.priority ?? ''}
+                          disabled={!canEditFields}
+                          onClick={(e) => e.stopPropagation()}
+                          onBlur={(e) => {
+                            const v = e.target.value === '' ? undefined : Number(e.target.value);
+                            if (v !== clash.priority) onEditClash!(clash, { priority: v });
+                          }}
+                          className="w-12 bg-transparent border border-slate-200 hover:border-blue-400 rounded px-1 py-0.5 text-[11px] text-center disabled:opacity-60"
+                        />
+                      ) : (
+                        clash.priority ?? '—'
+                      )}
+                    </td>
+
+                    {/* Resolved By */}
+                    <td className="py-2 px-2.5 border-r border-slate-100 text-[11px] text-slate-600 truncate max-w-[150px]">
+                      {editable ? (
+                        <MemberSelect value={clash.resolvedBy} members={members ?? []} disabled={!canEditFields} onChange={(v) => onEditClash!(clash, { resolvedBy: v })} />
+                      ) : (
+                        clash.resolvedBy || '—'
+                      )}
+                    </td>
+
+                    {/* Date Resolved */}
+                    <td className="py-2 px-2.5 border-r border-slate-100 text-[11px] text-slate-500 truncate max-w-[150px]">
+                      {editable ? (
+                        <input
+                          type="date"
+                          value={toIsoDate(clash.resolvedDate)}
+                          disabled={!canEditFields}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => onEditClash!(clash, { resolvedDate: e.target.value })}
+                          className="w-full bg-transparent border border-slate-200 hover:border-blue-400 rounded px-1 py-0.5 text-[11px] text-slate-700 disabled:opacity-60 disabled:hover:border-slate-200"
+                        />
+                      ) : (
+                        clash.resolvedDate || '—'
+                      )}
+                    </td>
+
+                    {/* Description */}
+                    <td className="py-2 px-2.5 border-r border-slate-100 text-[11px] text-slate-600 max-w-[200px]">
+                      {editable ? (
+                        <input
+                          type="text"
+                          defaultValue={clash.description ?? ''}
+                          disabled={!canEditFields}
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                          onBlur={(e) => {
+                            const v = e.target.value.trim();
+                            if (v !== (clash.description ?? '')) onEditClash!(clash, { description: v });
+                          }}
+                          className="w-full bg-transparent border border-slate-200 hover:border-blue-400 rounded px-1 py-0.5 text-[11px] disabled:opacity-60"
+                        />
+                      ) : (
+                        <span className="truncate block" title={clash.description}>{clash.description || '—'}</span>
+                      )}
+                    </td>
+
                     {/* Comentarios (Comments) Column */}
                     <td className="py-2 px-2.5 border-r border-slate-100 text-[11px] max-w-[170px]">
                       {commentsCount > 0 ? (
@@ -554,14 +623,14 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
               })
             ) : (
               <tr>
-                <td colSpan={10} className="py-8 text-center text-slate-400 italic">
+                <td colSpan={14} className="py-8 text-center text-slate-400 italic">
                   No hay interferencias que coincidan con los criterios de búsqueda.
                 </td>
               </tr>
             )}
             {processedClashes.length > shown && (
               <tr>
-                <td colSpan={10} className="py-3 text-center">
+                <td colSpan={14} className="py-3 text-center">
                   <span className="text-slate-500 text-xs mr-3">Mostrando {shown.toLocaleString('es-MX')} de {processedClashes.length.toLocaleString('es-MX')}</span>
                   <button onClick={() => setLimit(shown + 500)} className="text-xs font-semibold text-blue-700 border border-blue-200 rounded px-3 py-1 hover:bg-blue-50">Mostrar 500 más</button>
                 </td>

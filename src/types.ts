@@ -50,6 +50,9 @@ export interface ClashResult {
   approvedBy?: string;
   approvedDate?: string;
   assignedTo?: string;
+  resolvedBy?: string;
+  resolvedDate?: string;
+  priority?: number;
   description?: string;
   gridLocation?: string;
   clashPoint?: ClashPoint;

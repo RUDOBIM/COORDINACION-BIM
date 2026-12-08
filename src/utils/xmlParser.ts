@@ -148,6 +148,11 @@ export function parseNavisworksXML(xmlContent: string): { tests: ClashTest[]; er
         const approvedDate = apprDateEl
           ? parseDateFromElement(apprDateEl)
           : formatDateString(crEl.getAttribute('approved-date') || crEl.getAttribute('approveddate') || crEl.querySelector('approveddate')?.textContent);
+        const resolvedBy = crEl.getAttribute('resolvedby') || crEl.querySelector('resolvedby')?.textContent || '';
+        const resDateEl = crEl.querySelector('resolveddate > date');
+        const resolvedDate = resDateEl ? parseDateFromElement(resDateEl) : formatDateString(crEl.getAttribute('resolveddate') || crEl.querySelector('resolveddate')?.textContent);
+        const prioTxt = (crEl.getAttribute('priority') || crEl.querySelector('priority')?.textContent || '').trim();
+        const priority = /^-?\d+$/.test(prioTxt) ? parseInt(prioTxt, 10) : undefined;
         const assignedTo = crEl.getAttribute('assigned-to') || crEl.getAttribute('assignedto') || crEl.querySelector('assignedto')?.textContent || '';
         const description = crEl.querySelector('description')?.textContent || testType;
         const gridLocation = crEl.querySelector('gridlocation')?.textContent || undefined;
@@ -196,6 +201,9 @@ export function parseNavisworksXML(xmlContent: string): { tests: ClashTest[]; er
           createdDate: foundDate,
           approvedBy: approvedBy || undefined,
           approvedDate: approvedDate || undefined,
+          resolvedBy: resolvedBy || undefined,
+          resolvedDate: resolvedDate || undefined,
+          priority,
           assignedTo: assignedTo || undefined,
           description,
           gridLocation,

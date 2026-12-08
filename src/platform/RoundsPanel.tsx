@@ -10,7 +10,7 @@ import { applyImagesToTests, buildImageMap, type ImageMap } from '../utils/image
 import type { ClashTest } from '../types';
 import { Button, Card, Empty, Field, inputCls, Modal, Progress } from './ui';
 import { navigate } from './PlatformApp';
-import { ChevronDown, ChevronRight, Loader2, Pencil, FileCode2, FolderOpen, FolderTree, Layers, Plus, Search, Trash2, Upload, Cloud, Box, Image as ImageIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, Pencil, FileCode2, FolderOpen, FolderTree, Layers, Plus, Search, Trash2, Upload, Cloud, Box, Image as ImageIcon, RefreshCw } from 'lucide-react';
 import { resolveClashImage } from '../utils/imageMatcher';
 import { supabase } from './supabase';
 import { fetchAll } from './api';
@@ -115,7 +115,52 @@ export function RoundsPanel() {
     </div>
   );
 
-  const actionsFor = (r: Round) => (
+  // ---- Sincronizar: la plataforma pide a Navisworks aplicar su información (Assigned To, Status, Priority…)
+  type SyncReq = { id: string; round_id: string; test_name: string | null; direction: string; requested_name: string | null; created_at: string; applied_at: string | null; applied_name: string | null };
+  const [syncs, setSyncs] = useState<SyncReq[]>([]);
+  const loadSyncs = async () => {
+    const { data } = await supabase
+      .from('sync_requests')
+      .select('id,round_id,test_name,direction,requested_name,created_at,applied_at,applied_name')
+      .eq('project_id', project.id)
+      .order('created_at', { ascending: false })
+      .limit(200);
+    setSyncs((data as SyncReq[]) ?? []);
+  };
+  useEffect(() => {
+    loadSyncs();
+    const t = setInterval(loadSyncs, 20000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id]);
+  const syncOf = (r: Round, test?: string) =>
+    syncs.find((q) => q.round_id === r.id && (!test || !q.test_name || q.test_name.toLowerCase() === test.toLowerCase()));
+  const fmt = (d: string) => new Date(d).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' });
+  const requestSync = async (r: Round, test?: string) => {
+    const pend = syncs.find((q) => q.round_id === r.id && q.direction === 'to_navisworks' && !q.applied_at && (q.test_name ?? '') === (test ?? ''));
+    if (pend) return toast.ok('Ya hay una sincronización pendiente para esta ronda: Navisworks la aplicará en cuanto tenga abierto el «Panel en vivo» o pulse «Sincronizar».');
+    if (
+      !confirm(
+        `¿Sincronizar R${r.number}${test ? ` · ${test}` : ' (todos sus tests)'} hacia Navisworks?\n\n` +
+          'Se enviará lo de la plataforma: Status, Assigned To, Priority, Description, Approved By / Date Approved, Resolved By / Date Resolved y los comentarios nuevos.\n\n' +
+          'Navisworks lo aplica en Clash Detective en cuanto tenga el proyecto vinculado con el «Panel en vivo» abierto (o al pulsar «Sincronizar» allá).'
+      )
+    )
+      return;
+    const { data: u } = await supabase.auth.getUser();
+    const { error } = await supabase.from('sync_requests').insert({
+      project_id: project.id,
+      round_id: r.id,
+      test_name: test ?? null,
+      direction: 'to_navisworks',
+      requested_name: (u.user?.user_metadata?.full_name as string) || u.user?.email || null,
+    });
+    if (error) return toast.err(error);
+    await loadSyncs();
+    toast.ok(`Sincronización enviada a Navisworks · R${r.number}${test ? ` · ${test}` : ''}.`);
+  };
+
+  const actionsFor = (r: Round, test?: string) => (
     <>
         {canCoordinate && (
           <Button size="sm" variant="outline" className="mr-1" title="Sustituir el reporte XML (y sus imágenes) de esta ronda" onClick={() => setXmlFor(r)}>
@@ -152,7 +197,22 @@ export function RoundsPanel() {
             {(r.models?.length ?? 0) > 0 && <span className="ml-0.5 text-[10px] bg-violet-100 text-violet-700 rounded px-1">{r.models!.length}</span>}
           </Button>
         )}
-        
+        {canCoordinate &&
+          (() => {
+            const q = syncOf(r, test);
+            const pending = q && q.direction === 'to_navisworks' && !q.applied_at;
+            const tip = !q
+              ? 'Sincronizar: enviar a Navisworks lo de la plataforma (Status, Assigned To, Priority, Description, Approved / Resolved, comentarios)'
+              : pending
+                ? `Pendiente: pedido por ${q.requested_name ?? 'el equipo'} el ${fmt(q.created_at)}. Navisworks lo aplica al tener abierto el «Panel en vivo» o al pulsar «Sincronizar».`
+                : `Última sincronización ${q.direction === 'to_navisworks' ? 'plataforma → Navisworks' : 'Navisworks → plataforma'}: ${fmt(q.applied_at!)}${q.applied_name ? ` (${q.applied_name})` : ''}`;
+            return (
+              <Button size="sm" variant="outline" className="mr-1" title={tip} onClick={() => requestSync(r, test)}>
+                <RefreshCw className={`w-3.5 h-3.5 ${pending ? 'text-amber-500 animate-spin' : 'text-emerald-600'}`} style={pending ? { animationDuration: '2.5s' } : undefined} />
+                {pending ? 'Pendiente' : 'Sincronizar'}
+              </Button>
+            );
+          })()}
         <Button size="sm" variant="outline" onClick={() => navigate({ page: 'project', id: project.id, tab: 'detective', arg: r.id })}>
           <Search className="w-3.5 h-3.5" /> Abrir
         </Button>
@@ -272,7 +332,7 @@ export function RoundsPanel() {
                           <td className="text-right tabular-nums">{num(t.reviewedCount)}</td>
                           <td className="text-right tabular-nums">{num(t.approvedCount)}</td>
                           <td className="text-right tabular-nums">{num(t.resolvedCount)}</td>
-                          <td className="text-right whitespace-nowrap">{actionsFor(r)}</td>
+                          <td className="text-right whitespace-nowrap">{actionsFor(r, g.name)}</td>
                         </tr>
                       ))}
                     </tbody>

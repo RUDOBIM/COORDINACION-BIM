@@ -79,6 +79,8 @@ namespace BIMLoading.WebToXml
         private readonly ComboBox trk = new ComboBox();
         private readonly Label status = new Label();
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+        private bool applyingSync;
+        private readonly HashSet<string> doneSync = new HashSet<string>();
 
         private string projectId;
         private string since;
@@ -340,6 +342,29 @@ namespace BIMLoading.WebToXml
                         if (!added) continue;
                         news.Add(Api.Str(c, "author") + ": " + Api.Str(c, "body"));
                         n++;
+                    }
+                    // sincronización pedida desde la plataforma → se aplica en Clash Detective
+                    List<Dictionary<string, object>> reqs = Api.List(res, "sync_requests");
+                    if (reqs.Count > 0 && !applyingSync)
+                    {
+                        applyingSync = true;
+                        try
+                        {
+                            Document doc = Autodesk.Navisworks.Api.Application.ActiveDocument;
+                            if (doc != null && !doc.IsClear)
+                            {
+                                List<string> msgs = new List<string>();
+                                foreach (Dictionary<string, object> q in reqs)
+                                    if (doneSync.Add(Api.Str(q, "id") ?? ""))
+                                        try { msgs.Add(SyncTracking.ApplyRequest(doc, pid, q)); } catch (Exception ex) { msgs.Add("No se pudo aplicar: " + ex.Message); }
+                                if (msgs.Count > 0)
+                                {
+                                    status.Text = "Sincronizado desde la plataforma · " + DateTime.Now.ToString("HH:mm");
+                                    MessageBox.Show("La plataforma pidió sincronizar (" + (Api.Str(reqs[0], "requested_name") ?? "equipo") + ") y ya se aplicó en Clash Detective:\n\n" + string.Join("\n", msgs.ToArray()) + "\n\nGuarda el NWF/NWD para conservar los cambios.", "BIM Loading · Sincronizar", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                                }
+                            }
+                        }
+                        finally { applyingSync = false; }
                     }
                     if (n > 0) { Fill(); if (current != null) ShowDetail(current); }
                     status.Text = "En vivo · " + DateTime.Now.ToString("HH:mm:ss") + (n > 0 ? " · " + n + " cambio(s)" : "") + (news.Count > 0 ? " · 💬 " + news[news.Count - 1] : "");

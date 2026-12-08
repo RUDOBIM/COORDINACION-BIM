@@ -112,7 +112,35 @@ namespace BIMLoading.WebToXml
             return null;
         }
 
-        private static object Get(object o, string prop)
+        /// <summary>Resuelto por / fecha / prioridad (por reflexión: no existen en todas las versiones de la API).</summary>
+        internal static string ResolvedBy(ClashResult r) { return Who(Get(r, "ResolvedBy")); }
+        internal static string ResolvedDate(ClashResult r) { return Iso(Get(r, "ResolvedTime")); }
+        internal static int? Priority(ClashResult r)
+        {
+            object v = Get(r, "Priority");
+            if (v is int) return (int)v;
+            return null;
+        }
+        internal static bool SetPriority(DocumentClashTests data, ClashResult r, int value)
+        {
+            try
+            {
+                MethodInfo m = data.GetType().GetMethod("TestsEditResultPriority");
+                if (m == null) return false;
+                m.Invoke(data, new object[] { r, value });
+                return true;
+            }
+            catch { return false; }
+        }
+        /// <summary>Texto de un comentario sin el prefijo «[R5] » que agrega la plataforma.</summary>
+        internal static string Plain(string body)
+        {
+            body = (body ?? "").Trim();
+            System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(body, @"^\[R\d+\]\s*");
+            return m.Success ? body.Substring(m.Length).Trim() : body;
+        }
+
+        internal static object Get(object o, string prop)
         {
             if (o == null) return null;
             try
@@ -199,6 +227,10 @@ namespace BIMLoading.WebToXml
             PutIf(d, "approvedDate", r.ApprovedTime.HasValue ? Iso(r.ApprovedTime.Value) : null);
             PutIf(d, "assignedTo", Who(r.AssignedTo));
             PutIf(d, "description", r.Description);
+            PutIf(d, "resolvedBy", ResolvedBy(r));
+            PutIf(d, "resolvedDate", ResolvedDate(r));
+            int? pr = Priority(r);
+            if (pr.HasValue) d["priority"] = pr.Value;
             PutIf(d, "clashGroup", row.Group);
             d["testName"] = row.Test.DisplayName;
             d["seq"] = seq;
@@ -1335,9 +1367,23 @@ namespace BIMLoading.WebToXml
                     bool any = false;
                     ClashResult r = row.Result;
                     string approvedBy = Api.Str(c, "approvedBy");
-                    Assignee who = !string.IsNullOrEmpty(approvedBy) ? new Assignee(approvedBy) : new Assignee(me);
+                    string resolvedBy = Api.Str(c, "resolvedBy");
                     ClashResultStatus st;
-                    if (NavClash.ParseStatus(Api.Str(c, "status"), out st) && r.Status != st) { data.TestsEditResultStatus(r, st, who); any = true; }
+                    bool hasSt = NavClash.ParseStatus(Api.Str(c, "status"), out st);
+                    string by = hasSt && st == ClashResultStatus.Resolved ? resolvedBy : approvedBy;
+                    Assignee who = !string.IsNullOrEmpty(by) ? new Assignee(by) : new Assignee(me);
+                    if (hasSt && r.Status != st) { data.TestsEditResultStatus(r, st, who); any = true; }
+                    else if (hasSt && st == ClashResultStatus.Resolved && !string.IsNullOrEmpty(resolvedBy) && resolvedBy != NavClash.ResolvedBy(r))
+                    { data.TestsEditResultStatus(r, st, new Assignee(resolvedBy)); any = true; } // «Resuelto por»
+                    string desc = Api.Str(c, "description");
+                    if (desc != null && desc != (r.Description ?? "")) { data.TestsEditResultDescription(r, desc); any = true; }
+                    int prio;
+                    string ps = Api.Str(c, "priority");
+                    if (!string.IsNullOrEmpty(ps) && int.TryParse(ps, NumberStyles.Integer, CultureInfo.InvariantCulture, out prio))
+                    {
+                        int? cur = NavClash.Priority(r);
+                        if (cur.HasValue && cur.Value != prio && NavClash.SetPriority(data, r, prio)) any = true;
+                    }
                     string assigned = Api.Str(c, "assignedTo") ?? "";
                     if (assigned != NavClash.Who(r.AssignedTo)) { data.TestsEditResultAssignedTo(r, assigned.Length > 0 ? new Assignee(assigned) : new Assignee()); any = true; }
                     if (!string.IsNullOrEmpty(approvedBy) && approvedBy != NavClash.Who(r.ApprovedBy)) { data.TestsEditResultApprovedBy(r, new Assignee(approvedBy)); any = true; }
@@ -1360,13 +1406,13 @@ namespace BIMLoading.WebToXml
         {
             if (list.Count == 0) return 0;
             HashSet<string> have = new HashSet<string>();
-            foreach (Comment c in r.Comments) have.Add((c.Body ?? "").Trim());
+            foreach (Comment c in r.Comments) { have.Add((c.Body ?? "").Trim()); have.Add(NavClash.Plain(c.Body)); }
             CommentCollection cc = new CommentCollection(r.Comments);
             int added = 0;
             foreach (Dictionary<string, object> m in list)
             {
                 string body = (Api.Str(m, "body") ?? "").Trim();
-                if (body.Length == 0 || have.Contains(body)) continue;
+                if (body.Length == 0 || have.Contains(body) || have.Contains(NavClash.Plain(body))) continue;
                 string user = Api.Str(m, "author");
                 Comment c = new Comment(body, CommentStatus.New, new Assignee(string.IsNullOrEmpty(user) ? me : user));
                 DateTime cd;
@@ -1377,6 +1423,118 @@ namespace BIMLoading.WebToXml
             }
             if (added > 0) data.TestsEditResultComments(r, cc);
             return added;
+        }
+
+        /// <summary>Los campos que se sincronizan de Navisworks a la plataforma (una fila por interferencia).</summary>
+        internal static List<Dictionary<string, object>> SyncItems(Document doc, bool withComments)
+        {
+            List<Dictionary<string, object>> items = new List<Dictionary<string, object>>();
+            foreach (ClashTest t in NavClash.Tests(doc))
+                foreach (NavClash.Row row in NavClash.Results(t))
+                {
+                    ClashResult r = row.Result;
+                    Dictionary<string, object> d = new Dictionary<string, object>();
+                    d["clash_key"] = NavClash.Key(r);
+                    d["status"] = NavClash.Status(r.Status);
+                    d["assignedTo"] = NavClash.Who(r.AssignedTo);
+                    d["approvedBy"] = NavClash.Who(r.ApprovedBy);
+                    d["approvedDate"] = r.ApprovedTime.HasValue ? NavClash.Iso(r.ApprovedTime.Value) : "";
+                    if (!withComments) { items.Add(d); continue; }
+                    d["resolvedBy"] = NavClash.ResolvedBy(r);
+                    d["resolvedDate"] = NavClash.ResolvedDate(r) ?? "";
+                    d["description"] = r.Description ?? "";
+                    int? pr = NavClash.Priority(r);
+                    if (pr.HasValue) d["priority"] = pr.Value;
+                    List<Dictionary<string, object>> cs = new List<Dictionary<string, object>>();
+                    if (r.Comments != null)
+                        foreach (Comment cm in r.Comments)
+                        {
+                            string body = NavClash.Plain(cm.Body);
+                            if (body.Length == 0) continue;
+                            Dictionary<string, object> x = new Dictionary<string, object>();
+                            x["body"] = body;
+                            x["author"] = NavClash.Who(NavClash.Get(cm, "Author"));
+                            cs.Add(x);
+                        }
+                    if (cs.Count > 0) d["comments"] = cs;
+                    items.Add(d);
+                }
+            return items;
+        }
+
+        /// <summary>Sincronizaciones pedidas desde la plataforma que Navisworks aún no aplica.</summary>
+        internal static List<Dictionary<string, object>> Pending(string pid)
+        {
+            Dictionary<string, object> b = new Dictionary<string, object>();
+            b["project_id"] = pid;
+            b["since"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+            return Api.List(Api.Call("changes", b), "sync_requests");
+        }
+
+        /// <summary>Aplica en Clash Detective una sincronización pedida desde la plataforma y la marca como aplicada.</summary>
+        internal static string ApplyRequest(Document doc, string pid, Dictionary<string, object> req)
+        {
+            Dictionary<string, object> body = new Dictionary<string, object>();
+            body["project_id"] = pid;
+            body["round_id"] = Api.Str(req, "round_id");
+            string test = Api.Str(req, "test_name");
+            if (!string.IsNullOrEmpty(test)) body["test_name"] = test;
+            Dictionary<string, object> res = Api.Call("pull", body);
+            Dictionary<string, object> round = Api.Obj(res, "round");
+            List<Dictionary<string, object>> rows = Api.List(res, "clashes");
+            int found, missing, changed, comments;
+            ApplyRows(doc, rows, out found, out missing, out changed, out comments);
+            Dictionary<string, object> done = new Dictionary<string, object>();
+            done["project_id"] = pid;
+            done["id"] = Api.Str(req, "id");
+            Dictionary<string, object> result = new Dictionary<string, object>();
+            result["found"] = found; result["changed"] = changed; result["comments"] = comments; result["missing"] = missing;
+            done["result"] = result;
+            try { Api.Call("sync_done", done); } catch { }
+            return "Ronda R" + Api.Str(round, "number") + (string.IsNullOrEmpty(test) ? "" : " · " + test) + ": " + found + " interferencias encontradas, " + changed + " con cambios, " + comments + " comentario(s) nuevo(s)"
+                + (missing > 0 ? " (" + missing + " no están en este modelo)" : "") + ".";
+        }
+
+        /// <summary>Botón «Sincronizar» en Navisworks: lo de Clash Detective se comparte en la plataforma.</summary>
+        internal static int Sync()
+        {
+            Document doc = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            if (doc == null || doc.IsClear) { MessageBox.Show("Abre primero un modelo en Navisworks.", T); return 0; }
+            string pid = ProjectOrAsk();
+            if (pid == null) return 0;
+            string testName, roundId;
+            try
+            {
+                // si alguien pidió sincronizar desde la plataforma, se ofrece aplicarlo antes de mandar lo de Navisworks
+                List<Dictionary<string, object>> pend = Pending(pid);
+                if (pend.Count > 0)
+                {
+                    StringBuilder sb = new StringBuilder();
+                    foreach (Dictionary<string, object> q in pend)
+                        sb.AppendLine("· " + (Api.Str(q, "requested_name") ?? "Plataforma") + " · " + (Api.Str(q, "test_name") ?? "todos los tests") + " · " + (Api.Str(q, "created_at") ?? "").Replace("T", " ").Substring(0, Math.Min(16, (Api.Str(q, "created_at") ?? "").Length)));
+                    if (MessageBox.Show("La plataforma pidió sincronizar hacia Navisworks:\n\n" + sb + "\n¿Aplicarlo primero en Clash Detective? (recomendado, para no sobrescribir los cambios del equipo)", T, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                        foreach (Dictionary<string, object> q in pend) ApplyRequest(doc, pid, q);
+                }
+                if (!PickTestRound(doc, pid, out testName, out roundId)) return 0;
+            }
+            catch (OperationCanceledException) { return 0; }
+            catch (Exception ex) { MessageBox.Show("No se pudo leer la plataforma:\n" + ex.Message, T, MessageBoxButtons.OK, MessageBoxIcon.Error); return 0; }
+            if (MessageBox.Show("Se compartirá en la plataforma lo que tiene Clash Detective para el test «" + testName + "» (Navisworks manda):\n\n· Status, Assigned To, Priority, Description\n· Approved By / Date Approved, Resolved By / Date Resolved\n· Comentarios nuevos (no se borra nada)\n\n¿Continuar?", T, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return 0;
+            try
+            {
+                Dictionary<string, object> body = new Dictionary<string, object>();
+                body["project_id"] = pid;
+                body["round_id"] = roundId;
+                body["test_name"] = testName;
+                body["items"] = SyncItems(doc, true);
+                Dictionary<string, object> res = Api.Call("push_status", body);
+                Dictionary<string, object> round = Api.Obj(res, "round");
+                MessageBox.Show("Sincronizado con la plataforma · R" + Api.Str(round, "number") + " · " + testName + "\n\n· Interferencias encontradas: " + Api.Str(res, "matched") + "\n· Con cambios: " + Api.Str(res, "changed") + "\n· Comentarios nuevos: " + Api.Str(res, "comments_added"), T, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                CoordPane.RefreshIfOpen();
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { MessageBox.Show("No se pudo sincronizar:\n" + ex.Message, T, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            return 0;
         }
 
         /// <summary>Clash Detective → plataforma: estatus, asignado y aprobado de la última ronda.</summary>
