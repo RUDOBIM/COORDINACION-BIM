@@ -18,7 +18,7 @@ Instalar (una sola vez)
 
 Pestaña «BIM Loading»:
   · Plataforma: Plataforma, Vincular proyecto, Panel en vivo
-  · Coordinación: Publicar ronda, Traer seguimiento, Subir estatus   (enlace directo, sin archivos)
+  · Coordinación: Publicar ronda, Sincronizar, Subir estatus   (enlace directo, sin archivos)
   · M3D: Exportar GLB · Importar: Web to XML · Cuenta: Sesión
 
 Enlace directo con la plataforma (versión 2)
@@ -56,12 +56,6 @@ Botón «Sincronizar» (Navisworks ↔ plataforma)
     «Sincronizar» en Navisworks. Guarda el NWF/NWD después.
   · «Date Resolved»: Navisworks la pone él mismo al cambiar a Resolved (su API no permite escribirla).
 
-Botón «Traer seguimiento»
-  Eliges 1) el test y 2) la ronda (la más reciente por defecto) y aplica a Clash Detective lo que
-  el equipo registró en la plataforma para ese test en esa ronda: estatus,
-  asignado a, aprobado por y fecha, y comentarios nuevos (no borra nada). Reemplaza a «Web to XML»
-  sin descargar archivos. Guarda el NWF/NWD después.
-
 Botón «Subir estatus»
   Lo contrario: manda a la última ronda de la plataforma los estatus, «Asignado a» y «Aprobado por»
   que editaste en Clash Detective. Asignaciones se sincroniza sola.
@@ -71,7 +65,7 @@ Botón «Panel en vivo»
   · Se actualiza solo cada 20 s (cambios de seguimiento y comentarios de otros usuarios).
   · Clic en una fila: Navisworks va a esa interferencia (rojo / verde).
   · Escribe un comentario o cambia el seguimiento: se guarda en la plataforma al instante.
-  · «Aplicar a Clash Detective» hace lo mismo que «Traer seguimiento».
+  · «Aplicar a Clash Detective» trae a Clash Detective lo de la plataforma (como «Sincronizar» desde la plataforma).
   Si la pestaña no aparece, búscalo en Vista → Ventanas → «BIM Loading · Coordinación».
 
 Botón «Plataforma»

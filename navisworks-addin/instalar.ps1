@@ -33,7 +33,7 @@ foreach ($y in '2025', '2026', '2027') {
   $out = Join-Path $bundle "Contents\$y"
   New-Item -ItemType Directory -Force $out | Out-Null
   $refs = @("/r:$nw\Autodesk.Navisworks.Api.dll", "/r:$nw\Autodesk.Navisworks.Clash.dll", "/r:$nw\Autodesk.Navisworks.ComApi.dll", "/r:$nw\Autodesk.Navisworks.Interop.ComApi.dll", '/r:System.Windows.Forms.dll', '/r:System.Xml.dll', '/r:System.Drawing.dll', '/r:System.Web.Extensions.dll', '/r:System.Security.dll')
-  # 1) completo: enlace directo con la plataforma (Publicar ronda, Traer seguimiento, Subir estatus, Panel en vivo)
+  # 1) completo: enlace directo con la plataforma (Publicar ronda, Sincronizar, Subir estatus, Panel en vivo)
   $res = & $csc /nologo /codepage:65001 /target:library /optimize+ /platform:x64 /define:BL_LINK "/out:$out\BIMLoading.WebToXml.dll" $refs $src 2>&1
   if ($LASTEXITCODE -ne 0) {
     # 2) respaldo: sin el enlace directo (Plataforma, Exportar GLB y Web to XML siguen funcionando)
@@ -67,4 +67,4 @@ $xml = @"
 $components</ApplicationPackage>
 "@
 [IO.File]::WriteAllText((Join-Path $bundle 'PackageContents.xml'), $xml, (New-Object System.Text.UTF8Encoding($false)))
-Fin ("Complemento BIM Loading instalado.`n`n" + $log.ToString() + "`nAbre Navisworks Manage, ve a la pestaña «BIM Loading»:`n· Plataforma: Plataforma, Vincular proyecto, Panel en vivo`n· Coordinación: Publicar ronda, Traer seguimiento, Subir estatus`n· M3D: Exportar GLB · Importar: Web to XML · Cuenta: Sesión") 'Information'
+Fin ("Complemento BIM Loading instalado.`n`n" + $log.ToString() + "`nAbre Navisworks Manage, ve a la pestaña «BIM Loading»:`n· Plataforma: Plataforma, Vincular proyecto, Panel en vivo`n· Coordinación: Publicar ronda, Sincronizar, Subir estatus`n· M3D: Exportar GLB · Importar: Web to XML · Cuenta: Sesión") 'Information'
