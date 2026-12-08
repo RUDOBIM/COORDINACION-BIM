@@ -10,7 +10,7 @@ import { applyImagesToTests, buildImageMap, type ImageMap } from '../utils/image
 import type { ClashTest } from '../types';
 import { Button, Card, Empty, Field, inputCls, Modal, Progress } from './ui';
 import { navigate } from './PlatformApp';
-import { ChevronDown, ChevronRight, Loader2, Pencil, FileCode2, FolderOpen, FolderTree, Layers, Plus, Search, Trash2, Upload, Cloud, Box, Image as ImageIcon, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, Pencil, FileCode2, FolderOpen, FolderTree, Layers, Plus, Search, Trash2, Upload, Cloud, Box, Image as ImageIcon, RefreshCw, MoreHorizontal } from 'lucide-react';
 import { resolveClashImage } from '../utils/imageMatcher';
 import { supabase } from './supabase';
 import { fetchAll } from './api';
@@ -156,236 +156,359 @@ export function RoundsPanel() {
     await loadSyncs();
   };
 
-  const actionsFor = (r: Round, test?: string) => (
-    <>
-        {canCoordinate && (
-          <Button size="sm" variant="outline" className="mr-1" title="Sustituir el reporte XML (y sus imágenes) de esta ronda" onClick={() => setXmlFor(r)}>
-            <FileCode2 className="w-3.5 h-3.5 text-blue-600" /> XML
-          </Button>
-        )}
-        {canCoordinate && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="mr-1"
-            disabled={groupsBusy === r.id}
-            title="Recuperar los grupos de Navisworks (clash groups) desde el XML original guardado de esta ronda"
-            onClick={async () => {
-              setGroupsBusy(r.id);
-              try {
-                const res = await recoverRoundGroups(project.id, r.id);
-                if (!res.files) toast.err('Esta ronda no tiene XML original guardado. Usa «XML» para volver a cargarlo.');
-                else if (!res.groups) toast.ok(`El XML de R${r.number} no tiene grupos de Navisworks.`);
-                else toast.ok(`R${r.number}: ${res.groups} grupo(s) recuperado(s) en ${res.updated.toLocaleString('es-MX')} interferencias.`);
-              } catch (e) {
-                toast.err(e);
-              } finally {
-                setGroupsBusy('');
-              }
-            }}
-          >
-            <FolderTree className="w-3.5 h-3.5 text-amber-600" /> {groupsBusy === r.id ? 'Leyendo…' : 'Grupos'}
-          </Button>
-        )}
-        {canCoordinate && (
-          <Button size="sm" variant="outline" className="mr-1" title="Sustituir los modelos (IFC, GLB o FBX) de esta ronda" onClick={() => setModelsFor(r)}>
-            <Box className="w-3.5 h-3.5 text-violet-600" /> Modelos
-            {(r.models?.length ?? 0) > 0 && <span className="ml-0.5 text-[10px] bg-violet-100 text-violet-700 rounded px-1">{r.models!.length}</span>}
-          </Button>
-        )}
-        {canCoordinate &&
-          (() => {
-            const q = syncOf(r, test);
-            const pending = q && q.direction === 'to_navisworks' && !q.applied_at;
-            const tip = !q
-              ? 'Sincronizar: enviar a Navisworks lo de la plataforma (Status, Assigned To, Priority, Description, Approved / Resolved, comentarios)'
-              : pending
-                ? `Pendiente: pedido por ${q.requested_name ?? 'el equipo'} el ${fmt(q.created_at)}. Navisworks lo aplica al tener abierto el «Panel en vivo» o al pulsar «Sincronizar».`
-                : `Última sincronización ${q.direction === 'to_navisworks' ? 'plataforma → Navisworks' : 'Navisworks → plataforma'}: ${fmt(q.applied_at!)}${q.applied_name ? ` (${q.applied_name})` : ''}`;
-            return (
-              <Button size="sm" variant="outline" className="mr-1" title={tip} onClick={() => requestSync(r, test)}>
-                <RefreshCw className={`w-3.5 h-3.5 ${pending ? 'text-amber-500 animate-spin' : 'text-emerald-600'}`} style={pending ? { animationDuration: '2.5s' } : undefined} />
-                {pending ? 'Pendiente' : 'Sincronizar'}
-              </Button>
-            );
-          })()}
-        <Button size="sm" variant="outline" onClick={() => navigate({ page: 'project', id: project.id, tab: 'detective', arg: r.id })}>
-          <Search className="w-3.5 h-3.5" /> Abrir
-        </Button>
-        {archive.handle && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="ml-1"
-            title={exporting?.id === r.id ? exporting.msg : 'Guardar resumen, JSON y capturas en la carpeta de OneDrive'}
-            loading={exporting?.id === r.id}
-            disabled={!!exporting}
-            onClick={() => exportRound(r)}
-          >
-            <Cloud className="w-3.5 h-3.5" />
-          </Button>
-        )}
-        {canCoordinate && (
-          <button
-            className="ml-1 p-1 text-slate-400 hover:text-red-600 align-middle"
-            title="Eliminar ronda"
-            onClick={async () => {
-              if (!confirm(`¿Eliminar la ronda R${r.number} "${r.name}" con sus ${r.stats.total} interferencias? No se puede deshacer.`)) return;
-              try {
-                await deleteRound(r.id);
-                await reloadRounds();
-              } catch (e) {
-                toast.err(e);
-              }
-            }}
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        )}
+  // ---------------------------------------------------------------- rediseño de la lista
+  type St = { total: number; new: number; active: number; reviewed: number; approved: number; resolved: number };
+  const STATUS: { k: keyof Omit<St, 'total'>; label: string; color: string; text: string }[] = [
+    { k: 'new', label: 'Nuevas', color: 'bg-red-500', text: 'text-red-600' },
+    { k: 'active', label: 'Activas', color: 'bg-sky-500', text: 'text-sky-600' },
+    { k: 'reviewed', label: 'Revisadas', color: 'bg-orange-500', text: 'text-orange-600' },
+    { k: 'approved', label: 'Aprobadas', color: 'bg-emerald-500', text: 'text-emerald-600' },
+    { k: 'resolved', label: 'Resueltas', color: 'bg-amber-400', text: 'text-amber-600' },
+  ];
+  const fromRound = (r: Round): St => ({ total: num(r.stats.total), new: num(r.stats.new), active: num(r.stats.active), reviewed: num(r.stats.reviewed), approved: num(r.stats.approved), resolved: num(r.stats.resolved) });
+  const fromTest = (t: any): St => ({ total: num(t.total), new: num(t.newCount), active: num(t.activeCount), reviewed: num(t.reviewedCount), approved: num(t.approvedCount), resolved: num(t.resolvedCount) });
+  const nf = (n: number) => n.toLocaleString('es-MX');
 
-    </>
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!menuFor) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+      if (e instanceof MouseEvent && (e.target as HTMLElement).closest('[data-round-menu]')) return;
+      setMenuFor(null);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, [menuFor]);
+  const [query, setQuery] = useState('');
+  const match = (r: Round, test?: string) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return [`r${r.number}`, r.name, r.notes ?? '', r.issued_at ?? '', test ?? ''].some((v) => String(v).toLowerCase().includes(q));
+  };
+
+  /** Barra de distribución por estatus + los cinco conteos alineados con el encabezado. */
+  const Distribution = ({ s }: { s: St }) => (
+    <div className="min-w-0">
+      <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100" role="img" aria-label={STATUS.map((x) => `${x.label} ${s[x.k]}`).join(', ')}>
+        {s.total > 0 && STATUS.map((x) => (s[x.k] > 0 ? <div key={x.k} className={x.color} style={{ width: `${(s[x.k] / s.total) * 100}%` }} /> : null))}
+      </div>
+      <div className="mt-1.5 grid grid-cols-5 text-right tabular-nums text-[13px]">
+        {STATUS.map((x) => (
+          <span key={x.k} title={x.label} className={s[x.k] > 0 ? `font-semibold ${x.text}` : 'text-slate-300'}>
+            {nf(s[x.k])}
+          </span>
+        ))}
+      </div>
+    </div>
   );
 
-  return (
-    <div className="max-w-6xl mx-auto p-4 sm:p-6 flex flex-col gap-3">
-      {archive.ready && <ArchiveCard archive={archive} />}
-      <Card
-        title="Rondas de coordinación"
-        icon={<Layers className="w-4 h-4 text-blue-600" />}
-        actions={
-          <>
-            {rounds.length > 0 && (
-              <div className="inline-flex rounded-lg border bg-slate-50 p-0.5 text-xs mr-2">
-                <span className="px-2 py-1 text-slate-500">Agrupar por:</span>
-                {(['ronda', 'test'] as const).map((v) => (
-                  <button key={v} onClick={() => changeView(v)} className={`px-2.5 py-1 rounded-md font-semibold ${viewBy === v ? 'bg-white shadow text-blue-700' : 'text-slate-500 hover:text-slate-700'}`}>
-                    {v === 'ronda' ? 'Ronda' : 'Test'}
-                  </button>
-                ))}
+  const deleteR = async (r: Round) => {
+    if (!confirm(`¿Eliminar la ronda R${r.number} "${r.name}" con sus ${r.stats.total} interferencias? No se puede deshacer.`)) return;
+    try {
+      await deleteRound(r.id);
+      await reloadRounds();
+    } catch (e) {
+      toast.err(e);
+    }
+  };
+  const recoverGroups = async (r: Round) => {
+    setGroupsBusy(r.id);
+    try {
+      const res = await recoverRoundGroups(project.id, r.id);
+      if (!res.files) toast.err('Esta ronda no tiene XML original guardado. Usa «Sustituir XML» para volver a cargarlo.');
+      else if (!res.groups) toast.ok(`El XML de R${r.number} no tiene grupos de Navisworks.`);
+      else toast.ok(`R${r.number}: ${res.groups} grupo(s) recuperado(s) en ${res.updated.toLocaleString('es-MX')} interferencias.`);
+    } catch (e) {
+      toast.err(e);
+    } finally {
+      setGroupsBusy('');
+    }
+  };
+
+  const MenuItem = ({ icon, children, onClick, danger, disabled, hint }: { icon: React.ReactNode; children: React.ReactNode; onClick: () => void; danger?: boolean; disabled?: boolean; hint?: string }) => (
+    <button
+      role="menuitem"
+      disabled={disabled}
+      title={hint}
+      onClick={() => {
+        setMenuFor(null);
+        onClick();
+      }}
+      className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] focus:outline-none focus-visible:bg-slate-100 disabled:opacity-50 ${
+        danger ? 'text-red-600 hover:bg-red-50' : 'text-slate-700 hover:bg-slate-50'
+      }`}
+    >
+      {icon}
+      {children}
+    </button>
+  );
+
+  const actionsFor = (r: Round, test?: string) => {
+    const key = r.id + '|' + (test ?? '');
+    const q = syncOf(r, test);
+    const pending = q && q.direction === 'to_navisworks' && !q.applied_at;
+    const tip = !q
+      ? 'Sincronizar con Navisworks: Status, Assigned To, Priority, Description, Approved / Resolved y comentarios'
+      : pending
+        ? `Pendiente: pedido por ${q.requested_name ?? 'el equipo'} el ${fmt(q.created_at)}. Navisworks lo aplica al tener abierto el «Panel en vivo» o al pulsar «Sincronizar».`
+        : `Última sincronización ${q.direction === 'to_navisworks' ? 'plataforma → Navisworks' : 'Navisworks → plataforma'}: ${fmt(q.applied_at!)}${q.applied_name ? ` (${q.applied_name})` : ''}`;
+    const btn =
+      'inline-flex items-center gap-1.5 h-8 rounded-md border border-slate-200 bg-white px-2.5 text-[13px] font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500';
+    const nModels = r.models?.length ?? 0;
+    return (
+      <div className="flex items-center justify-end gap-1.5">
+        {canCoordinate && (
+          <button className={btn} title="Modelos de la ronda (IFC, GLB o FBX)" onClick={() => setModelsFor(r)}>
+            <Box className="h-4 w-4 text-violet-600" />
+            <span className="hidden xl:inline">Modelos</span>
+            <span className={`rounded px-1 text-[11px] tabular-nums ${nModels ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-400'}`}>{nModels}</span>
+          </button>
+        )}
+        {canCoordinate && (
+          <button className={`${btn} ${pending ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : ''}`} title={tip} onClick={() => requestSync(r, test)}>
+            <RefreshCw className={`h-4 w-4 ${pending ? 'animate-spin text-amber-600' : 'text-emerald-600'}`} style={pending ? { animationDuration: '2.5s' } : undefined} />
+            <span className="hidden lg:inline">{pending ? 'Pendiente' : 'Sincronizar'}</span>
+          </button>
+        )}
+        <button
+          className="inline-flex items-center gap-1.5 h-8 rounded-md bg-blue-600 px-3 text-[13px] font-semibold text-white shadow-sm hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1"
+          title="Abrir la ronda en Clash Detective"
+          onClick={() => navigate({ page: 'project', id: project.id, tab: 'detective', arg: r.id })}
+        >
+          <Search className="h-4 w-4" /> Abrir
+        </button>
+        {(canCoordinate || archive.handle) && (
+          <div className="relative" data-round-menu>
+            <button
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              aria-haspopup="menu"
+              aria-expanded={menuFor === key}
+              title="Más acciones"
+              onClick={() => setMenuFor(menuFor === key ? null : key)}
+            >
+              {exporting?.id === r.id || groupsBusy === r.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreHorizontal className="h-4 w-4" />}
+            </button>
+            {menuFor === key && (
+              <div role="menu" className="absolute right-0 top-9 z-30 w-60 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-xl">
+                {canCoordinate && (
+                  <MenuItem icon={<FileCode2 className="h-4 w-4 text-blue-600" />} onClick={() => setXmlFor(r)} hint="Sustituir el reporte XML (y sus imágenes) de esta ronda">
+                    Sustituir XML
+                  </MenuItem>
+                )}
+                {canCoordinate && (
+                  <MenuItem icon={<FolderTree className="h-4 w-4 text-amber-600" />} onClick={() => recoverGroups(r)} disabled={groupsBusy === r.id} hint="Recuperar los grupos de Navisworks desde el XML original guardado">
+                    Recuperar grupos
+                  </MenuItem>
+                )}
+                {canCoordinate && (
+                  <MenuItem icon={<Pencil className="h-4 w-4 text-slate-500" />} onClick={() => renameRound(r)}>
+                    Cambiar nombre
+                  </MenuItem>
+                )}
+                {archive.handle && (
+                  <MenuItem icon={<Cloud className="h-4 w-4 text-sky-600" />} onClick={() => exportRound(r)} disabled={!!exporting} hint="Guardar resumen, JSON y capturas en la carpeta de OneDrive">
+                    Guardar en OneDrive
+                  </MenuItem>
+                )}
+                {canCoordinate && (
+                  <>
+                    <div className="my-1 border-t border-slate-100" />
+                    <MenuItem icon={<Trash2 className="h-4 w-4" />} danger onClick={() => deleteR(r)}>
+                      Eliminar ronda
+                    </MenuItem>
+                  </>
+                )}
               </div>
             )}
-          {canCoordinate && (
-            <>
+          </div>
+        )}
+      </div>
+    );
+  };
 
-              <Button size="sm" onClick={() => setOpen(true)}>
-                <Plus className="w-3.5 h-3.5" /> Cargar reporte Navisworks
-              </Button>
-            </>
+  // misma rejilla para encabezado y filas
+  const GRID = 'grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 lg:grid-cols-[minmax(220px,1fr)_72px_minmax(260px,320px)_auto] lg:items-center';
+  const ColumnHeader = () => (
+    <div className={`${GRID} hidden lg:grid px-5 py-2 text-[12px] font-medium text-slate-500 border-b border-slate-200 bg-slate-50/60`}>
+      <span>Ronda</span>
+      <span className="text-right">Total</span>
+      <div className="grid grid-cols-5 text-right">
+        {STATUS.map((x) => (
+          <span key={x.k} className="inline-flex items-center justify-end gap-1">
+            <i className={`h-1.5 w-1.5 rounded-full ${x.color}`} />
+            {x.label}
+          </span>
+        ))}
+      </div>
+      <span />
+    </div>
+  );
+  const RoundRow = ({ r, s, test, indent }: { r: Round; s: St; test?: string; indent?: boolean }) => (
+    <div className={`${GRID} px-5 py-3 border-b border-slate-100 last:border-0 hover:bg-slate-50/70 ${indent ? 'lg:pl-11' : ''}`}>
+      <div className="flex min-w-0 items-start gap-3">
+        <span className="mt-0.5 inline-flex h-7 min-w-[2.25rem] shrink-0 items-center justify-center rounded-md bg-slate-900 px-1.5 text-[12px] font-bold tabular-nums text-white">R{r.number}</span>
+        <div className="min-w-0">
+          {nameCell(r)}
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-slate-500">
+            <span className="tabular-nums">{r.issued_at}</span>
+            <span className={`rounded px-1.5 py-px text-[11px] font-medium ${r.source === 'web' ? 'bg-violet-50 text-violet-700' : 'bg-slate-100 text-slate-600'}`}>{r.source === 'web' ? 'Web' : 'Navisworks'}</span>
+            {!test && <span>{r.stats.tests} {r.stats.tests === 1 ? 'test' : 'tests'}</span>}
+            {r.notes && <span className="truncate max-w-[22rem]" title={r.notes}>{r.notes}</span>}
+          </div>
+        </div>
+      </div>
+      <div className="row-start-2 col-span-2 flex items-center gap-4 lg:contents">
+        <div className="text-right lg:text-right">
+          <div className="text-lg font-bold leading-none tabular-nums text-slate-900">{nf(s.total)}</div>
+          <div className="mt-0.5 text-[11px] text-slate-400 lg:hidden">total</div>
+        </div>
+        <div className="flex-1">
+          <Distribution s={s} />
+        </div>
+      </div>
+      <div className="row-start-1 col-start-2 lg:row-auto lg:col-auto">{actionsFor(r, test)}</div>
+    </div>
+  );
+
+  const latest = [...rounds].sort((a, b) => b.number - a.number)[0];
+  const sortedRounds = [...rounds].sort((a, b) => a.number - b.number).filter((r) => match(r));
+
+  return (
+    <div className="max-w-7xl mx-auto p-4 sm:p-6 flex flex-col gap-4">
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        {/* encabezado */}
+        <div className="flex flex-wrap items-start justify-between gap-4 px-5 pt-5 pb-4">
+          <div className="min-w-0">
+            <h2 className="flex items-center gap-2 text-[17px] font-bold text-slate-900">
+              <Layers className="h-5 w-5 text-blue-600" /> Rondas de coordinación
+            </h2>
+            <p className="mt-1 text-[13px] text-slate-500">
+              {rounds.length === 0
+                ? 'Aún no hay rondas en este proyecto.'
+                : `${rounds.length} ${rounds.length === 1 ? 'ronda' : 'rondas'} registradas. La más reciente es R${latest.number} con ${nf(num(latest.stats.total))} interferencias.`}
+            </p>
+          </div>
+          {canCoordinate && (
+            <button
+              onClick={() => setOpen(true)}
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+            >
+              <Plus className="h-4 w-4" /> Cargar reporte Navisworks
+            </button>
           )}
-          </>
-        }
-      >
+        </div>
+        {/* barra de herramientas */}
+        <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 bg-slate-50/60 px-5 py-2.5">
+          {rounds.length > 0 && (
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[13px]" role="tablist" aria-label="Agrupar por">
+              {(['ronda', 'test'] as const).map((v) => (
+                <button
+                  key={v}
+                  role="tab"
+                  aria-selected={viewBy === v}
+                  onClick={() => changeView(v)}
+                  className={`rounded-md px-3 py-1 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${viewBy === v ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+                >
+                  {v === 'ronda' ? 'Por ronda' : 'Por test'}
+                </button>
+              ))}
+            </div>
+          )}
+          {rounds.length > 0 && (
+            <label className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Buscar ronda o test"
+                aria-label="Buscar ronda o test"
+                className="h-8 w-56 rounded-lg border border-slate-200 bg-white pl-8 pr-2 text-[13px] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              />
+            </label>
+          )}
+          <div className="ml-auto min-w-0">{archive.ready && <ArchiveCard archive={archive} compact />}</div>
+        </div>
+
         {rounds.length === 0 ? (
-          <Empty icon={<Layers className="w-12 h-12" />} title="Sin rondas todavía">
-            Cada ronda es una emisión de reportes de interferencias (XML de Navisworks) con sus imágenes y modelos. Con dos o más rondas se
-            activan la comparación y las curvas de seguimiento.
-          </Empty>
+          <div className="px-5 pb-6">
+            <Empty icon={<Layers className="w-12 h-12" />} title="Sin rondas todavía">
+              Cada ronda es una emisión de reportes de interferencias (XML de Navisworks) con sus imágenes y modelos. Con dos o más rondas se activan la comparación y las curvas de seguimiento.
+            </Empty>
+          </div>
         ) : viewBy === 'test' ? (
           !testRows ? (
-            <div className="flex items-center gap-2 text-sm text-slate-500 py-6 justify-center"><Loader2 className="w-4 h-4 animate-spin" /> Leyendo tests de las rondas…</div>
+            <div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500">
+              <Loader2 className="h-4 w-4 animate-spin" /> Leyendo tests de las rondas…
+            </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm [&_th]:pl-3">
-                <thead>
-                  <tr className="text-left text-xs text-slate-500 border-b">
-                    <th className="py-2">#</th>
-                    <th>Ronda</th>
-                    <th>Fecha</th>
-                    <th className="text-right">Total</th>
-                    <th className="text-right text-red-600">Nuevas</th>
-                    <th className="text-right text-sky-600">Activas</th>
-                    <th className="text-right text-orange-600">Revisadas</th>
-                    <th className="text-right text-emerald-600">Aprobadas</th>
-                    <th className="text-right text-amber-600">Resueltas</th>
-                    <th />
-                  </tr>
-                </thead>
-                {byTest.map((g) => {
-                  const closed = closedTests.has(g.name);
-                  const last = g.items[g.items.length - 1];
-                  return (
-                    <tbody key={g.name}>
-                      <tr
-                        className="bg-slate-100 border-y cursor-pointer select-none hover:bg-slate-200/70"
-                        onClick={() => setClosedTests((p) => { const n = new Set(p); if (n.has(g.name)) n.delete(g.name); else n.add(g.name); return n; })}
-                      >
-                        <td colSpan={10} className="py-2 px-2">
-                          <span className="inline-flex items-center gap-2 font-semibold text-slate-800">
-                            {closed ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                            {g.name}
-                            <span className="text-[11px] font-normal text-slate-500">· {g.items.length} ronda(s) · última R{last.round.number}: {num(last.s.total).toLocaleString('es-MX')} interferencias</span>
+            <div>
+              <ColumnHeader />
+              {byTest.map((g) => {
+                const items = g.items.filter(({ round }) => match(round, g.name));
+                if (!items.length) return null;
+                const closed = closedTests.has(g.name);
+                const last = g.items[g.items.length - 1];
+                const prev = g.items.length > 1 ? g.items[g.items.length - 2] : null;
+                const delta = prev ? num(last.s.total) - num(prev.s.total) : 0;
+                const max = Math.max(1, ...g.items.map((i) => num(i.s.total)));
+                return (
+                  <div key={g.name} className="border-b border-slate-200 last:border-0">
+                    <button
+                      className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 bg-slate-50 px-5 py-2.5 text-left hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+                      aria-expanded={!closed}
+                      onClick={() =>
+                        setClosedTests((s) => {
+                          const n = new Set(s);
+                          n.has(g.name) ? n.delete(g.name) : n.add(g.name);
+                          return n;
+                        })
+                      }
+                    >
+                      {closed ? <ChevronRight className="h-4 w-4 text-slate-500" /> : <ChevronDown className="h-4 w-4 text-slate-500" />}
+                      <span className="text-[14px] font-semibold text-slate-900">{g.name}</span>
+                      <span className="text-[12px] text-slate-500">
+                        {g.items.length} {g.items.length === 1 ? 'ronda' : 'rondas'}
+                      </span>
+                      <span className="ml-auto flex items-center gap-3">
+                        {/* evolución del total por ronda */}
+                        <span className="flex h-6 items-end gap-0.5" title={g.items.map((i) => `R${i.round.number}: ${num(i.s.total)}`).join('\n')}>
+                          {g.items.map((i) => (
+                            <span key={i.round.id} className="w-1.5 rounded-sm bg-slate-400" style={{ height: `${Math.max(12, (num(i.s.total) / max) * 100)}%` }} />
+                          ))}
+                        </span>
+                        <span className="text-[12px] text-slate-600">
+                          Última R{last.round.number}: <b className="tabular-nums text-slate-900">{nf(num(last.s.total))}</b>
+                        </span>
+                        {prev && delta !== 0 && (
+                          <span className={`rounded px-1.5 py-px text-[11px] font-semibold tabular-nums ${delta < 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`} title={`Respecto a R${prev.round.number}`}>
+                            {delta < 0 ? '▼' : '▲'} {nf(Math.abs(delta))}
                           </span>
-                        </td>
-                      </tr>
-                      {!closed && g.items.map(({ round: r, s: t }) => (
-                        <tr key={r.id} className="border-b last:border-0 hover:bg-slate-50">
-                          <td className="py-2 pl-7 font-mono font-bold text-slate-500">R{r.number}</td>
-                          <td>{nameCell(r)}</td>
-                          <td className="text-xs">{r.issued_at}</td>
-                          <td className="text-right tabular-nums font-bold">{num(t.total).toLocaleString('es-MX')}</td>
-                          <td className="text-right tabular-nums">{num(t.newCount)}</td>
-                          <td className="text-right tabular-nums">{num(t.activeCount)}</td>
-                          <td className="text-right tabular-nums">{num(t.reviewedCount)}</td>
-                          <td className="text-right tabular-nums">{num(t.approvedCount)}</td>
-                          <td className="text-right tabular-nums">{num(t.resolvedCount)}</td>
-                          <td className="text-right whitespace-nowrap">{actionsFor(r, g.name)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  );
-                })}
-                {!byTest.length && <tbody><tr><td colSpan={10} className="text-center text-slate-400 py-6">Las rondas no tienen tests registrados.</td></tr></tbody>}
-              </table>
+                        )}
+                      </span>
+                    </button>
+                    {!closed && items.map(({ round: r, s }) => <RoundRow key={r.id} r={r} s={fromTest(s)} test={g.name} indent />)}
+                  </div>
+                );
+              })}
+              {!byTest.length && <div className="py-8 text-center text-sm text-slate-400">Las rondas no tienen tests registrados.</div>}
             </div>
           )
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm [&_th]:pl-3">
-              <thead>
-                <tr className="text-left text-xs text-slate-500 border-b">
-                  <th className="py-2">#</th>
-                  <th>Ronda</th>
-                  <th>Fecha</th>
-                  <th>Origen</th>
-                  <th className="text-right">Tests</th>
-                  <th className="text-right">Total</th>
-                  <th className="text-right text-red-600">Nuevas</th>
-                  <th className="text-right text-sky-600">Activas</th>
-                  <th className="text-right text-orange-600">Revisadas</th>
-                  <th className="text-right text-emerald-600">Aprobadas</th>
-                  <th className="text-right text-amber-600">Resueltas</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {[...rounds].sort((a, b) => a.number - b.number).map((r) => (
-                  <tr key={r.id} className="border-b last:border-0 hover:bg-slate-50">
-                    <td className="py-2 font-mono font-bold text-slate-500">R{r.number}</td>
-                    <td>
-                      {nameCell(r)}
-                      {r.notes && <div className="text-xs text-slate-500 truncate max-w-xs">{r.notes}</div>}
-                    </td>
-                    <td className="text-xs">{r.issued_at}</td>
-                    <td>
-                      <span className={`text-[11px] font-semibold px-1.5 py-0.5 rounded ${r.source === 'web' ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-600'}`}>
-                        {r.source === 'web' ? 'Web' : 'Navisworks'}
-                      </span>
-                    </td>
-                    <td className="text-right tabular-nums">{r.stats.tests}</td>
-                    <td className="text-right tabular-nums font-bold">{r.stats.total}</td>
-                    <td className="text-right tabular-nums">{r.stats.new}</td>
-                    <td className="text-right tabular-nums">{r.stats.active}</td>
-                    <td className="text-right tabular-nums">{r.stats.reviewed}</td>
-                    <td className="text-right tabular-nums">{r.stats.approved}</td>
-                    <td className="text-right tabular-nums">{r.stats.resolved}</td>
-                    <td className="text-right whitespace-nowrap">{actionsFor(r)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div>
+            <ColumnHeader />
+            {sortedRounds.map((r) => (
+              <RoundRow key={r.id} r={r} s={fromRound(r)} />
+            ))}
+            {!sortedRounds.length && <div className="py-8 text-center text-sm text-slate-400">Ninguna ronda coincide con «{query}».</div>}
           </div>
         )}
-      </Card>
+      </section>
+      {exporting && <div className="text-xs text-sky-700">{exporting.msg}</div>}
       {open && <NewRoundModal archive={archive} onClose={() => setOpen(false)} />}
       {xmlFor && <RoundXmlModal round={xmlFor} onClose={() => setXmlFor(null)} />}
       {modelsFor && <RoundModelsModal round={modelsFor} onClose={() => setModelsFor(null)} />}
@@ -400,7 +523,6 @@ export function RoundsPanel() {
           onClose={() => setSyncFor(null)}
         />
       )}
-      {exporting && <div className="text-xs text-sky-700">{exporting.msg}</div>}
     </div>
   );
 }
