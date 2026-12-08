@@ -432,6 +432,19 @@ namespace BIMLoading.WebToXml
                 // un solo modelo: el GLB lleva el nombre de su NWC; varios juntos: el del archivo abierto (NWF / NWD)
                 List<ModelItem> one = roots;
                 if (one == null && !onlySel) { one = new List<ModelItem>(); foreach (ModelItem r in doc.Models.RootItems) one.Add(r); }
+                if (onlySel)
+                {
+                    // «Solo la selección»: si todo lo seleccionado es de un mismo modelo, el GLB lleva el nombre de su NWC
+                    one = new List<ModelItem>();
+                    HashSet<string> seen = new HashSet<string>();
+                    foreach (ModelItem it in doc.CurrentSelection.SelectedItems)
+                    {
+                        ModelItem top = it;
+                        while (top.Parent != null) top = top.Parent;
+                        if (seen.Add(ModelName(doc, top))) one.Add(top);
+                        if (one.Count > 1) break;
+                    }
+                }
                 string fn = one != null && one.Count == 1 ? ModelName(doc, one[0]) : string.IsNullOrEmpty(doc.FileName) ? "Modelo" : Path.GetFileNameWithoutExtension(doc.FileName);
                 dlg.FileName = fn + ".glb";
                 if (!string.IsNullOrEmpty(doc.FileName)) dlg.InitialDirectory = Path.GetDirectoryName(doc.FileName);
@@ -530,7 +543,11 @@ namespace BIMLoading.WebToXml
             try
             {
                 foreach (Model m in doc.Models)
-                    if (m.RootItem != null && m.RootItem.Equals(root)) { f = !string.IsNullOrEmpty(m.FileName) ? m.FileName : m.SourceFileName; break; }
+                {
+                    ModelItem ri = m.RootItem;
+                    if (ri != null && (ri.Equals(root) || (ri.DisplayName == root.DisplayName && ri.InstanceGuid == root.InstanceGuid)))
+                    { f = !string.IsNullOrEmpty(m.FileName) ? m.FileName : m.SourceFileName; break; }
+                }
             }
             catch { }
             return SafeName(!string.IsNullOrEmpty(f) ? Path.GetFileName(f) : root.DisplayName);
