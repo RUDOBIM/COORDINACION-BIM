@@ -429,7 +429,10 @@ namespace BIMLoading.WebToXml
                 SaveFileDialog dlg = new SaveFileDialog();
                 dlg.Title = "Exportar GLB para la plataforma de coordinación";
                 dlg.Filter = "Modelo GLB (*.glb)|*.glb";
-                string fn = string.IsNullOrEmpty(doc.FileName) ? "Modelo" : Path.GetFileNameWithoutExtension(doc.FileName);
+                // un solo modelo: el GLB lleva el nombre de su NWC; varios juntos: el del archivo abierto (NWF / NWD)
+                List<ModelItem> one = roots;
+                if (one == null && !onlySel) { one = new List<ModelItem>(); foreach (ModelItem r in doc.Models.RootItems) one.Add(r); }
+                string fn = one != null && one.Count == 1 ? ModelName(doc, one[0]) : string.IsNullOrEmpty(doc.FileName) ? "Modelo" : Path.GetFileNameWithoutExtension(doc.FileName);
                 dlg.FileName = fn + ".glb";
                 if (!string.IsNullOrEmpty(doc.FileName)) dlg.InitialDirectory = Path.GetDirectoryName(doc.FileName);
                 if (dlg.ShowDialog() != DialogResult.OK) return 0;
@@ -448,7 +451,7 @@ namespace BIMLoading.WebToXml
                     StringBuilder all = new StringBuilder();
                     for (int i = 0; i < roots.Count; i++)
                     {
-                        string file = Path.Combine(outPath, SafeName(roots[i].DisplayName) + ".glb");
+                        string file = Path.Combine(outPath, ModelName(doc, roots[i]) + ".glb");
                         prog.Update(0);
                         string r1 = Export(doc, file, false, new List<ModelItem> { roots[i] }, prog);
                         if (r1 == null) { report = null; goto done; }
@@ -503,7 +506,7 @@ namespace BIMLoading.WebToXml
                 foreach (ModelItem r in roots)
                 {
                     string one;
-                    List<string> f1 = ExportForPublish(doc, Path.Combine(dir0, SafeName(r.DisplayName) + ".glb"), cell, new List<ModelItem> { r }, false, prog, out one);
+                    List<string> f1 = ExportForPublish(doc, Path.Combine(dir0, ModelName(doc, r) + ".glb"), cell, new List<ModelItem> { r }, false, prog, out one);
                     if (f1 == null) { report = null; return null; }
                     all.AddRange(f1);
                     rep.Append(r.DisplayName).Append(": ").Append(one).Append("\n");
@@ -518,6 +521,19 @@ namespace BIMLoading.WebToXml
             string dir = Path.GetDirectoryName(outPath), stem = Path.GetFileNameWithoutExtension(outPath);
             for (int i = 1; File.Exists(Path.Combine(dir, stem + "_parte" + i + ".glb")); i++) files.Add(Path.Combine(dir, stem + "_parte" + i + ".glb"));
             return files;
+        }
+
+        /// <summary>Nombre del archivo del modelo en Navisworks (el NWC / NWD / IFC cargado), sin extensión.</summary>
+        internal static string ModelName(Document doc, ModelItem root)
+        {
+            string f = null;
+            try
+            {
+                foreach (Model m in doc.Models)
+                    if (m.RootItem != null && m.RootItem.Equals(root)) { f = !string.IsNullOrEmpty(m.FileName) ? m.FileName : m.SourceFileName; break; }
+            }
+            catch { }
+            return SafeName(!string.IsNullOrEmpty(f) ? Path.GetFileName(f) : root.DisplayName);
         }
 
         internal static string SafeName(string s)

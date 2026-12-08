@@ -452,10 +452,10 @@ namespace BIMLoading.WebToXml
                     {
                         List<ModelItem> grp = groups[gi];
                         Directory.CreateDirectory(tmpDir);
-                        string name = o.Separate ? ExportGlbPlugin.SafeName(grp[0].DisplayName) : stem;
+                        string name = o.Separate || grp.Count == 1 ? ExportGlbPlugin.ModelName(doc, grp[0]) : stem;
                         string rep;
                         prog.Update(0.02);
-                        List<string> files = ExportGlbPlugin.ExportForPublish(doc, Path.Combine(tmpDir, Safe(name) + ".glb"), o.Cell, grp.Count == chosen.Count && o.Roots == null ? null : grp, false, prog, out rep);
+                        List<string> files = ExportGlbPlugin.ExportForPublish(doc, Path.Combine(tmpDir, name + ".glb"), o.Cell, grp.Count == chosen.Count && o.Roots == null ? null : grp, false, prog, out rep);
                         if (files == null) throw new OperationCanceledException();
                         glbReport = rep;
                         List<Dictionary<string, object>> made = new List<Dictionary<string, object>>();
@@ -657,7 +657,7 @@ namespace BIMLoading.WebToXml
             List<ModelItem> allRoots = new List<ModelItem>();
             foreach (ModelItem r in doc.Models.RootItems) allRoots.Add(r);
             Dictionary<string, int> rootByBase = new Dictionary<string, int>();
-            for (int i = 0; i < allRoots.Count; i++) rootByBase[GlbCache.BaseOf(Safe(ExportGlbPlugin.SafeName(allRoots[i].DisplayName)) + ".glb")] = i;
+            for (int i = 0; i < allRoots.Count; i++) rootByBase[GlbCache.BaseOf(ExportGlbPlugin.ModelName(doc, allRoots[i]) + ".glb")] = i;
             bool canReuse = prev != null && prev.Count > 0;
             if (canReuse) foreach (Dictionary<string, object> m in prev) if (!rootByBase.ContainsKey(GlbCache.BaseOf(Api.Str(m, "name")))) canReuse = false;
             CheckBox cu = new CheckBox(); cu.SetBounds(16, y, 528, 36);
@@ -705,7 +705,7 @@ namespace BIMLoading.WebToXml
                 {
                     // exportados por separado; de la ronda anterior se conservan los que no se re-exportan
                     HashSet<string> redo = new HashSet<string>();
-                    foreach (ModelItem r in chosen) redo.Add(GlbCache.BaseOf(Safe(ExportGlbPlugin.SafeName(r.DisplayName)) + ".glb"));
+                    foreach (ModelItem r in chosen) redo.Add(GlbCache.BaseOf(ExportGlbPlugin.ModelName(doc, r) + ".glb"));
                     o.ReuseRest = new List<Dictionary<string, object>>();
                     foreach (Dictionary<string, object> m in prev) if (!redo.Contains(GlbCache.BaseOf(Api.Str(m, "name")))) o.ReuseRest.Add(m);
                     if (chosen.Count == 0) { o.ReusePrev = true; o.Glb = false; res = true; f.Close(); return; }
@@ -879,7 +879,9 @@ namespace BIMLoading.WebToXml
             string n = Path.GetFileNameWithoutExtension(glbName ?? "").ToLowerInvariant();
             int i = n.LastIndexOf("_parte", StringComparison.Ordinal);
             if (i > 0) { int k; if (int.TryParse(n.Substring(i + 6), out k)) n = n.Substring(0, i); }
-            return n;
+            StringBuilder b = new StringBuilder();
+            foreach (char c in n) b.Append(char.IsLetterOrDigit(c) && c < 128 || c == '.' || c == '-' ? c : '_');
+            return b.ToString();
         }
 
         /// <summary>Archivo NWC/NWD/RVT de cada modelo cargado.</summary>
