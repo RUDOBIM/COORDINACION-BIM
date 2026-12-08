@@ -865,12 +865,12 @@ namespace BIMLoading.WebToXml
             cp.SelectedIndex = sel;
 
             // 2) test de la plataforma al que se agrega (para el test marcado/seleccionado en la lista 5)
-            Label la = new Label(); la.Text = "2 · Agregar a test de la plataforma (para el test seleccionado en la lista 5)";
+            Label la = new Label(); la.Text = "3 · Agregar a test de la plataforma (para el test seleccionado en la lista 2)";
             ComboBox ca = new ComboBox(); ca.DropDownStyle = ComboBoxStyle.DropDown;
             Label lainfo = new Label(); lainfo.ForeColor = System.Drawing.Color.DimGray;
 
             // 3) ronda: nueva (número consecutivo o el que elijas) o actualizar una existente
-            Label ld = new Label(); ld.Text = "3 · Ronda";
+            Label ld = new Label(); ld.Text = "4 · Ronda";
             ComboBox cd = new ComboBox(); cd.DropDownStyle = ComboBoxStyle.DropDownList;
             Label lnum = new Label(); lnum.Text = "Número";
             NumericUpDown nu = new NumericUpDown(); nu.Minimum = 1; nu.Maximum = 9999;
@@ -951,11 +951,11 @@ namespace BIMLoading.WebToXml
             loadRounds(null, null);
 
             // 4) notas
-            Label lo = new Label(); lo.Text = "4 · Notas (opcional)";
+            Label lo = new Label(); lo.Text = "5 · Notas (opcional)";
             TextBox to = new TextBox();
 
             // 5) tests de Clash Detective (ninguno marcado por defecto)
-            Label lt = new Label(); lt.Text = "5 · Tests de Clash Detective a publicar (marca los que quieras)";
+            Label lt = new Label(); lt.Text = "2 · Tests de Clash Detective a publicar (marca los que quieras)";
             CheckedListBox cl = new CheckedListBox(); cl.CheckOnClick = true;
             foreach (ClashTest t in tests) cl.Items.Add(t.DisplayName + "  (" + NavClash.Results(t).Count + ")", false);
 
@@ -984,7 +984,7 @@ namespace BIMLoading.WebToXml
                 int i = cl.SelectedIndex;
                 ca.Enabled = i >= 0;
                 busyCombo = true;
-                if (i < 0) { ca.Text = ""; lainfo.Text = "Marca un test en la lista 5 para elegir a qué test de la plataforma se agrega esta ronda."; busyCombo = false; return; }
+                if (i < 0) { ca.Text = ""; lainfo.Text = "Marca un test en la lista 2 para elegir a qué test de la plataforma se agrega esta ronda."; busyCombo = false; return; }
                 ca.Text = asMap[i] ?? NEW;
                 busyCombo = false;
                 string target = asMap[i] ?? tests[i].DisplayName.Trim();
@@ -1015,12 +1015,12 @@ namespace BIMLoading.WebToXml
             // acomodo en el orden pedido
             who.SetBounds(16, y, 528, 18); y += 24;
             lp.SetBounds(16, y, 528, 18); y += 20; cp.SetBounds(16, y, 528, 24); y += 34;
+            lt.SetBounds(16, y, 528, 18); y += 20; cl.SetBounds(16, y, 528, 120); y += 128;
             la.SetBounds(16, y, 528, 18); y += 20; ca.SetBounds(16, y, 528, 24); y += 28; lainfo.SetBounds(16, y, 528, 32); y += 38;
             ld.SetBounds(16, y, 528, 18); y += 20; cd.SetBounds(16, y, 528, 24); y += 30;
             lnum.SetBounds(16, y, 70, 18); ln.SetBounds(96, y, 448, 18); y += 20;
             nu.SetBounds(16, y, 70, 24); tn.SetBounds(96, y, 448, 24); y += 28; lninfo.SetBounds(16, y, 528, 32); y += 38;
             lo.SetBounds(16, y, 528, 18); y += 20; to.SetBounds(16, y, 528, 24); y += 34;
-            lt.SetBounds(16, y, 528, 18); y += 20; cl.SetBounds(16, y, 528, 120); y += 128;
             li.SetBounds(16, y, 528, 18); y += 20; ci.SetBounds(16, y, 528, 24); y += 32;
             hint.SetBounds(16, y, 528, 34); y += 40;
 
@@ -1029,7 +1029,7 @@ namespace BIMLoading.WebToXml
             Options res = null;
             ok.Click += delegate
             {
-                if (cl.CheckedIndices.Count == 0) { MessageBox.Show("Marca al menos un test en la lista 5.", T); return; }
+                if (cl.CheckedIndices.Count == 0) { MessageBox.Show("Marca al menos un test en la lista 2.", T); return; }
                 if (tn.Text.Trim().Length == 0) { MessageBox.Show("Escribe el nombre de la ronda.", T); return; }
                 Options o = new Options();
                 Dictionary<string, object> p = projects[cp.SelectedIndex];
@@ -1046,7 +1046,7 @@ namespace BIMLoading.WebToXml
                 else
                 {
                     Dictionary<string, object> taken = roundNo((int)nu.Value);
-                    if (taken != null) { MessageBox.Show("Ya existe la ronda R" + (int)nu.Value + " «" + Api.Str(taken, "name") + "».\n\nElige otro número, o en «3 · Ronda» elige «Actualizar R" + (int)nu.Value + "», o bórrala en la plataforma y vuelve a publicar.", T); return; }
+                    if (taken != null) { MessageBox.Show("Ya existe la ronda R" + (int)nu.Value + " «" + Api.Str(taken, "name") + "».\n\nElige otro número, o en «4 · Ronda» elige «Actualizar R" + (int)nu.Value + "», o bórrala en la plataforma y vuelve a publicar.", T); return; }
                     o.Number = (int)nu.Value;
                 }
                 o.Notes = to.Text.Trim();
@@ -1065,7 +1065,7 @@ namespace BIMLoading.WebToXml
             cancel.Click += delegate { f.Close(); };
             f.AcceptButton = ok; f.CancelButton = cancel;
             f.ClientSize = new System.Drawing.Size(560, y + 48);
-            f.Controls.AddRange(new Control[] { who, lp, cp, la, ca, lainfo, ld, cd, lnum, nu, ln, tn, lninfo, lo, to, lt, cl, li, ci, hint, ok, cancel });
+            f.Controls.AddRange(new Control[] { who, lp, cp, lt, cl, la, ca, lainfo, ld, cd, lnum, nu, ln, tn, lninfo, lo, to, li, ci, hint, ok, cancel });
             f.ShowDialog();
             return res;
         }
