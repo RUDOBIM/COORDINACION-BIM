@@ -96,19 +96,25 @@ export function RoundsPanel() {
   const num = (v: any) => (typeof v === 'number' ? v : Number(v) || 0);
 
   /** Nombre personalizado de la ronda (p. ej. «ESTRUCTURA VS ELÉCTRICA · entrega 2»). */
-  const renameRound = async (r: Round) => {
-    const name = prompt(`Nombre de la ronda R${r.number}:`, r.name)?.trim();
-    if (!name || name === r.name) return;
-    const { error } = await supabase.from('rounds').update({ name: name.slice(0, 200) }).eq('id', r.id);
-    if (error) return toast.err(error);
-    await reloadRounds();
-    toast.ok(`R${r.number} ahora se llama «${name}».`);
+  /** «R2» dentro del test, o «#5» (número general) si no se sabe el test. */
+  const labelOf = (r: Round, test?: string) => {
+    const seq = test ? testRows?.find((t) => t.round_id === r.id && t.name.trim().toLowerCase() === test.trim().toLowerCase())?.round_seq : null;
+    return seq ? `R${seq}` : `#${r.number}`;
   };
-  const nameCell = (r: Round) => (
+  const [nameDlg, setNameDlg] = useState<{ round: Round; label: string; test?: string } | null>(null);
+  const [delDlg, setDelDlg] = useState<{ round: Round; label: string; test?: string } | null>(null);
+  const renameRound = (r: Round, test?: string) => setNameDlg({ round: r, label: labelOf(r, test), test });
+  const saveName = async (r: Round, label: string, name: string) => {
+    const { error } = await supabase.from('rounds').update({ name: name.slice(0, 200) }).eq('id', r.id);
+    if (error) throw error;
+    await reloadRounds();
+    toast.ok(`${label} ahora se llama «${name}».`);
+  };
+  const nameCell = (r: Round, test?: string) => (
     <div className="flex items-center gap-1.5 group">
       <span className="font-semibold">{r.name}</span>
       {canCoordinate && (
-        <button onClick={() => renameRound(r)} title="Cambiar el nombre de la ronda" className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 opacity-60 group-hover:opacity-100">
+        <button onClick={() => renameRound(r, test)} title="Cambiar el nombre de la ronda" className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 opacity-60 group-hover:opacity-100">
           <Pencil className="w-3.5 h-3.5" />
         </button>
       )}
@@ -215,14 +221,11 @@ export function RoundsPanel() {
     </div>
   );
 
-  const deleteR = async (r: Round) => {
-    if (!confirm(`¿Eliminar la ronda R${r.number} "${r.name}" con sus ${r.stats.total} interferencias? No se puede deshacer.`)) return;
-    try {
-      await deleteRound(r.id);
-      await reloadRounds();
-    } catch (e) {
-      toast.err(e);
-    }
+  const deleteR = (r: Round, test?: string) => setDelDlg({ round: r, label: labelOf(r, test), test });
+  const doDelete = async (r: Round, label: string) => {
+    await deleteRound(r.id);
+    await reloadRounds();
+    toast.ok(`Ronda ${label} «${r.name}» eliminada.`);
   };
   const recoverGroups = async (r: Round) => {
     setGroupsBusy(r.id);
@@ -314,7 +317,7 @@ export function RoundsPanel() {
                   </MenuItem>
                 )}
                 {canCoordinate && (
-                  <MenuItem icon={<Pencil className="h-4 w-4 text-slate-500" />} onClick={() => renameRound(r)}>
+                  <MenuItem icon={<Pencil className="h-4 w-4 text-slate-500" />} onClick={() => renameRound(r, test)}>
                     Cambiar nombre
                   </MenuItem>
                 )}
@@ -326,7 +329,7 @@ export function RoundsPanel() {
                 {canCoordinate && (
                   <>
                     <div className="my-1 border-t border-slate-100" />
-                    <MenuItem icon={<Trash2 className="h-4 w-4" />} danger onClick={() => deleteR(r)}>
+                    <MenuItem icon={<Trash2 className="h-4 w-4" />} danger onClick={() => deleteR(r, test)}>
                       Eliminar ronda
                     </MenuItem>
                   </>
@@ -361,7 +364,7 @@ export function RoundsPanel() {
       <div className="flex min-w-0 items-start gap-3">
         <span className="mt-0.5 inline-flex h-7 min-w-[2.25rem] shrink-0 items-center justify-center rounded-md bg-slate-900 px-1.5 text-[12px] font-bold tabular-nums text-white" title={test ? `Ronda ${label} del test (ronda general #${r.number})` : `Ronda general #${r.number}`}>{label}</span>
         <div className="min-w-0">
-          {nameCell(r)}
+          {nameCell(r, test)}
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-slate-500">
             <span className="tabular-nums">{r.issued_at}</span>
             <span className={`rounded px-1.5 py-px text-[11px] font-medium ${r.source === 'web' ? 'bg-violet-50 text-violet-700' : 'bg-slate-100 text-slate-600'}`}>{r.source === 'web' ? 'Web' : 'Navisworks'}</span>
@@ -534,6 +537,15 @@ export function RoundsPanel() {
       {open && <NewRoundModal archive={archive} onClose={() => setOpen(false)} />}
       {xmlFor && <RoundXmlModal round={xmlFor} onClose={() => setXmlFor(null)} />}
       {modelsFor && <RoundModelsModal round={modelsFor} onClose={() => setModelsFor(null)} />}
+      {nameDlg && <RenameRoundModal {...nameDlg} onSave={saveName} onClose={() => setNameDlg(null)} />}
+      {delDlg && (
+        <DeleteRoundModal
+          {...delDlg}
+          tests={testsOf.get(delDlg.round.id) ?? []}
+          onDelete={doDelete}
+          onClose={() => setDelDlg(null)}
+        />
+      )}
       {syncFor && (
         <SyncModal
           round={syncFor.round}
@@ -1405,6 +1417,163 @@ function SyncModal({
             )}
           </div>
         </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ---------------- Ventanas flotantes: cambiar nombre y eliminar ronda ----------------
+function RenameRoundModal({
+  round,
+  label,
+  test,
+  onSave,
+  onClose,
+}: {
+  round: Round;
+  label: string;
+  test?: string;
+  onSave: (r: Round, label: string, name: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(round.name);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const clean = name.trim();
+  const save = async () => {
+    if (!clean) return setErr('Escribe un nombre para la ronda.');
+    if (clean === round.name) return onClose();
+    setBusy(true);
+    setErr('');
+    try {
+      await onSave(round, label, clean);
+      onClose();
+    } catch (e: any) {
+      setErr(e?.message ?? String(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="Cambiar nombre de la ronda" onClose={busy ? () => undefined : onClose}>
+      <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+        <span className="inline-flex h-8 min-w-[2.5rem] items-center justify-center rounded-md bg-slate-900 px-2 text-[13px] font-bold text-white">{label}</span>
+        <div className="min-w-0 text-sm">
+          <div className="truncate font-semibold text-slate-800">{test ?? 'Ronda de coordinación'}</div>
+          <div className="text-xs text-slate-500">
+            Emitida el {round.issued_at} · {round.stats.total.toLocaleString('es-MX')} interferencias
+          </div>
+        </div>
+      </div>
+      <label className="mt-4 block text-[13px] font-medium text-slate-700" htmlFor="round-name">
+        Nombre de la ronda
+      </label>
+      <input
+        id="round-name"
+        autoFocus
+        maxLength={200}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onFocus={(e) => e.target.select()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') save();
+          if (e.key === 'Escape' && !busy) onClose();
+        }}
+        className={`${inputCls} mt-1`}
+        placeholder="Ej. Ronda 3 · entrega de instalaciones"
+      />
+      <div className="mt-1 flex justify-between text-[11px] text-slate-400">
+        <span>Se actualiza en la plataforma y en Navisworks («Sincronizar» y «Publicar ronda»).</span>
+        <span className="tabular-nums">{clean.length}/200</span>
+      </div>
+      {err && <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{err}</div>}
+      <div className="mt-5 flex justify-end gap-2">
+        <Button variant="outline" onClick={onClose} disabled={busy}>
+          Cancelar
+        </Button>
+        <Button loading={busy} disabled={!clean} onClick={save}>
+          <Pencil className="h-4 w-4" /> Guardar nombre
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+function DeleteRoundModal({
+  round,
+  label,
+  test,
+  tests,
+  onDelete,
+  onClose,
+}: {
+  round: Round;
+  label: string;
+  test?: string;
+  tests: { name: string; round_seq: number | null }[];
+  onDelete: (r: Round, label: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const others = tests.filter((t) => !test || t.name.trim().toLowerCase() !== test.trim().toLowerCase());
+  const nModels = round.models?.length ?? 0;
+  return (
+    <Modal title="Eliminar ronda" onClose={busy ? () => undefined : onClose}>
+      <div className="flex gap-3">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600">
+          <Trash2 className="h-5 w-5" />
+        </div>
+        <div className="min-w-0 text-sm text-slate-700">
+          <p>
+            Vas a eliminar la ronda <b>{label}</b> «{round.name}»{test ? <> del test <b>{test}</b></> : null}.
+          </p>
+          <p className="mt-1 text-slate-500">Esta acción no se puede deshacer.</p>
+        </div>
+      </div>
+      <ul className="mt-4 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-[13px] text-slate-700">
+        <li>
+          <b className="tabular-nums">{round.stats.total.toLocaleString('es-MX')}</b> interferencias con sus capturas y comentarios de esta ronda
+        </li>
+        <li>
+          <b className="tabular-nums">{nModels}</b> {nModels === 1 ? 'modelo cargado' : 'modelos cargados'} en la ronda (los que usen otras rondas se conservan)
+        </li>
+        <li>Emitida el {round.issued_at}</li>
+      </ul>
+      {others.length > 0 && (
+        <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-900">
+          Esta ronda también contiene {others.length === 1 ? 'el test' : 'los tests'}{' '}
+          {others.map((t, i) => (
+            <span key={t.name}>
+              {i > 0 ? ', ' : ''}
+              <b>{t.name}</b>
+              {t.round_seq ? ` (R${t.round_seq})` : ''}
+            </span>
+          ))}
+          , que también se eliminará{others.length === 1 ? '' : 'n'}.
+        </div>
+      )}
+      {err && <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{err}</div>}
+      <div className="mt-5 flex justify-end gap-2">
+        <Button variant="outline" onClick={onClose} disabled={busy} autoFocus>
+          Cancelar
+        </Button>
+        <button
+          disabled={busy}
+          className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 disabled:opacity-60"
+          onClick={async () => {
+            setBusy(true);
+            setErr('');
+            try {
+              await onDelete(round, label);
+              onClose();
+            } catch (e: any) {
+              setErr(e?.message ?? String(e));
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />} Eliminar ronda {label}
+        </button>
       </div>
     </Modal>
   );
