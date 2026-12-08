@@ -31,8 +31,6 @@ namespace BIMLoading.WebToXml
         ToolTip = "Publicar ronda", ExtendedToolTip = "Crea una ronda nueva en la plataforma directo desde Clash Detective: interferencias, comentarios, capturas y el modelo GLB (mismas coordenadas). La plataforma calcula nuevas, persistentes y reabiertas.")]
     [Command("ID_BL_Sincronizar", DisplayName = "Sincronizar", Icon = "Images\\Sincronizar_16.png", LargeIcon = "Images\\Sincronizar_32.png",
         ToolTip = "Sincronizar con la plataforma", ExtendedToolTip = "Comparte en la plataforma lo de Clash Detective (Status, Assigned To, Priority, Description, Approved By / Date, Resolved By / Date y comentarios). Eliges el test y la ronda. Si la plataforma pidió sincronizar hacia Navisworks, primero te ofrece aplicarlo.")]
-    [Command("ID_BL_Subir", DisplayName = "Subir estatus", Icon = "Images\\Subir_16.png", LargeIcon = "Images\\Subir_32.png",
-        ToolTip = "Subir estatus", ExtendedToolTip = "Manda a la última ronda de la plataforma los estatus, «Asignado a» y «Aprobado por» editados en Clash Detective.")]
     [Command("ID_BL_Panel", DisplayName = "Panel en vivo", Icon = "Images\\PanelVivo_16.png", LargeIcon = "Images\\PanelVivo_32.png",
         ToolTip = "Panel de coordinación en vivo", ExtendedToolTip = "Muestra u oculta el panel con las interferencias de la plataforma: seguimiento, responsables y comentarios en vivo. Clic en una fila para ir a la interferencia; comenta y cambia el seguimiento desde Navisworks.")]
     [Command("ID_BL_Sesion", DisplayName = "Sesión", Icon = "Images\\Sesion_16.png", LargeIcon = "Images\\Sesion_32.png",
@@ -48,11 +46,10 @@ namespace BIMLoading.WebToXml
 #if BL_LINK
             if (name == "ID_BL_Publicar") return PublishRound.Run();
             if (name == "ID_BL_Sincronizar") return SyncTracking.Sync();
-            if (name == "ID_BL_Subir") return SyncTracking.Push();
             if (name == "ID_BL_Panel") { CoordPane.Toggle(); return 0; }
             if (name == "ID_BL_Sesion") { SessionInfo(); return 0; }
 #else
-            if (name == "ID_BL_Publicar" || name == "ID_BL_Sincronizar" || name == "ID_BL_Subir" || name == "ID_BL_Panel" || name == "ID_BL_Sesion")
+            if (name == "ID_BL_Publicar" || name == "ID_BL_Sincronizar" || name == "ID_BL_Panel" || name == "ID_BL_Sesion")
                 MessageBox.Show("Esta función no se pudo instalar en tu Navisworks (error al compilar).\nEnvía el archivo de registro %APPDATA%\\BIMLoading\\instalacion.log a BIM Loading.", "BIM Loading", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 #endif
             return 0;

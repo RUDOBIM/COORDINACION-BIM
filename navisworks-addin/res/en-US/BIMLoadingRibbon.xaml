@@ -14,7 +14,6 @@
       <RibbonPanelSource x:Uid="ID_BL_PanelSource_Coordinacion" Title="Coordinación" KeyTip="C">
         <local:NWRibbonButton x:Uid="ID_BL_Publicar" Id="ID_BL_Publicar" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="R" />
         <local:NWRibbonButton x:Uid="ID_BL_Sincronizar" Id="ID_BL_Sincronizar" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="Y" />
-        <local:NWRibbonButton x:Uid="ID_BL_Subir" Id="ID_BL_Subir" Size="Large" ShowText="True" Orientation="Vertical" KeyTip="S" />
       </RibbonPanelSource>
     </RibbonPanel>
     <RibbonPanel x:Uid="ID_BL_Panel_M3D">
