@@ -272,6 +272,32 @@ namespace BIMLoading.WebToXml
         /// Encuadre de la captura igual que en la plataforma: centro en la zona donde se cruzan los dos elementos,
         /// caja de 2.5–10 m (o 4 m en el punto de choque) y cámara en isométrico (+X, −Y, arriba) con 50° de campo.
         /// </summary>
+        /// <summary>Capturas: todo el modelo atenuado (gris translúcido) una sola vez antes de las fotos.</summary>
+        internal static void GhostAll(Document doc)
+        {
+            try { doc.Models.ResetAllTemporaryMaterials(); } catch { }
+            ModelItemCollection all = new ModelItemCollection();
+            foreach (ModelItem r in doc.Models.RootItems) all.Add(r);
+            try { doc.Models.OverrideTemporaryColor(all, new NwColor(0.75, 0.78, 0.82)); } catch { }
+            try { doc.Models.OverrideTemporaryTransparency(all, 0.85); } catch { }
+        }
+
+        /// <summary>Capturas: elemento 1 rojo y elemento 2 verde, opacos (o de vuelta a atenuado con on = false). Sin selección azul.</summary>
+        internal static void PaintClash(Document doc, ClashResult r, bool on)
+        {
+            ModelItemCollection a = new ModelItemCollection(), b = new ModelItemCollection();
+            if (r.Item1 != null) a.Add(r.Item1);
+            if (r.Item2 != null) b.Add(r.Item2);
+            NwColor ghost = new NwColor(0.75, 0.78, 0.82);
+            try
+            {
+                if (a.Count > 0) { doc.Models.OverrideTemporaryColor(a, on ? new NwColor(0.94, 0.27, 0.27) : ghost); doc.Models.OverrideTemporaryTransparency(a, on ? 0.0 : 0.85); }
+                if (b.Count > 0) { doc.Models.OverrideTemporaryColor(b, on ? new NwColor(0.13, 0.77, 0.37) : ghost); doc.Models.OverrideTemporaryTransparency(b, on ? 0.0 : 0.85); }
+            }
+            catch { }
+            try { doc.CurrentSelection.Clear(); } catch { }
+        }
+
         internal static void FrameLikePlatform(Document doc, ClashResult r)
         {
             double toM = UnitConversion.ScaleFactor(doc.Units, Units.Meters);
@@ -310,10 +336,16 @@ namespace BIMLoading.WebToXml
             double d = distM * fromM;
             Viewpoint vp = doc.CurrentViewpoint.CreateCopy();
             try { vp.Projection = ViewpointProjection.Perspective; } catch { }
+            // distancia según el campo de visión real de la vista de Navisworks (el lado más angosto)
+            try
+            {
+                double hf = vp.HeightField;
+                if (hf > 0.1 && hf < 3.0) d = rM / Math.Sin(Math.Min(hf, 50.0 * Math.PI / 180.0) / 2) * fromM;
+            }
+            catch { }
             vp.Position = new Point3D(cx + dx / dl * d, cy + dy / dl * d, cz + dz / dl * d);
             vp.PointAt(new Point3D(cx, cy, cz));
             try { vp.AlignUp(new Vector3D(0, 0, 1)); } catch { }
-            try { vp.HeightField = 50.0 * Math.PI / 180.0; } catch { }
             doc.CurrentViewpoint.CopyFrom(vp);
         }
 
@@ -533,6 +565,7 @@ namespace BIMLoading.WebToXml
                 // 2) interferencias (+ capturas)
                 List<Dictionary<string, object>> results = new List<Dictionary<string, object>>();
                 int shots = 0, seq = 0;
+                bool ghosted = false;
                 // las capturas se suben en paralelo (4 a la vez) mientras Navisworks toma la siguiente
                 if (o.Images != 2) Api.Token(true);
                 System.Threading.SemaphoreSlim gate = new System.Threading.SemaphoreSlim(4);
@@ -546,9 +579,12 @@ namespace BIMLoading.WebToXml
                     bool shoot = o.Images == 0 || (o.Images == 1 && (row.Result.Status == ClashResultStatus.New || row.Result.Status == ClashResultStatus.Active));
                     if (shoot)
                     {
-                        NavClash.Show(doc, row.Result, true);
-                        try { NavClash.FrameLikePlatform(doc, row.Result); } catch { } // misma vista que el modelo de la plataforma
+                        // misma vista que el modelo de la plataforma: resto atenuado, elemento 1 rojo, elemento 2 verde, cámara cerca
+                        if (!ghosted) { NavClash.GhostAll(doc); ghosted = true; }
+                        NavClash.PaintClash(doc, row.Result, true);
+                        try { NavClash.FrameLikePlatform(doc, row.Result); } catch { }
                         byte[] jpg = NavClash.Snapshot(doc, 960, 640);
+                        NavClash.PaintClash(doc, row.Result, false);
                         if (jpg != null)
                         {
                             string path = o.ProjectId + "/navisworks/" + batch + "/" + i + ".jpg";
