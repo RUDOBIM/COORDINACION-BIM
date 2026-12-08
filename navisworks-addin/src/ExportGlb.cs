@@ -270,6 +270,23 @@ namespace BIMLoading.WebToXml
             return e;
         }
 
+        private static Elem MakeSub(ModelItem it, Elem parent, string guid, Ctx x)
+        {
+            Elem e;
+            string k = x.Source + "|g:" + guid;
+            if (x.ById.TryGetValue(k, out e)) return e;
+            e = new Elem();
+            x.ById[k] = e;
+            e.ElementId = parent.ElementId;
+            e.Guid = guid;
+            e.Name = !string.IsNullOrEmpty(it.DisplayName) ? it.DisplayName : parent.Name;
+            e.Category = parent.Category;
+            e.Level = parent.Level;
+            e.Source = x.Source;
+            x.Order.Add(e);
+            return e;
+        }
+
         /// <summary>Recorre el árbol de arriba abajo: omite lo oculto, hereda el elemento (antecesor con Element ID) y genera la geometría al pasar.</summary>
         private static void Walk(ModelItem it, Elem owner, Ctx x)
         {
@@ -287,6 +304,14 @@ namespace BIMLoading.WebToXml
                 string id = ElementIdOf(it);
                 // los subnodos «Composite» repiten el Element ID de su elemento: se quedan en el mismo
                 if (id != null && (owner == null || owner.ElementId != id)) owner = MakeElem(it, id, x);
+                else if (owner != null)
+                {
+                    // subelemento con GUID propio (p. ej. columnas o registros de un grupo / familia anidada que
+                    // Navisworks cuelga de un mismo Element ID): es un elemento aparte, como en el clash de Navisworks
+                    string g = null;
+                    try { if (it.InstanceGuid != Guid.Empty) g = it.InstanceGuid.ToString(); } catch { }
+                    if (g != null && !string.Equals(g, owner.Guid, StringComparison.OrdinalIgnoreCase)) owner = MakeSub(it, owner, g, x);
+                }
             }
             if (it.HasGeometry)
             {

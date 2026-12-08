@@ -145,12 +145,11 @@ namespace BIMLoading.WebToXml
                 if (elementId != null) { owner = a; break; }
             }
             ModelItem named = owner ?? it;
-            // GUID del elemento dueño (el mismo que lleva el GLB exportado): único entre archivos, a diferencia del Element ID
+            // GUID: el del nodo más cercano que lo tenga (el mismo que usa el GLB para separar subelementos de un
+            // grupo con un solo Element ID); único entre archivos, a diferencia del Element ID
             string guid = null;
-            try { if (owner != null && owner.InstanceGuid != Guid.Empty) guid = owner.InstanceGuid.ToString(); } catch { }
-            if (guid == null)
-                for (ModelItem a = it; a != null; a = a.Parent)
-                    if (a.InstanceGuid != Guid.Empty) { guid = a.InstanceGuid.ToString(); break; }
+            for (ModelItem a = it; a != null; a = a.Parent)
+                if (a.InstanceGuid != Guid.Empty) { guid = a.InstanceGuid.ToString(); break; }
 
             string layer = ExportGlbPlugin.Prop(it, "Item", "Layer") ?? ExportGlbPlugin.Prop(it, "Elemento", "Capa");
             string category = ExportGlbPlugin.Prop(named, "Element", "Category") ?? ExportGlbPlugin.Prop(named, "Elemento", "Categoría");
