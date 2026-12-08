@@ -641,7 +641,7 @@ namespace BIMLoading.WebToXml
             int lh = Math.Min(160, Math.Max(40, nModels * 17 + 6));
             CheckedListBox cml; RadioButton mTog, mSep;
             ExportGlbPlugin.ModelPicker(doc, f, 16, y, 528, lh, out cml, out mTog, out mSep);
-            y += lh + 34;
+            y += lh + 62;
             Label lq = new Label(); lq.Text = "Calidad"; lq.SetBounds(16, y, 528, 18); y += 20;
             ComboBox cq = new ComboBox(); cq.DropDownStyle = ComboBoxStyle.DropDownList; cq.SetBounds(16, y, 528, 24); y += 40;
             cq.Items.AddRange(new object[] { "Exacta", "Media (1 cm, recomendada)", "Ligera (3 cm)", "Muy ligera (10 cm)" });

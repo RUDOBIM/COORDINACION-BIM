@@ -507,13 +507,46 @@ namespace BIMLoading.WebToXml
         /// <summary>Lista de modelos (archivos cargados en Navisworks) con casillas y la opción juntos / por separado.</summary>
         internal static void ModelPicker(Document doc, Control parent, int x, int y, int w, int h, out CheckedListBox list, out RadioButton together, out RadioButton apart)
         {
-            CheckedListBox cl = new CheckedListBox(); cl.SetBounds(x, y, w, h); cl.CheckOnClick = true;
+            // fila de botones: Todos / Ninguno (la lista queda debajo; ocupa h + 28 de alto)
+            Button bAll = new Button(); bAll.Text = "Seleccionar todos"; bAll.SetBounds(x, y, 130, 24);
+            Button bNone = new Button(); bNone.Text = "Ninguno"; bNone.SetBounds(x + 136, y, 90, 24);
+            Label tip = new Label(); tip.Text = "Shift + clic: marca un rango"; tip.SetBounds(x + 234, y + 4, w - 234, 18); tip.ForeColor = System.Drawing.Color.DimGray;
+            CheckedListBox cl = new CheckedListBox(); cl.SetBounds(x, y + 28, w, h); cl.CheckOnClick = true;
             foreach (ModelItem r in doc.Models.RootItems) cl.Items.Add(r.DisplayName, true);
-            RadioButton rt = new RadioButton(); rt.Text = "Juntos en un solo GLB"; rt.SetBounds(x, y + h + 4, 200, 22); rt.Checked = true;
-            RadioButton ra = new RadioButton(); ra.Text = "Por separado (un GLB por modelo)"; ra.SetBounds(x + 210, y + h + 4, w - 210, 22);
-            EventHandler upd = delegate { bool two = cl.CheckedItems.Count >= 2; rt.Enabled = two; ra.Enabled = two; };
-            cl.ItemCheck += delegate { cl.BeginInvoke((MethodInvoker)delegate { upd(null, null); }); };
-            parent.Controls.AddRange(new Control[] { cl, rt, ra });
+            RadioButton rt = new RadioButton(); rt.Text = "Juntos en un solo GLB"; rt.SetBounds(x, y + 28 + h + 4, 200, 22); rt.Checked = true;
+            RadioButton ra = new RadioButton(); ra.Text = "Por separado (un GLB por modelo)"; ra.SetBounds(x + 210, y + 28 + h + 4, w - 210, 22);
+            bool bulk = false;
+            int last = -1;
+            EventHandler upd = delegate { bool two = cl.CheckedItems.Count >= 2 && cl.Enabled; rt.Enabled = two; ra.Enabled = two; };
+            cl.ItemCheck += delegate (object sender, ItemCheckEventArgs e)
+            {
+                if (bulk) return;
+                int from = last, to = e.Index;
+                bool shift = (Control.ModifierKeys & Keys.Shift) == Keys.Shift;
+                bool val = e.NewValue == CheckState.Checked;
+                last = e.Index;
+                cl.BeginInvoke((MethodInvoker)delegate
+                {
+                    if (shift && from >= 0 && from != to)
+                    {
+                        bulk = true;
+                        for (int i = Math.Min(from, to); i <= Math.Max(from, to); i++) cl.SetItemChecked(i, val);
+                        bulk = false;
+                    }
+                    upd(null, null);
+                });
+            };
+            EventHandler setAll = delegate (object sender, EventArgs e2)
+            {
+                bool on = sender == bAll;
+                bulk = true;
+                for (int i = 0; i < cl.Items.Count; i++) cl.SetItemChecked(i, on);
+                bulk = false;
+                upd(null, null);
+            };
+            bAll.Click += setAll; bNone.Click += setAll;
+            cl.EnabledChanged += delegate { bAll.Enabled = cl.Enabled; bNone.Enabled = cl.Enabled; upd(null, null); };
+            parent.Controls.AddRange(new Control[] { bAll, bNone, tip, cl, rt, ra });
             upd(null, null);
             list = cl; together = rt; apart = ra;
         }
@@ -542,11 +575,11 @@ namespace BIMLoading.WebToXml
             f.FormBorderStyle = FormBorderStyle.FixedDialog; f.StartPosition = FormStartPosition.CenterScreen;
             f.MinimizeBox = false; f.MaximizeBox = false;
             f.Font = new System.Drawing.Font("Segoe UI", 9f);
-            GroupBox g1 = new GroupBox(); g1.Text = "Qué exportar"; g1.SetBounds(12, 10, 446, 104 + lh);
+            GroupBox g1 = new GroupBox(); g1.Text = "Qué exportar"; g1.SetBounds(12, 10, 446, 132 + lh);
             RadioButton rAll = new RadioButton(); rAll.Text = "Modelos (lo oculto no se exporta):"; rAll.SetBounds(12, 20, 420, 22); rAll.Checked = true;
             CheckedListBox cl; RadioButton rTog, rSep;
             ModelPicker(doc, g1, 30, 44, 400, lh, out cl, out rTog, out rSep);
-            RadioButton rSel = new RadioButton(); rSel.Text = "Solo la selección (" + selCount + " elemento(s))"; rSel.SetBounds(12, 74 + lh, 420, 22); rSel.Enabled = selCount > 0;
+            RadioButton rSel = new RadioButton(); rSel.Text = "Solo la selección (" + selCount + " elemento(s))"; rSel.SetBounds(12, 102 + lh, 420, 22); rSel.Enabled = selCount > 0;
             g1.Controls.AddRange(new Control[] { rAll, rSel });
             EventHandler mode = delegate { bool m = rAll.Checked; cl.Enabled = m; if (!m) { rTog.Enabled = false; rSep.Enabled = false; } else { bool two = cl.CheckedItems.Count >= 2; rTog.Enabled = two; rSep.Enabled = two; } };
             rAll.CheckedChanged += mode; rSel.CheckedChanged += mode;
