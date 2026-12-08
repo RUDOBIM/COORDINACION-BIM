@@ -651,6 +651,7 @@ namespace BIMLoading.WebToXml
                 if (replace)
                 {
                     cm["replace"] = true;
+                    cm["name"] = o.Name; // nombre personalizado: renombra la ronda que se actualiza
                     if (models.Count > 0) cm["models"] = models; // sin modelo: la ronda conserva los suyos
                 }
                 Dictionary<string, object> rc = Api.Call("publish_commit", cm);
@@ -889,11 +890,17 @@ namespace BIMLoading.WebToXml
                 catch { }
                 cd.SelectedIndex = 0;
             };
+            string autoName = null; // nombre propuesto (si el usuario no lo cambió, se reemplaza al cambiar el destino)
             cd.SelectedIndexChanged += delegate
             {
                 bool upd = cd.SelectedIndex > 0;
-                tn.Enabled = !upd;
-                ln.Text = upd ? "Nombre de la ronda (se conserva el de la ronda que se actualiza)" : "Nombre de la ronda";
+                ln.Text = upd ? "Nombre de la ronda (puedes cambiarlo; se renombra la ronda que se actualiza)" : "Nombre de la ronda (puedes escribir uno propio)";
+                if (autoName == null || tn.Text == autoName)
+                {
+                    int next = (int)Api.Num(projects[cp.SelectedIndex], "last_round", 0) + 1;
+                    autoName = upd ? Api.Str(rounds[cd.SelectedIndex - 1], "name") : "Ronda " + next + " · " + DateTime.Now.ToString("dd/MM/yyyy");
+                    tn.Text = autoName;
+                }
             };
             cp.SelectedIndexChanged += setName;
             setName(null, null);
@@ -969,7 +976,7 @@ namespace BIMLoading.WebToXml
             ok.Click += delegate
             {
                 if (cl.CheckedIndices.Count == 0) { MessageBox.Show("Marca al menos un test.", T); return; }
-                if (cd.SelectedIndex == 0 && tn.Text.Trim().Length == 0) { MessageBox.Show("Escribe el nombre de la ronda.", T); return; }
+                if (tn.Text.Trim().Length == 0) { MessageBox.Show("Escribe el nombre de la ronda.", T); return; }
                 Options o = new Options();
                 Dictionary<string, object> p = projects[cp.SelectedIndex];
                 o.ProjectId = Api.Str(p, "id");
@@ -980,7 +987,7 @@ namespace BIMLoading.WebToXml
                     Dictionary<string, object> rr = rounds[cd.SelectedIndex - 1];
                     o.IntoRoundId = Api.Str(rr, "id");
                     o.IntoRoundLabel = "R" + Api.Str(rr, "number") + " · " + Api.Str(rr, "name");
-                    o.Name = Api.Str(rr, "name");
+                    if (o.Name.Length == 0) o.Name = Api.Str(rr, "name");
                     if (MessageBox.Show("Se actualizará la ronda " + o.IntoRoundLabel + ":\n\nLos tests marcados sustituyen a los del mismo nombre en esa ronda (sus interferencias anteriores se reemplazan). Los demás tests de la ronda no cambian y NO se crea una ronda nueva.\n\nEl seguimiento, responsables y comentarios se conservan (van con cada interferencia).\n\n¿Continuar?", T, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
                 }
                 o.Notes = to.Text.Trim();

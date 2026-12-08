@@ -245,7 +245,12 @@ async function publishCommit(db: SupabaseClient, b: any) {
     const id = (testRows ?? []).find((x: any) => x.name === t.name)?.id;
     await db.from('clash_tests').update({ summary: testSummary(t) }).eq('id', id);
   }
-  const { error: stErr } = await db.from('rounds').update({ stats: computeRoundStats(tests), models: Array.isArray(b.models) ? b.models : undefined }).eq('id', round.id);
+  const newName = b.replace && typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 200) : undefined;
+  const { error: stErr } = await db
+    .from('rounds')
+    .update({ stats: computeRoundStats(tests), models: Array.isArray(b.models) ? b.models : undefined, name: newName })
+    .eq('id', round.id);
+  if (newName) round.name = newName;
   fail(stErr);
 
   const keys = new Map<string, string>();

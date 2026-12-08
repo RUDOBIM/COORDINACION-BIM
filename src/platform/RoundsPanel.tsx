@@ -10,7 +10,7 @@ import { applyImagesToTests, buildImageMap, type ImageMap } from '../utils/image
 import type { ClashTest } from '../types';
 import { Button, Card, Empty, Field, inputCls, Modal, Progress } from './ui';
 import { navigate } from './PlatformApp';
-import { ChevronDown, ChevronRight, Loader2, FileCode2, FolderOpen, FolderTree, Layers, Plus, Search, Trash2, Upload, Cloud, Box, Image as ImageIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, Pencil, FileCode2, FolderOpen, FolderTree, Layers, Plus, Search, Trash2, Upload, Cloud, Box, Image as ImageIcon } from 'lucide-react';
 import { resolveClashImage } from '../utils/imageMatcher';
 import { supabase } from './supabase';
 import { fetchAll } from './api';
@@ -94,6 +94,26 @@ export function RoundsPanel() {
     return out;
   }, [testRows, rounds]);
   const num = (v: any) => (typeof v === 'number' ? v : Number(v) || 0);
+
+  /** Nombre personalizado de la ronda (p. ej. «ESTRUCTURA VS ELÉCTRICA · entrega 2»). */
+  const renameRound = async (r: Round) => {
+    const name = prompt(`Nombre de la ronda R${r.number}:`, r.name)?.trim();
+    if (!name || name === r.name) return;
+    const { error } = await supabase.from('rounds').update({ name: name.slice(0, 200) }).eq('id', r.id);
+    if (error) return toast.err(error);
+    await reloadRounds();
+    toast.ok(`R${r.number} ahora se llama «${name}».`);
+  };
+  const nameCell = (r: Round) => (
+    <div className="flex items-center gap-1.5 group">
+      <span className="font-semibold">{r.name}</span>
+      {canCoordinate && (
+        <button onClick={() => renameRound(r)} title="Cambiar el nombre de la ronda" className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 opacity-60 group-hover:opacity-100">
+          <Pencil className="w-3.5 h-3.5" />
+        </button>
+      )}
+    </div>
+  );
 
   const actionsFor = (r: Round) => (
     <>
@@ -244,7 +264,7 @@ export function RoundsPanel() {
                       {!closed && g.items.map(({ round: r, s: t }) => (
                         <tr key={r.id} className="border-b last:border-0 hover:bg-slate-50">
                           <td className="py-2 pl-7 font-mono font-bold text-slate-500">R{r.number}</td>
-                          <td><div className="font-semibold">{r.name}</div></td>
+                          <td>{nameCell(r)}</td>
                           <td className="text-xs">{r.issued_at}</td>
                           <td className="text-right tabular-nums font-bold">{num(t.total).toLocaleString('es-MX')}</td>
                           <td className="text-right tabular-nums">{num(t.newCount)}</td>
@@ -286,7 +306,7 @@ export function RoundsPanel() {
                   <tr key={r.id} className="border-b last:border-0 hover:bg-slate-50">
                     <td className="py-2 font-mono font-bold text-slate-500">R{r.number}</td>
                     <td>
-                      <div className="font-semibold">{r.name}</div>
+                      {nameCell(r)}
                       {r.notes && <div className="text-xs text-slate-500 truncate max-w-xs">{r.notes}</div>}
                     </td>
                     <td className="text-xs">{r.issued_at}</td>
