@@ -459,6 +459,7 @@ namespace BIMLoading.WebToXml
         private class Options
         {
             public string ProjectId, ProjectName, Name, Notes;
+            public int Number; // número de la ronda nueva (0 = consecutivo)
             public string IntoRoundId, IntoRoundLabel; // actualizar una ronda existente (null = ronda nueva)
             public List<ClashTest> Tests = new List<ClashTest>();
             public Dictionary<ClashTest, string> As = new Dictionary<ClashTest, string>(); // test de Navisworks → test de la plataforma
@@ -615,6 +616,7 @@ namespace BIMLoading.WebToXml
                 Dictionary<string, object> begin = new Dictionary<string, object>();
                 begin["project_id"] = o.ProjectId;
                 begin["name"] = o.Name;
+                if (o.Number > 0) begin["number"] = o.Number;
                 begin["notes"] = o.Notes;
                 begin["issued_at"] = DateTime.Now.ToString("yyyy-MM-dd");
                 begin["models"] = models;
@@ -845,11 +847,12 @@ namespace BIMLoading.WebToXml
             f.ClientSize = new System.Drawing.Size(560, 560);
             f.Font = new System.Drawing.Font("Segoe UI", 9f);
             int y = 12;
-            Label who = new Label(); who.SetBounds(16, y, 528, 18); who.ForeColor = System.Drawing.Color.DimGray;
-            who.Text = "Sesión: " + Api.Email; y += 24;
+            Label who = new Label(); who.ForeColor = System.Drawing.Color.DimGray;
+            who.Text = "Sesión: " + Api.Email;
 
-            Label lp = new Label(); lp.Text = "Proyecto de la plataforma"; lp.SetBounds(16, y, 528, 18); y += 20;
-            ComboBox cp = new ComboBox(); cp.DropDownStyle = ComboBoxStyle.DropDownList; cp.SetBounds(16, y, 528, 24); y += 32;
+            // 1) proyecto
+            Label lp = new Label(); lp.Text = "1 · Proyecto de la plataforma";
+            ComboBox cp = new ComboBox(); cp.DropDownStyle = ComboBoxStyle.DropDownList;
             string linked = PlatformLink.LinkedProjectId();
             int sel = 0;
             for (int i = 0; i < projects.Count; i++)
@@ -861,19 +864,58 @@ namespace BIMLoading.WebToXml
             }
             cp.SelectedIndex = sel;
 
-            // destino: ronda nueva o actualizar una ronda existente (sustituye solo los tests que se publican)
-            Label ld = new Label(); ld.Text = "Destino"; ld.SetBounds(16, y, 528, 18); y += 20;
-            ComboBox cd = new ComboBox(); cd.DropDownStyle = ComboBoxStyle.DropDownList; cd.SetBounds(16, y, 528, 24); y += 32;
+            // 2) test de la plataforma al que se agrega (para el test marcado/seleccionado en la lista 5)
+            Label la = new Label(); la.Text = "2 · Agregar a test de la plataforma (para el test seleccionado en la lista 5)";
+            ComboBox ca = new ComboBox(); ca.DropDownStyle = ComboBoxStyle.DropDown;
+            Label lainfo = new Label(); lainfo.ForeColor = System.Drawing.Color.DimGray;
+
+            // 3) ronda: nueva (número consecutivo o el que elijas) o actualizar una existente
+            Label ld = new Label(); ld.Text = "3 · Ronda";
+            ComboBox cd = new ComboBox(); cd.DropDownStyle = ComboBoxStyle.DropDownList;
+            Label lnum = new Label(); lnum.Text = "Número";
+            NumericUpDown nu = new NumericUpDown(); nu.Minimum = 1; nu.Maximum = 9999;
+            Label ln = new Label(); ln.Text = "Nombre de la ronda (consecutivo o personalizado)";
+            TextBox tn = new TextBox();
+            Label lninfo = new Label(); lninfo.ForeColor = System.Drawing.Color.DimGray;
             List<Dictionary<string, object>> rounds = new List<Dictionary<string, object>>();
-            Label ln = new Label(); ln.Text = "Nombre de la ronda"; ln.SetBounds(16, y, 528, 18); y += 20;
-            TextBox tn = new TextBox(); tn.SetBounds(16, y, 528, 24); y += 32;
-            EventHandler setName = delegate
+            string autoName = null; // nombre propuesto (si el usuario no lo cambió, se actualiza solo)
+            bool busyRound = false;
+            int nextNum = 1;
+            System.Func<int, Dictionary<string, object>> roundNo = delegate (int n)
+            {
+                foreach (Dictionary<string, object> r in rounds) if ((int)Api.Num(r, "number", 0) == n) return r;
+                return null;
+            };
+            System.Action refreshRound = delegate
+            {
+                bool upd = cd.SelectedIndex > 0;
+                string proposal;
+                busyRound = true;
+                if (upd)
+                {
+                    Dictionary<string, object> rr = rounds[cd.SelectedIndex - 1];
+                    nu.Value = Math.Max(1, (int)Api.Num(rr, "number", 1));
+                    proposal = Api.Str(rr, "name");
+                    lninfo.Text = "Se actualiza esa ronda (no se crea otra). Si cambias el nombre, la ronda se renombra.";
+                }
+                else
+                {
+                    proposal = "Ronda " + (int)nu.Value + " · " + DateTime.Now.ToString("dd/MM/yyyy");
+                    Dictionary<string, object> taken = roundNo((int)nu.Value);
+                    lninfo.Text = taken != null
+                        ? "⚠ Ya existe R" + (int)nu.Value + " «" + Api.Str(taken, "name") + "». Elige otro número, o «Actualizar R" + (int)nu.Value + "» arriba, o bórrala en la plataforma."
+                        : "Ronda nueva R" + (int)nu.Value + ". Puedes cambiar el número (p. ej. para volver a publicar una ronda borrada con su número y nombre anterior).";
+                }
+                nu.Enabled = !upd;
+                if (autoName == null || tn.Text == autoName) { autoName = proposal; tn.Text = proposal; }
+                busyRound = false;
+            };
+            EventHandler loadRounds = delegate
             {
                 int next = (int)Api.Num(projects[cp.SelectedIndex], "last_round", 0) + 1;
-                tn.Text = "Ronda " + next + " · " + DateTime.Now.ToString("dd/MM/yyyy");
                 rounds.Clear();
                 cd.Items.Clear();
-                cd.Items.Add("Ronda nueva (R" + next + ")");
+                cd.Items.Add("Ronda nueva");
                 try
                 {
                     object ro = Api.Get("/rest/v1/rounds?select=id,number,name,issued_at&project_id=eq." + Uri.EscapeDataString(Api.Str(projects[cp.SelectedIndex], "id")) + "&order=number.desc");
@@ -884,39 +926,39 @@ namespace BIMLoading.WebToXml
                             Dictionary<string, object> rr0 = it as Dictionary<string, object>;
                             if (rr0 == null) continue;
                             rounds.Add(rr0);
+                            int n0 = (int)Api.Num(rr0, "number", 0);
+                            if (n0 >= next) next = n0 + 1;
                             cd.Items.Add("Actualizar R" + Api.Str(rr0, "number") + " · " + Api.Str(rr0, "name") + "  (" + Api.Str(rr0, "issued_at") + ")");
                         }
                 }
                 catch { }
+                busyRound = true;
+                nextNum = Math.Max(1, Math.Min(9999, next));
+                nu.Value = nextNum;
+                busyRound = false;
+                autoName = null;
                 cd.SelectedIndex = 0;
+                refreshRound();
             };
-            string autoName = null; // nombre propuesto (si el usuario no lo cambió, se reemplaza al cambiar el destino)
             cd.SelectedIndexChanged += delegate
             {
-                bool upd = cd.SelectedIndex > 0;
-                ln.Text = upd ? "Nombre de la ronda (puedes cambiarlo; se renombra la ronda que se actualiza)" : "Nombre de la ronda (puedes escribir uno propio)";
-                if (autoName == null || tn.Text == autoName)
-                {
-                    int next = (int)Api.Num(projects[cp.SelectedIndex], "last_round", 0) + 1;
-                    autoName = upd ? Api.Str(rounds[cd.SelectedIndex - 1], "name") : "Ronda " + next + " · " + DateTime.Now.ToString("dd/MM/yyyy");
-                    tn.Text = autoName;
-                }
+                if (busyRound) return;
+                if (cd.SelectedIndex == 0) { busyRound = true; nu.Value = nextNum; busyRound = false; }
+                refreshRound();
             };
-            cp.SelectedIndexChanged += setName;
-            setName(null, null);
+            nu.ValueChanged += delegate { if (!busyRound) refreshRound(); };
+            cp.SelectedIndexChanged += loadRounds;
+            loadRounds(null, null);
 
-            Label lo = new Label(); lo.Text = "Notas (opcional)"; lo.SetBounds(16, y, 528, 18); y += 20;
-            TextBox to = new TextBox(); to.SetBounds(16, y, 528, 24); y += 32;
+            // 4) notas
+            Label lo = new Label(); lo.Text = "4 · Notas (opcional)";
+            TextBox to = new TextBox();
 
-            Label lt = new Label(); lt.Text = "Tests de Clash Detective a publicar"; lt.SetBounds(16, y, 528, 18); y += 20;
-            CheckedListBox cl = new CheckedListBox(); cl.SetBounds(16, y, 528, 120); cl.CheckOnClick = true; y += 128;
-            foreach (ClashTest t in tests) cl.Items.Add(t.DisplayName + "  (" + NavClash.Results(t).Count + ")", true);
+            // 5) tests de Clash Detective (ninguno marcado por defecto)
+            Label lt = new Label(); lt.Text = "5 · Tests de Clash Detective a publicar (marca los que quieras)";
+            CheckedListBox cl = new CheckedListBox(); cl.CheckOnClick = true;
+            foreach (ClashTest t in tests) cl.Items.Add(t.DisplayName + "  (" + NavClash.Results(t).Count + ")", false);
 
-            // Agregar la ronda a un test que ya existe en la plataforma (p. ej. «Arquitectura vs Estructura»)
-            Label la = new Label(); la.SetBounds(16, y, 528, 18);
-            la.Text = "Agregar a test de la plataforma (elige un test de la lista de arriba):"; y += 20;
-            ComboBox ca = new ComboBox(); ca.DropDownStyle = ComboBoxStyle.DropDown; ca.SetBounds(16, y, 528, 24); y += 28;
-            Label lainfo = new Label(); lainfo.SetBounds(16, y, 528, 32); lainfo.ForeColor = System.Drawing.Color.DimGray; y += 36;
             string[] asMap = new string[tests.Count];
             Dictionary<string, int> known = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             const string NEW = "(test nuevo con el mismo nombre)";
@@ -942,7 +984,7 @@ namespace BIMLoading.WebToXml
                 int i = cl.SelectedIndex;
                 ca.Enabled = i >= 0;
                 busyCombo = true;
-                if (i < 0) { ca.Text = ""; lainfo.Text = "Selecciona un test de Clash Detective para elegir a qué test de la plataforma se agrega esta ronda."; busyCombo = false; return; }
+                if (i < 0) { ca.Text = ""; lainfo.Text = "Marca un test en la lista 5 para elegir a qué test de la plataforma se agrega esta ronda."; busyCombo = false; return; }
                 ca.Text = asMap[i] ?? NEW;
                 busyCombo = false;
                 string target = asMap[i] ?? tests[i].DisplayName.Trim();
@@ -959,23 +1001,35 @@ namespace BIMLoading.WebToXml
             cl.SelectedIndexChanged += delegate { showSel(); };
             cp.SelectedIndexChanged += delegate { loadKnown(); showSel(); };
             loadKnown();
-            if (tests.Count > 0) cl.SelectedIndex = 0;
             showSel();
 
-            Label li = new Label(); li.Text = "Capturas de cada interferencia"; li.SetBounds(16, y, 528, 18); y += 20;
-            ComboBox ci = new ComboBox(); ci.DropDownStyle = ComboBoxStyle.DropDownList; ci.SetBounds(16, y, 528, 24); y += 32;
+            // 6) capturas
+            Label li = new Label(); li.Text = "6 · Capturas de cada interferencia";
+            ComboBox ci = new ComboBox(); ci.DropDownStyle = ComboBoxStyle.DropDownList;
             ci.Items.AddRange(new object[] { "Todas (más lento)", "Solo las New / Active (recomendado)", "Ninguna" });
             ci.SelectedIndex = 1;
 
-            Label hint = new Label(); hint.SetBounds(16, y, 528, 34); hint.ForeColor = System.Drawing.Color.DimGray;
-            hint.Text = "Se publican las interferencias con sus capturas, sin modelo GLB (si actualizas una ronda, conserva sus modelos). Los modelos se suben aparte en la plataforma (Rondas › Modelos)."; y += 40;
+            Label hint = new Label(); hint.ForeColor = System.Drawing.Color.DimGray;
+            hint.Text = "Se publican las interferencias con sus capturas, sin modelo GLB (si actualizas una ronda, conserva sus modelos). Los modelos se suben aparte en la plataforma (Rondas › Modelos).";
+
+            // acomodo en el orden pedido
+            who.SetBounds(16, y, 528, 18); y += 24;
+            lp.SetBounds(16, y, 528, 18); y += 20; cp.SetBounds(16, y, 528, 24); y += 34;
+            la.SetBounds(16, y, 528, 18); y += 20; ca.SetBounds(16, y, 528, 24); y += 28; lainfo.SetBounds(16, y, 528, 32); y += 38;
+            ld.SetBounds(16, y, 528, 18); y += 20; cd.SetBounds(16, y, 528, 24); y += 30;
+            lnum.SetBounds(16, y, 70, 18); ln.SetBounds(96, y, 448, 18); y += 20;
+            nu.SetBounds(16, y, 70, 24); tn.SetBounds(96, y, 448, 24); y += 28; lninfo.SetBounds(16, y, 528, 32); y += 38;
+            lo.SetBounds(16, y, 528, 18); y += 20; to.SetBounds(16, y, 528, 24); y += 34;
+            lt.SetBounds(16, y, 528, 18); y += 20; cl.SetBounds(16, y, 528, 120); y += 128;
+            li.SetBounds(16, y, 528, 18); y += 20; ci.SetBounds(16, y, 528, 24); y += 32;
+            hint.SetBounds(16, y, 528, 34); y += 40;
 
             Button ok = new Button(); ok.Text = "Publicar"; ok.SetBounds(16, y, 150, 34);
             Button cancel = new Button(); cancel.Text = "Cancelar"; cancel.SetBounds(444, y, 100, 34);
             Options res = null;
             ok.Click += delegate
             {
-                if (cl.CheckedIndices.Count == 0) { MessageBox.Show("Marca al menos un test.", T); return; }
+                if (cl.CheckedIndices.Count == 0) { MessageBox.Show("Marca al menos un test en la lista 5.", T); return; }
                 if (tn.Text.Trim().Length == 0) { MessageBox.Show("Escribe el nombre de la ronda.", T); return; }
                 Options o = new Options();
                 Dictionary<string, object> p = projects[cp.SelectedIndex];
@@ -987,8 +1041,13 @@ namespace BIMLoading.WebToXml
                     Dictionary<string, object> rr = rounds[cd.SelectedIndex - 1];
                     o.IntoRoundId = Api.Str(rr, "id");
                     o.IntoRoundLabel = "R" + Api.Str(rr, "number") + " · " + Api.Str(rr, "name");
-                    if (o.Name.Length == 0) o.Name = Api.Str(rr, "name");
                     if (MessageBox.Show("Se actualizará la ronda " + o.IntoRoundLabel + ":\n\nLos tests marcados sustituyen a los del mismo nombre en esa ronda (sus interferencias anteriores se reemplazan). Los demás tests de la ronda no cambian y NO se crea una ronda nueva.\n\nEl seguimiento, responsables y comentarios se conservan (van con cada interferencia).\n\n¿Continuar?", T, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+                }
+                else
+                {
+                    Dictionary<string, object> taken = roundNo((int)nu.Value);
+                    if (taken != null) { MessageBox.Show("Ya existe la ronda R" + (int)nu.Value + " «" + Api.Str(taken, "name") + "».\n\nElige otro número, o en «3 · Ronda» elige «Actualizar R" + (int)nu.Value + "», o bórrala en la plataforma y vuelve a publicar.", T); return; }
+                    o.Number = (int)nu.Value;
                 }
                 o.Notes = to.Text.Trim();
                 HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1006,7 +1065,7 @@ namespace BIMLoading.WebToXml
             cancel.Click += delegate { f.Close(); };
             f.AcceptButton = ok; f.CancelButton = cancel;
             f.ClientSize = new System.Drawing.Size(560, y + 48);
-            f.Controls.AddRange(new Control[] { who, lp, cp, ld, cd, ln, tn, lo, to, lt, cl, la, ca, lainfo, li, ci, hint, ok, cancel });
+            f.Controls.AddRange(new Control[] { who, lp, cp, la, ca, lainfo, ld, cd, lnum, nu, ln, tn, lninfo, lo, to, lt, cl, li, ci, hint, ok, cancel });
             f.ShowDialog();
             return res;
         }
