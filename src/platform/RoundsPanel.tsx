@@ -197,7 +197,12 @@ export function RoundsPanel() {
       <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100" role="img" aria-label={STATUS.map((x) => `${x.label} ${s[x.k]}`).join(', ')}>
         {s.total > 0 && STATUS.map((x) => (s[x.k] > 0 ? <div key={x.k} className={x.color} style={{ width: `${(s[x.k] / s.total) * 100}%` }} /> : null))}
       </div>
-      <div className="mt-1.5 grid grid-cols-5 text-right tabular-nums text-[13px]">
+      <div className="mt-1.5 grid grid-cols-5 text-right text-[10.5px] text-slate-400 lg:hidden">
+        {STATUS.map((x) => (
+          <span key={x.k}>{x.label}</span>
+        ))}
+      </div>
+      <div className="mt-0.5 grid grid-cols-5 text-right tabular-nums text-[13px] lg:mt-1.5">
         {STATUS.map((x) => (
           <span key={x.k} title={x.label} className={s[x.k] > 0 ? `font-semibold ${x.text}` : 'text-slate-300'}>
             {nf(s[x.k])}
@@ -332,15 +337,15 @@ export function RoundsPanel() {
   };
 
   // misma rejilla para encabezado y filas
-  const GRID = 'grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 lg:grid-cols-[minmax(220px,1fr)_72px_minmax(260px,320px)_auto] lg:items-center';
+  const GRID = 'grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 lg:grid-cols-[minmax(200px,1fr)_60px_340px_300px] xl:grid-cols-[minmax(240px,1fr)_72px_380px_360px] lg:items-center';
   const ColumnHeader = () => (
     <div className={`${GRID} hidden lg:grid px-5 py-2 text-[12px] font-medium text-slate-500 border-b border-slate-200 bg-slate-50/60`}>
       <span>Ronda</span>
       <span className="text-right">Total</span>
       <div className="grid grid-cols-5 text-right">
         {STATUS.map((x) => (
-          <span key={x.k} className="inline-flex items-center justify-end gap-1">
-            <i className={`h-1.5 w-1.5 rounded-full ${x.color}`} />
+          <span key={x.k} className="inline-flex items-center justify-end gap-1 whitespace-nowrap text-[11.5px]">
+            <i className={`h-1.5 w-1.5 shrink-0 rounded-full ${x.color}`} />
             {x.label}
           </span>
         ))}
@@ -380,7 +385,7 @@ export function RoundsPanel() {
 
   return (
     <div className="max-w-7xl mx-auto p-4 sm:p-6 flex flex-col gap-4">
-      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
         {/* encabezado */}
         <div className="flex flex-wrap items-start justify-between gap-4 px-5 pt-5 pb-4">
           <div className="min-w-0">
@@ -476,11 +481,11 @@ export function RoundsPanel() {
                       </span>
                       <span className="ml-auto flex items-center gap-3">
                         {/* evolución del total por ronda */}
-                        <span className="flex h-6 items-end gap-0.5" title={g.items.map((i) => `R${i.round.number}: ${num(i.s.total)}`).join('\n')}>
+                        {g.items.length > 1 && <span className="flex h-6 items-end gap-0.5" title={g.items.map((i) => `R${i.round.number}: ${num(i.s.total)}`).join('\n')}>
                           {g.items.map((i) => (
-                            <span key={i.round.id} className="w-1.5 rounded-sm bg-slate-400" style={{ height: `${Math.max(12, (num(i.s.total) / max) * 100)}%` }} />
+                            <span key={i.round.id} className="w-2 rounded-sm bg-slate-300 last:bg-blue-500" style={{ height: `${Math.max(15, (num(i.s.total) / max) * 100)}%` }} />
                           ))}
-                        </span>
+                        </span>}
                         <span className="text-[12px] text-slate-600">
                           Última R{last.round.number}: <b className="tabular-nums text-slate-900">{nf(num(last.s.total))}</b>
                         </span>
