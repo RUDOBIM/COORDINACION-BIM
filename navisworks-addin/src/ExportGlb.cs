@@ -525,6 +525,7 @@ namespace BIMLoading.WebToXml
                 bool shift = (Control.ModifierKeys & Keys.Shift) == Keys.Shift;
                 bool val = e.NewValue == CheckState.Checked;
                 last = e.Index;
+                if (!cl.IsHandleCreated) return; // marcado desde el código antes de mostrar la ventana
                 cl.BeginInvoke((MethodInvoker)delegate
                 {
                     if (shift && from >= 0 && from != to)

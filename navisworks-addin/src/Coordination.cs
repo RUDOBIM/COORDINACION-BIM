@@ -383,6 +383,7 @@ namespace BIMLoading.WebToXml
             public List<ModelItem> Roots; // null = todos
             public bool Separate;
             public bool ReusePrev; // usar los modelos de la ronda anterior (sin exportar)
+            public List<Dictionary<string, object>> ReuseRest; // exportar solo los marcados y conservar estos de la ronda anterior
             public double Cell = 0.01;
         }
 
@@ -428,6 +429,8 @@ namespace BIMLoading.WebToXml
                 //    · «ronda anterior»: se reutilizan sus GLB, sin exportar nada
                 //    · exportar: los modelos elegidos, juntos en un GLB o uno por modelo
                 List<Dictionary<string, object>> models = new List<Dictionary<string, object>>();
+                List<System.Threading.Tasks.Task> glbUploads = new List<System.Threading.Tasks.Task>();
+                if (o.Glb) Api.Token(true);
                 string glbReport = null;
                 int reusedGlb = 0, exportedGlb = 0;
                 if (o.ReusePrev)
@@ -441,6 +444,7 @@ namespace BIMLoading.WebToXml
                     List<List<ModelItem>> groups = new List<List<ModelItem>>();
                     List<ModelItem> chosen = o.Roots;
                     if (chosen == null) { chosen = new List<ModelItem>(); foreach (ModelItem r in doc.Models.RootItems) chosen.Add(r); }
+                    if (o.ReuseRest != null) { models.AddRange(o.ReuseRest); reusedGlb += o.ReuseRest.Count; }
                     if (o.Separate) foreach (ModelItem r in chosen) groups.Add(new List<ModelItem> { r });
                     else groups.Add(chosen);
                     string stem = Safe(string.IsNullOrEmpty(doc.FileName) ? "Modelo" : Path.GetFileNameWithoutExtension(doc.FileName));
@@ -463,7 +467,9 @@ namespace BIMLoading.WebToXml
                             if (fi.Length <= 50L * 1048576)
                             {
                                 string path = o.ProjectId + "/rondas/navisworks_" + batch + "/" + Safe(fi.Name);
-                                Api.Upload("models", path, File.ReadAllBytes(f), "application/octet-stream");
+                                byte[] bytes = File.ReadAllBytes(f);
+                                // se sube en segundo plano mientras se exporta el siguiente modelo
+                                glbUploads.Add(System.Threading.Tasks.Task.Run(delegate { Api.Upload("models", path, bytes, "application/octet-stream"); }));
                                 m["storage_path"] = path;
                             }
                             else m["storage_path"] = null;
@@ -511,6 +517,9 @@ namespace BIMLoading.WebToXml
                 if (saved != null) try { doc.CurrentViewpoint.CopyFrom(saved); } catch { }
                 try { System.Threading.Tasks.Task.WaitAll(uploads.ToArray()); }
                 catch (AggregateException ae) { throw new Exception("No se pudieron subir las capturas: " + ae.InnerException.Message); }
+
+                try { System.Threading.Tasks.Task.WaitAll(glbUploads.ToArray()); }
+                catch (AggregateException ae) { throw new Exception("No se pudo subir el modelo GLB: " + ae.InnerException.Message); }
 
                 // 3) ronda en la plataforma (por partes)
                 prog.Update(0.9);
@@ -607,8 +616,9 @@ namespace BIMLoading.WebToXml
         private static bool AskModels(Document doc, Options o)
         {
             int prevNum;
+            DateTime prevAt = DateTime.MinValue;
             List<Dictionary<string, object>> prev = null;
-            try { prev = GlbCache.PreviousModels(o.ProjectId, out prevNum); }
+            try { prev = GlbCache.PreviousModels(o.ProjectId, out prevNum, out prevAt); }
             catch (OperationCanceledException) { return false; }
             catch { prevNum = 0; }
             if (prev != null)
@@ -620,7 +630,7 @@ namespace BIMLoading.WebToXml
                 sb.AppendLine("¿Reutilizar estos modelos en la nueva ronda?");
                 sb.AppendLine();
                 sb.AppendLine("Sí  = reutilizarlos (no se exporta nada: inmediato)");
-                sb.Append("No = exportar ahora los modelos de Navisworks");
+                sb.Append("No = exportar ahora (puedes exportar solo los modelos actualizados)");
                 DialogResult r = MessageBox.Show(sb.ToString(), T + " · Modelos", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
                 if (r == DialogResult.Cancel) return false;
                 if (r == DialogResult.Yes) { o.ReusePrev = true; o.Glb = false; return true; }
@@ -642,6 +652,43 @@ namespace BIMLoading.WebToXml
             CheckedListBox cml; RadioButton mTog, mSep;
             ExportGlbPlugin.ModelPicker(doc, f, 16, y, 528, lh, out cml, out mTog, out mSep);
             y += lh + 62;
+
+            // solo los actualizados: los demás GLB se conservan de la ronda anterior (si estaba exportada por modelo)
+            List<ModelItem> allRoots = new List<ModelItem>();
+            foreach (ModelItem r in doc.Models.RootItems) allRoots.Add(r);
+            Dictionary<string, int> rootByBase = new Dictionary<string, int>();
+            for (int i = 0; i < allRoots.Count; i++) rootByBase[GlbCache.BaseOf(Safe(ExportGlbPlugin.SafeName(allRoots[i].DisplayName)) + ".glb")] = i;
+            bool canReuse = prev != null && prev.Count > 0;
+            if (canReuse) foreach (Dictionary<string, object> m in prev) if (!rootByBase.ContainsKey(GlbCache.BaseOf(Api.Str(m, "name")))) canReuse = false;
+            CheckBox cu = new CheckBox(); cu.SetBounds(16, y, 528, 36);
+            Label lu = new Label(); lu.SetBounds(34, y + 36, 510, 32); lu.ForeColor = System.Drawing.Color.DimGray;
+            if (prev == null)
+            {
+                cu.Text = "Solo exportar los modelos actualizados"; cu.Enabled = false;
+                lu.Text = "Aún no hay ronda con modelos: esta vez se exportan los marcados.";
+            }
+            else if (!canReuse)
+            {
+                cu.Text = "Solo exportar los modelos actualizados (reutilizar los demás de R" + prevNum + ")"; cu.Enabled = false;
+                lu.Text = "R" + prevNum + " tiene el modelo combinado en un solo GLB. Exporta esta vez «Por separado» y en las siguientes rondas solo se exportará lo que cambie.";
+                mSep.Checked = true;
+            }
+            else
+            {
+                cu.Text = "Solo exportar los modelos marcados y reutilizar los demás de R" + prevNum + " (recomendado)"; cu.Checked = true;
+                // se marcan solos los modelos cuyo archivo cambió después de R(n)
+                int changed = 0;
+                for (int i = 0; i < allRoots.Count; i++)
+                {
+                    string fp = GlbCache.FileOf(doc, allRoots[i]);
+                    bool upd = fp == null || !File.Exists(fp) || File.GetLastWriteTimeUtc(fp) > prevAt;
+                    cml.SetItemChecked(i, upd);
+                    if (upd) changed++;
+                }
+                mSep.Checked = true;
+                lu.Text = changed + " modelo(s) cambiaron después de R" + prevNum + " y quedaron marcados. Se exportan por separado; los demás no se vuelven a exportar.";
+            }
+            y += 72;
             Label lq = new Label(); lq.Text = "Calidad"; lq.SetBounds(16, y, 528, 18); y += 20;
             ComboBox cq = new ComboBox(); cq.DropDownStyle = ComboBoxStyle.DropDownList; cq.SetBounds(16, y, 528, 24); y += 40;
             cq.Items.AddRange(new object[] { "Exacta", "Media (1 cm, recomendada)", "Ligera (3 cm)", "Muy ligera (10 cm)" });
@@ -653,10 +700,24 @@ namespace BIMLoading.WebToXml
             ok.Click += delegate
             {
                 List<ModelItem> chosen = ExportGlbPlugin.CheckedRoots(doc, cml);
-                if (chosen.Count == 0) { MessageBox.Show("Marca al menos un modelo (o usa «Publicar sin modelo»).", f.Text); return; }
-                o.Glb = true; o.ReusePrev = false;
-                o.Separate = chosen.Count >= 2 && mSep.Checked;
-                o.Roots = chosen.Count < nModels || o.Separate ? chosen : null;
+                bool reuseRest = cu.Enabled && cu.Checked;
+                if (reuseRest)
+                {
+                    // exportados por separado; de la ronda anterior se conservan los que no se re-exportan
+                    HashSet<string> redo = new HashSet<string>();
+                    foreach (ModelItem r in chosen) redo.Add(GlbCache.BaseOf(Safe(ExportGlbPlugin.SafeName(r.DisplayName)) + ".glb"));
+                    o.ReuseRest = new List<Dictionary<string, object>>();
+                    foreach (Dictionary<string, object> m in prev) if (!redo.Contains(GlbCache.BaseOf(Api.Str(m, "name")))) o.ReuseRest.Add(m);
+                    if (chosen.Count == 0) { o.ReusePrev = true; o.Glb = false; res = true; f.Close(); return; }
+                    o.Glb = true; o.ReusePrev = false; o.Separate = true; o.Roots = chosen;
+                }
+                else
+                {
+                    if (chosen.Count == 0) { MessageBox.Show("Marca al menos un modelo (o usa «Publicar sin modelo»).", f.Text); return; }
+                    o.Glb = true; o.ReusePrev = false; o.ReuseRest = null;
+                    o.Separate = chosen.Count >= 2 && mSep.Checked;
+                    o.Roots = chosen.Count < nModels || o.Separate ? chosen : null;
+                }
                 double[] cells = { 0, 0.01, 0.03, 0.1 };
                 o.Cell = cells[cq.SelectedIndex];
                 res = true; f.Close();
@@ -665,7 +726,7 @@ namespace BIMLoading.WebToXml
             cancel.Click += delegate { res = false; f.Close(); };
             f.AcceptButton = ok; f.CancelButton = cancel;
             f.ClientSize = new System.Drawing.Size(560, y + 48);
-            f.Controls.AddRange(new Control[] { l1, lm, lq, cq, ok, none, cancel });
+            f.Controls.AddRange(new Control[] { l1, lm, cu, lu, lq, cq, ok, none, cancel });
             f.ShowDialog();
             return res;
         }
@@ -812,6 +873,22 @@ namespace BIMLoading.WebToXml
     {
         private static string FileP { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BIMLoading", "glb_publicados.txt"); } }
 
+        /// <summary>Nombre base de un GLB («modelo.glb», «modelo_parte2.glb» → «modelo»), para emparejar con los modelos de Navisworks.</summary>
+        internal static string BaseOf(string glbName)
+        {
+            string n = Path.GetFileNameWithoutExtension(glbName ?? "").ToLowerInvariant();
+            int i = n.LastIndexOf("_parte", StringComparison.Ordinal);
+            if (i > 0) { int k; if (int.TryParse(n.Substring(i + 6), out k)) n = n.Substring(0, i); }
+            return n;
+        }
+
+        /// <summary>Archivo NWC/NWD/RVT de cada modelo cargado.</summary>
+        internal static string FileOf(Document doc, ModelItem root)
+        {
+            try { foreach (Model m in doc.Models) if (m.RootItem != null && m.RootItem.Equals(root)) return m.FileName; } catch { }
+            return null;
+        }
+
         internal static string Key(Document doc, string projectId, double cell, List<ModelItem> roots)
         {
             try
@@ -882,15 +959,26 @@ namespace BIMLoading.WebToXml
         /// <summary>Modelos de la última ronda del proyecto que tenga modelos.</summary>
         internal static List<Dictionary<string, object>> PreviousModels(string projectId, out int number)
         {
-            number = 0;
-            object o = Api.Get("/rest/v1/rounds?select=number,models&project_id=eq." + Uri.EscapeDataString(projectId) + "&order=number.desc&limit=20");
+            DateTime c;
+            return PreviousModels(projectId, out number, out c);
+        }
+
+        internal static List<Dictionary<string, object>> PreviousModels(string projectId, out int number, out DateTime created)
+        {
+            number = 0; created = DateTime.MinValue;
+            object o = Api.Get("/rest/v1/rounds?select=number,models,created_at&project_id=eq." + Uri.EscapeDataString(projectId) + "&order=number.desc&limit=20");
             object[] arr = o as object[];
             if (arr != null)
                 foreach (object it in arr)
                 {
                     Dictionary<string, object> r = it as Dictionary<string, object>;
                     List<Dictionary<string, object>> ms = r != null ? Api.List(r, "models") : null;
-                    if (ms != null && ms.Count > 0) { number = (int)Api.Num(r, "number", 0); return ms; }
+                    if (ms != null && ms.Count > 0)
+                    {
+                        number = (int)Api.Num(r, "number", 0);
+                        DateTime.TryParse(Api.Str(r, "created_at") ?? "", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out created);
+                        return ms;
+                    }
                 }
             return null;
         }
