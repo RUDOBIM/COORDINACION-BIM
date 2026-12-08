@@ -758,6 +758,25 @@ export function RoundModelsViewer({ projectId, roundId, roundModels, clashes, se
     setModeRaw('elementos');
   }, [focusGroup]);
 
+  // al elegir un grupo: encuadra TODOS los elementos que lo integran (no solo los puntos de choque)
+  useEffect(() => {
+    if (!focusGroup || !models.length) return;
+    const v = viewerRef.current;
+    if (!v) return;
+    const box = new THREE.Box3();
+    clashes.forEach((c) => {
+      if ((c.clashGroup?.trim() || '') !== focusGroup) return;
+      const p = posOf.get(c.id);
+      const a = find(c.item1, p), b = find(c.item2, p);
+      if (a) box.union(a.box);
+      if (b) box.union(b.box);
+      if (!a && !b && p) box.expandByPoint(p);
+    });
+    if (box.isEmpty()) return;
+    const t = setTimeout(() => v.fitBox(box, 1.2), 30); // después del encuadre de la vista general
+    return () => clearTimeout(t);
+  }, [focusGroup, models.length, index]);
+
   // encuadre inicial en vista general cuando ya hay modelos
   useEffect(() => {
     if (overview && models.length && !restored.current) setTimeout(() => goOverview(), 60);

@@ -364,7 +364,13 @@ export const MainClashTable: React.FC<MainClashTableProps> = ({
                             {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
                           </button>
                           <Layers className="w-3.5 h-3.5 text-amber-700" />
-                          <b className="text-amber-900">{row.group}</b>
+                          {onSelectGroup ? (
+                            <button onClick={() => onSelectGroup(act ? '' : row.group)} className="font-bold text-amber-900 hover:underline text-left" title="Seleccionar el grupo: resalta en el modelo todos los elementos que lo integran">
+                              {row.group}
+                            </button>
+                          ) : (
+                            <b className="text-amber-900">{row.group}</b>
+                          )}
                           <span className="text-[10px] font-mono text-amber-800 bg-amber-200/70 rounded px-1.5">{row.count} clash(es)</span>
                           {onSelectGroup && (
                             <button
