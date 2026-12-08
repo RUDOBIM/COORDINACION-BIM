@@ -86,7 +86,11 @@ export function parseNavisworksXML(xmlContent: string): { tests: ClashTest[]; er
       const testStatus = testEl.getAttribute('status') || 'Active';
       const tolerance = parseFloat(testEl.getAttribute('tolerance') || '0.001');
 
-      const clashResultEls = testEl.querySelectorAll('clashresult');
+      // Navisworks con «solo grupos» exporta el grupo como una sola entrada <clashgroup> (sin <clashresult> dentro):
+      // esa entrada se lee como una interferencia más, para que el grupo no se pierda
+      const clashResultEls = Array.from(testEl.querySelectorAll('clashresult, clashgroup')).filter(
+        (el) => el.tagName.toLowerCase() === 'clashresult' || !el.querySelector('clashresult')
+      );
       const results: ClashResult[] = [];
 
       clashResultEls.forEach((crEl, index) => {
@@ -148,7 +152,7 @@ export function parseNavisworksXML(xmlContent: string): { tests: ClashTest[]; er
         const description = crEl.querySelector('description')?.textContent || testType;
         const gridLocation = crEl.querySelector('gridlocation')?.textContent || undefined;
         // grupo de Navisworks: <clashgroup name="…"><clashresults><clashresult …/></clashresults></clashgroup>
-        const groupEl = crEl.parentElement?.closest('clashgroup');
+        const groupEl = crEl.tagName.toLowerCase() === 'clashgroup' ? crEl : crEl.parentElement?.closest('clashgroup');
         const clashGroup =
           groupEl?.getAttribute('name') || crEl.getAttribute('clashgroup') || crEl.getAttribute('group') || undefined;
 
